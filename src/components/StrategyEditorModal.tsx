@@ -1,0 +1,386 @@
+import React, { useState } from 'react';
+import { Sliders, X } from 'lucide-react';
+import { PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
+import type {
+  AlgorithmParams,
+  CombinationFilterConfig,
+  CustomPreset,
+  PredictorEnabledMap,
+  PredictorWeights,
+} from '../types/lotto';
+import { computeStrategyRatios } from '../utils/strategyRatio';
+
+export interface StrategyDraftConfig {
+  weights: PredictorWeights;
+  enabled: PredictorEnabledMap;
+  params: AlgorithmParams;
+  filterConfig: CombinationFilterConfig;
+}
+
+interface StrategyEditorModalProps {
+  title: string;
+  subtitle: string;
+  draft: StrategyDraftConfig;
+  convergedWindow: number;
+  customPresets: CustomPreset[];
+  onChangeDraft: React.Dispatch<React.SetStateAction<StrategyDraftConfig | null>>;
+  onCancel: () => void;
+  onApply: () => void;
+  applyLabel?: string;
+}
+
+export const StrategyAdvancedPanel: React.FC<{
+  params: AlgorithmParams;
+  onChangeParams: (next: AlgorithmParams) => void;
+  filterConfig: CombinationFilterConfig;
+  onChangeFilterConfig: (next: CombinationFilterConfig) => void;
+  convergedWindow: number;
+  isOpen: boolean;
+  onToggle: () => void;
+}> = ({
+  params,
+  onChangeParams,
+  filterConfig,
+  onChangeFilterConfig,
+  convergedWindow,
+  isOpen,
+  onToggle,
+}) => (
+  <div>
+    <button type="button" className="btn btn-sm" onClick={onToggle}>
+      {isOpen
+        ? '고급 설정(수렴 윈도우·조합 필터) 닫기 ▲'
+        : '고급 설정(수렴 윈도우·조합 필터) 열기 ▼'}
+    </button>
+
+    {isOpen && (
+      <div
+        style={{
+          marginTop: 10,
+          padding: 14,
+          borderRadius: 10,
+          background: 'var(--bg-root)',
+          border: '1px solid var(--border-subtle)',
+        }}
+        className="grid-2"
+      >
+        <div className="stack-sm" style={{ fontSize: 12 }}>
+          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+            <span>평균 수렴 기준 윈도우</span>
+            <div className="row-wrap">
+              <input
+                type="number"
+                className="input-field"
+                style={{ width: 74, padding: '3px 6px' }}
+                placeholder={`${convergedWindow}`}
+                value={params.convergenceWindowOverride ?? ''}
+                onChange={(e) =>
+                  onChangeParams({
+                    ...params,
+                    convergenceWindowOverride: e.target.value ? Number(e.target.value) : null,
+                  })
+                }
+              />
+              <span className="muted">회 (비우면 자동 W*={convergedWindow})</span>
+            </div>
+          </div>
+          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+            <span>최근 추세 반영 기간</span>
+            <div className="row-wrap">
+              <input
+                type="number"
+                className="input-field"
+                style={{ width: 64, padding: '3px 6px' }}
+                min={3}
+                max={40}
+                value={params.emaHalfLife}
+                onChange={(e) =>
+                  onChangeParams({ ...params, emaHalfLife: Number(e.target.value) || 10 })
+                }
+              />
+              <span className="muted">회차</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="stack-sm" style={{ fontSize: 12 }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontWeight: 700,
+            }}
+          >
+            <span>비정상 조합 걸러내기 (합계·홀짝·번호 분산도)</span>
+            <input
+              type="checkbox"
+              checked={filterConfig.enabled}
+              onChange={(e) =>
+                onChangeFilterConfig({ ...filterConfig, enabled: e.target.checked })
+              }
+            />
+          </label>
+          {filterConfig.enabled && (
+            <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+              <span>합계 / 최소 분산도(AC)</span>
+              <div className="row-wrap">
+                <input
+                  type="number"
+                  className="input-field"
+                  style={{ width: 58, padding: '2px 5px' }}
+                  value={filterConfig.minSum}
+                  onChange={(e) =>
+                    onChangeFilterConfig({
+                      ...filterConfig,
+                      minSum: Number(e.target.value) || 90,
+                    })
+                  }
+                />
+                <span>~</span>
+                <input
+                  type="number"
+                  className="input-field"
+                  style={{ width: 58, padding: '2px 5px' }}
+                  value={filterConfig.maxSum}
+                  onChange={(e) =>
+                    onChangeFilterConfig({
+                      ...filterConfig,
+                      maxSum: Number(e.target.value) || 180,
+                    })
+                  }
+                />
+                <span>/ AC≥</span>
+                <input
+                  type="number"
+                  className="input-field"
+                  style={{ width: 48, padding: '2px 5px' }}
+                  min={1}
+                  max={10}
+                  value={filterConfig.minAC}
+                  onChange={(e) =>
+                    onChangeFilterConfig({
+                      ...filterConfig,
+                      minAC: Number(e.target.value) || 7,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    )}
+  </div>
+);
+
+export const StrategyEditorModal: React.FC<StrategyEditorModalProps> = ({
+  title,
+  subtitle,
+  draft,
+  convergedWindow,
+  customPresets,
+  onChangeDraft,
+  onCancel,
+  onApply,
+  applyLabel = '적용하기',
+}) => {
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const ratioInfo = computeStrategyRatios(draft.weights, draft.enabled);
+
+  return (
+    <div
+      className="strategy-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={onCancel}
+    >
+      <div className="strategy-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="strategy-modal-header">
+          <div>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+              <Sliders size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+              {title}
+            </h3>
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+              {subtitle}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onCancel}
+            aria-label="커스텀 전략 모달 닫기"
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="strategy-modal-body">
+          <div className="row-wrap" style={{ gap: 6 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>
+              프리셋 채우기:
+            </span>
+            {PREDICTOR_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="btn btn-sm"
+                title={p.description}
+                onClick={() =>
+                  onChangeDraft((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          weights: { ...p.weights },
+                          enabled: { ...p.enabled },
+                        }
+                      : prev,
+                  )
+                }
+              >
+                {p.label}
+              </button>
+            ))}
+            {customPresets.map((cp) => (
+              <button
+                key={cp.id}
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onChangeDraft((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          weights: { ...cp.weights },
+                          enabled: { ...cp.enabled },
+                        }
+                      : prev,
+                  )
+                }
+              >
+                {cp.label}
+              </button>
+            ))}
+          </div>
+
+          {ratioInfo.rawSum > 0 && ratioInfo.rawSum !== 100 && (
+            <div
+              style={{
+                padding: '7px 10px',
+                borderRadius: 8,
+                background: 'rgba(59, 130, 246, 0.1)',
+                border: '1px solid rgba(59, 130, 246, 0.25)',
+                fontSize: 12,
+                color: '#bfdbfe',
+              }}
+            >
+              켜진(ON) 알고리즘 합계 <strong>{ratioInfo.rawSum}%</strong> → 점수 합산 시{' '}
+              <strong>100% 기준으로 자동 비례 환산</strong>됩니다. ({ratioInfo.summaryText})
+            </div>
+          )}
+
+          <div className="grid-2">
+            {PREDICTOR_LIST.map((pred) => {
+              const isOn = draft.enabled[pred.id];
+              const weight = draft.weights[pred.id] ?? 0;
+              const eff = ratioInfo.items.find((i) => i.id === pred.id)?.effectivePct ?? 0;
+              return (
+                <div key={pred.id} className="algo-row" style={{ marginBottom: 0 }}>
+                  <div className="algo-row-top">
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                        fontSize: 13,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isOn}
+                        onChange={() =>
+                          onChangeDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  enabled: {
+                                    ...prev.enabled,
+                                    [pred.id]: !isOn,
+                                  },
+                                }
+                              : prev,
+                          )
+                        }
+                      />
+                      {pred.shortName}
+                    </label>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#93c5fd' }}>
+                      {!isOn
+                        ? 'OFF'
+                        : ratioInfo.rawSum !== 100 && weight > 0
+                          ? `${weight}% (실제 ${eff}%)`
+                          : `${weight}%`}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    {pred.description}
+                  </div>
+                  <div className="algo-slider-wrap">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={!isOn}
+                      value={weight}
+                      onChange={(e) =>
+                        onChangeDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                weights: {
+                                  ...prev.weights,
+                                  [pred.id]: Number(e.target.value),
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <StrategyAdvancedPanel
+            params={draft.params}
+            onChangeParams={(nextParams) =>
+              onChangeDraft((prev) => (prev ? { ...prev, params: nextParams } : prev))
+            }
+            filterConfig={draft.filterConfig}
+            onChangeFilterConfig={(nextFilter) =>
+              onChangeDraft((prev) => (prev ? { ...prev, filterConfig: nextFilter } : prev))
+            }
+            convergedWindow={convergedWindow}
+            isOpen={showAdvanced}
+            onToggle={() => setShowAdvanced((v) => !v)}
+          />
+        </div>
+
+        <div className="strategy-modal-footer">
+          <button type="button" className="btn btn-sm" onClick={onCancel}>
+            취소
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onApply}>
+            {applyLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

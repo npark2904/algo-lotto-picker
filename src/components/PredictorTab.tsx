@@ -1,0 +1,1921 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookmarkPlus,
+  ChevronRight,
+  Copy,
+  Plus,
+  Shield,
+  Sliders,
+  Sparkles,
+  Target,
+  Trash2,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
+import type { EntropyPayload } from '../services/dataClient';
+import type {
+  AlgorithmParams,
+  CombinationFilterConfig,
+  CompositeEvaluation,
+  CustomPreset,
+  GeneratedTicket,
+  PersonalCondenserInput,
+  PersonalPickGame,
+  PredictorEnabledMap,
+  PredictorId,
+  PredictorWeights,
+  PurchasePlan,
+  SlipGroupKey,
+  SlipPlan,
+} from '../types/lotto';
+import {
+  extractUniqueNumbersFromGames,
+  getPersonalNumberFrequencies,
+  MAX_PERSONAL_GAMES_PER_SLIP,
+  normalizePersonalInput,
+} from '../utils/personalInput';
+import {
+  canonicalizeSlipRows,
+  createSlipPlan,
+  formatSlipGroupsSummary,
+  getNextGroupKey,
+  getSlipGroupStats,
+  MAX_GAMES_PER_SLIP,
+  MAX_SLIPS,
+  normalizePurchasePlan,
+  ROW_LETTERS,
+  summarizePurchasePlan,
+} from '../utils/purchasePlan';
+import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
+import { computeStrategyRatios } from '../utils/strategyRatio';
+import { LottoBall } from './LottoBall';
+import { StrategyDropdown } from './StrategyDropdown';
+import {
+  StrategyAdvancedPanel,
+  StrategyEditorModal,
+  type StrategyDraftConfig,
+} from './StrategyEditorModal';
+
+export type PredictStep = 1 | 2 | 3 | 4;
+
+interface PredictorTabProps {
+  step: PredictStep;
+  onChangeStep: (step: PredictStep) => void;
+  weights: PredictorWeights;
+  enabledMap: PredictorEnabledMap;
+  activePreset: string;
+  customPresets: CustomPreset[];
+  params: AlgorithmParams;
+  personalInput: PersonalCondenserInput;
+  purchasePlan: PurchasePlan;
+  filterConfig: CombinationFilterConfig;
+  evaluation: CompositeEvaluation;
+  tickets: GeneratedTicket[];
+  nextRound: number;
+  convergedWindow: number;
+  entropyState: EntropyPayload;
+  onSelectPreset: (presetId: string) => void;
+  onAddCustomPreset: (label: string) => void;
+  onDeleteCustomPreset: (presetId: string) => void;
+  onChangeWeight: (id: PredictorId, val: number) => void;
+  onTogglePredictor: (id: PredictorId) => void;
+  onChangeParams: (next: AlgorithmParams) => void;
+  onChangePersonalInput: (next: PersonalCondenserInput) => void;
+  onChangePurchasePlan: (next: PurchasePlan) => void;
+  onChangeFilterConfig: (next: CombinationFilterConfig) => void;
+  onSaveTickets: () => void;
+}
+
+type PickPaintMode = 'A' | 'B' | 'EX';
+
+const MAX_EXCLUDED = 20;
+
+export const PredictorTab: React.FC<PredictorTabProps> = ({
+  step,
+  onChangeStep,
+  weights,
+  enabledMap,
+  activePreset,
+  customPresets,
+  params,
+  personalInput,
+  purchasePlan,
+  filterConfig,
+  evaluation,
+  tickets,
+  nextRound,
+  convergedWindow,
+  entropyState,
+  onSelectPreset,
+  onAddCustomPreset,
+  onDeleteCustomPreset,
+  onChangeWeight,
+  onTogglePredictor,
+  onChangeParams,
+  onChangePersonalInput,
+  onChangePurchasePlan,
+  onChangeFilterConfig,
+  onSaveTickets,
+}) => {
+  const [paintMode, setPaintMode] = useState<PickPaintMode>('A');
+  const [draftNumbers, setDraftNumbers] = useState<number[]>([]);
+  const [draftAutoNumbers, setDraftAutoNumbers] = useState<number[]>([]);
+  const [selectedNum, setSelectedNum] = useState<number>(evaluation.topNumbers[0] || 1);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showScoreBoard, setShowScoreBoard] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [step1Toast, setStep1Toast] = useState<string | null>(null);
+  const [step2Notice, setStep2Notice] = useState<string | null>(null);
+  const [customModalSlipIdx, setCustomModalSlipIdx] = useState<number | null>(null);
+  const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
+
+  const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
+  const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
+  const currentPresetLabel =
+    PREDICTOR_PRESETS.find((p) => p.id === activePreset)?.label ||
+    customPresets.find((p) => p.id === activePreset)?.label ||
+    '현재 조정 비율';
+  const step2RatioInfo = computeStrategyRatios(weights, enabledMap);
+  const pinnedSlipsCount = purchasePlan.slips.filter(
+    (s) => s.presetId && s.presetId !== 'current',
+  ).length;
+
+  const normalizedPersonal = normalizePersonalInput(personalInput);
+  const gamesA = normalizedPersonal.gamesA ?? [];
+  const gamesB = normalizedPersonal.gamesB ?? [];
+  const personalFreq = getPersonalNumberFrequencies(normalizedPersonal);
+
+  const flashStep2Notice = (msg: string) => {
+    setStep2Notice(msg);
+    setTimeout(() => setStep2Notice(null), 2600);
+  };
+
+  const handleSaveNewPreset = () => {
+    const trimmed = newPresetName.trim();
+    if (!trimmed) return;
+    onAddCustomPreset(trimmed);
+    setNewPresetName('');
+    setStep1Toast(`'${trimmed}' 사용자 정의 프리셋이 저장되었습니다.`);
+    setTimeout(() => setStep1Toast(null), 2800);
+  };
+
+  const flashToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3000);
+  };
+
+  const switchPaintMode = (nextMode: PickPaintMode) => {
+    setPaintMode(nextMode);
+    setDraftNumbers([]);
+    setDraftAutoNumbers([]);
+    setStep2Notice(null);
+  };
+
+  const updateGamesForSlip = (target: 'A' | 'B', nextGames: PersonalPickGame[]) => {
+    const trimmed = nextGames.slice(0, MAX_PERSONAL_GAMES_PER_SLIP);
+    const uniqueNums = extractUniqueNumbersFromGames(trimmed);
+    if (target === 'A') {
+      onChangePersonalInput({
+        ...normalizedPersonal,
+        gamesA: trimmed,
+        groupA: uniqueNums,
+      });
+    } else {
+      onChangePersonalInput({
+        ...normalizedPersonal,
+        gamesB: trimmed,
+        groupB: uniqueNums,
+      });
+    }
+  };
+
+  const toggleNumberInPicker = (num: number) => {
+    setStep2Notice(null);
+
+    if (paintMode === 'EX') {
+      const exists = normalizedPersonal.excluded.includes(num);
+      if (!exists && normalizedPersonal.excluded.length >= MAX_EXCLUDED) {
+        flashStep2Notice(`제외수는 최대 ${MAX_EXCLUDED}개까지 선택할 수 있습니다.`);
+        return;
+      }
+      const nextEx = exists
+        ? normalizedPersonal.excluded.filter((n) => n !== num)
+        : [...normalizedPersonal.excluded, num].sort((a, b) => a - b);
+      onChangePersonalInput({ ...normalizedPersonal, excluded: nextEx });
+      return;
+    }
+
+    if (normalizedPersonal.excluded.includes(num)) {
+      flashStep2Notice(`${num}번은 제외수로 지정되어 있어 마킹할 수 없습니다.`);
+      return;
+    }
+
+    const exists = draftNumbers.includes(num);
+    if (!exists && draftNumbers.length >= 6) {
+      flashStep2Notice(
+        '한 게임에는 최대 6개까지만 마킹할 수 있습니다. (기존 번호를 누르면 해제됩니다)',
+      );
+      return;
+    }
+    const nextDraft = exists
+      ? draftNumbers.filter((n) => n !== num)
+      : [...draftNumbers, num].sort((a, b) => a - b);
+    setDraftNumbers(nextDraft);
+    if (exists) {
+      setDraftAutoNumbers((prev) => prev.filter((n) => n !== num));
+    }
+  };
+
+  const handleDraftAuto = () => {
+    setStep2Notice(null);
+    const picked = pickSecureRandomLottoNumbers(
+      6,
+      normalizedPersonal.excluded,
+      entropyState.nistHex,
+    );
+    if (picked.length < 6) {
+      flashStep2Notice('제외수가 너무 많아 6개 번호를 뽑을 수 없습니다.');
+      return;
+    }
+    setDraftNumbers(picked);
+    setDraftAutoNumbers(picked);
+  };
+
+  const handleDraftSemiAuto = () => {
+    setStep2Notice(null);
+    const manualPart = draftNumbers.filter((n) => !draftAutoNumbers.includes(n));
+    if (manualPart.length >= 6) {
+      flashStep2Notice('이미 수동으로 6개가 모두 선택되어 있습니다. 일부를 해제하고 반자동을 누르세요.');
+      return;
+    }
+    if (manualPart.length === 0) {
+      handleDraftAuto();
+      return;
+    }
+    const needed = 6 - manualPart.length;
+    const autoPart = pickSecureRandomLottoNumbers(
+      needed,
+      [...normalizedPersonal.excluded, ...manualPart],
+      entropyState.nistHex,
+    );
+    if (autoPart.length < needed) {
+      flashStep2Notice('제외수가 너무 많아 나머지 번호를 채울 수 없습니다.');
+      return;
+    }
+    setDraftNumbers([...manualPart, ...autoPart].sort((a, b) => a - b));
+    setDraftAutoNumbers(autoPart);
+  };
+
+  const handleAddDraftGame = () => {
+    if (paintMode === 'EX') return;
+    const targetGames = paintMode === 'A' ? gamesA : gamesB;
+    const slipLabel = paintMode === 'A' ? '픽1(1차)' : '픽2(2차)';
+    if (targetGames.length >= MAX_PERSONAL_GAMES_PER_SLIP) {
+      flashStep2Notice(`${slipLabel} 용지는 최대 ${MAX_PERSONAL_GAMES_PER_SLIP}게임까지만 추가할 수 있습니다.`);
+      return;
+    }
+    if (draftNumbers.length !== 6) {
+      flashStep2Notice('6개 번호를 모두 마킹(또는 자동/반자동)한 뒤 추가해 주세요.');
+      return;
+    }
+    const autoSet = new Set(draftAutoNumbers);
+    const validAutos = draftNumbers.filter((n) => autoSet.has(n));
+    const fillType =
+      validAutos.length === 6 ? 'auto' : validAutos.length > 0 ? 'semi' : 'manual';
+    const newGame: PersonalPickGame = {
+      id: `pick-${paintMode.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      numbers: [...draftNumbers].sort((a, b) => a - b),
+      fillType,
+      ...(validAutos.length > 0 ? { autoNumbers: validAutos } : {}),
+    };
+    updateGamesForSlip(paintMode, [...targetGames, newGame]);
+    setDraftNumbers([]);
+    setDraftAutoNumbers([]);
+  };
+
+  const handleDuplicatePickGame = (target: 'A' | 'B', idx: number) => {
+    const list = target === 'A' ? gamesA : gamesB;
+    if (list.length >= MAX_PERSONAL_GAMES_PER_SLIP) {
+      flashStep2Notice(`최대 ${MAX_PERSONAL_GAMES_PER_SLIP}게임까지만 담을 수 있습니다.`);
+      return;
+    }
+    const src = list[idx];
+    if (!src) return;
+    const copy: PersonalPickGame = {
+      id: `pick-${target.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      numbers: [...src.numbers],
+      fillType: src.fillType,
+      ...(src.autoNumbers ? { autoNumbers: [...src.autoNumbers] } : {}),
+    };
+    const next = [...list];
+    next.splice(idx + 1, 0, copy);
+    updateGamesForSlip(target, next);
+  };
+
+  const handleRemovePickGame = (target: 'A' | 'B', idx: number) => {
+    const list = target === 'A' ? gamesA : gamesB;
+    updateGamesForSlip(
+      target,
+      list.filter((_, i) => i !== idx),
+    );
+  };
+
+  const normalizedPlan = normalizePurchasePlan(purchasePlan);
+  const planSlips = normalizedPlan.slips;
+  const planSummary = summarizePurchasePlan(normalizedPlan);
+
+  const commitSlips = (nextSlips: SlipPlan[]) => {
+    onChangePurchasePlan({ slips: nextSlips });
+  };
+
+  const addSlip = () => {
+    if (planSlips.length >= MAX_SLIPS) return;
+    const nextSlip = createSlipPlan(planSlips.length + 1, {
+      id: `slip-${Date.now()}-${planSlips.length + 1}`,
+      rows: ['A'],
+      presetId: 'current',
+    });
+    commitSlips([...planSlips, nextSlip]);
+  };
+
+  const duplicateSlip = (idx: number) => {
+    if (planSlips.length >= MAX_SLIPS) return;
+    const target = planSlips[idx];
+    if (!target) return;
+    const copy = createSlipPlan(planSlips.length + 1, {
+      id: `slip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      rows: [...target.rows],
+      presetId: target.presetId,
+    });
+    const next = [...planSlips];
+    next.splice(idx + 1, 0, copy);
+    commitSlips(next);
+  };
+
+  const removeSlip = (idx: number) => {
+    if (planSlips.length <= 1) return;
+    commitSlips(planSlips.filter((_, i) => i !== idx));
+  };
+
+  const updateSlip = (idx: number, patch: Partial<SlipPlan>) => {
+    const next = planSlips.map((slip, i) => {
+      if (i !== idx) return slip;
+      const nextRows = patch.rows ? canonicalizeSlipRows(patch.rows) : slip.rows;
+      return {
+        ...slip,
+        ...patch,
+        rows: nextRows,
+      };
+    });
+    commitSlips(next);
+  };
+
+  const appendSlipRow = (slipIdx: number, groupKey: SlipGroupKey) => {
+    const target = planSlips[slipIdx];
+    if (!target || target.rows.length >= MAX_GAMES_PER_SLIP) return;
+    updateSlip(slipIdx, { rows: [...target.rows, groupKey] });
+  };
+
+  const removeSlipRow = (slipIdx: number, rowIdx: number) => {
+    const target = planSlips[slipIdx];
+    if (!target || target.rows.length <= 1) return;
+    updateSlip(slipIdx, { rows: target.rows.filter((_, idx) => idx !== rowIdx) });
+  };
+
+  const resolveSlipStrategyConfig = (slip: SlipPlan) => {
+    if (slip.presetId === 'slip-custom' && slip.customWeights && slip.customEnabled) {
+      return {
+        weights: { ...slip.customWeights },
+        enabled: { ...slip.customEnabled },
+      };
+    }
+    const pid = slip.presetId || 'current';
+    if (pid !== 'current') {
+      const found =
+        PREDICTOR_PRESETS.find((p) => p.id === pid) ||
+        customPresets.find((p) => p.id === pid);
+      if (found) {
+        return {
+          weights: { ...found.weights },
+          enabled: { ...found.enabled },
+        };
+      }
+    }
+    return {
+      weights: { ...weights },
+      enabled: { ...enabledMap },
+    };
+  };
+
+  const openSlipCustomModal = (slipIdx: number) => {
+    const target = planSlips[slipIdx];
+    if (!target) return;
+    const base = resolveSlipStrategyConfig(target);
+    setModalDraft({
+      weights: base.weights,
+      enabled: base.enabled,
+      params: { ...(target.customParams ?? params) },
+      filterConfig: { ...(target.customFilterConfig ?? filterConfig) },
+    });
+    setCustomModalSlipIdx(slipIdx);
+  };
+
+  const handleSelectSlipStrategy = (slipIdx: number, nextPresetId: string) => {
+    const target = planSlips[slipIdx];
+    if (!target) return;
+    if (nextPresetId === 'slip-custom') {
+      openSlipCustomModal(slipIdx);
+      return;
+    }
+    updateSlip(slipIdx, { presetId: nextPresetId });
+  };
+
+  const closeCustomModal = () => {
+    setCustomModalSlipIdx(null);
+    setModalDraft(null);
+  };
+
+  const applyCustomModal = () => {
+    if (customModalSlipIdx === null || !modalDraft) return;
+    updateSlip(customModalSlipIdx, {
+      presetId: 'slip-custom',
+      customWeights: { ...modalDraft.weights },
+      customEnabled: { ...modalDraft.enabled },
+      customParams: { ...modalDraft.params },
+      customFilterConfig: { ...modalDraft.filterConfig },
+    });
+    closeCustomModal();
+  };
+
+  const copyAllTickets = async () => {
+    const grouped = new Map<number, GeneratedTicket[]>();
+    for (const t of tickets) {
+      const slipNo = t.slipIndex ?? Math.floor((t.index - 1) / 5) + 1;
+      const arr = grouped.get(slipNo) ?? [];
+      arr.push(t);
+      grouped.set(slipNo, arr);
+    }
+    const text = Array.from(grouped.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([slipNo, list]) => {
+        const slipWon = (list.length * 1000).toLocaleString();
+        const rows = list
+          .map(
+            (t) =>
+              `  ${t.groupKey ?? t.rowLetter ?? t.index}: ${t.numbers.join(', ')} (${t.setLabel ?? '개별'} · ${t.compositeScore.toFixed(2)}점)`,
+          )
+          .join('\n');
+        return `=== ${slipNo}번째 용지 (${list.length}게임 · ${slipWon}원) ===\n${rows}`;
+      })
+      .join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      flashToast('용지별 추천 번호가 클립보드에 복사되었습니다.');
+    } catch {
+      flashToast('클립보드 복사를 사용할 수 없습니다.');
+    }
+  };
+
+  const goToFinalStep = () => {
+    onChangeStep(4);
+  };
+
+  const maxComposite = Math.max(...Object.values(evaluation.compositeScores), 1);
+  const minComposite = Math.min(...Object.values(evaluation.compositeScores), 0);
+
+  return (
+    <div className="stack-md">
+      {/* Wizard Progress Header */}
+      <div className="wizard-header-bar">
+        <button
+          type="button"
+          className={`wizard-step-chip ${step === 1 ? 'active' : step > 1 ? 'done' : ''}`}
+          onClick={() => onChangeStep(1)}
+        >
+          1단계 · 내 직감 마킹
+        </button>
+        <ChevronRight size={14} className="muted" />
+        <button
+          type="button"
+          className={`wizard-step-chip ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}
+          onClick={() => onChangeStep(2)}
+        >
+          2단계 · 전략 선택
+        </button>
+        <ChevronRight size={14} className="muted" />
+        <button
+          type="button"
+          className={`wizard-step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}
+          onClick={() => onChangeStep(3)}
+        >
+          3단계 · 구매 계획
+        </button>
+        <ChevronRight size={14} className="muted" />
+        <button
+          type="button"
+          className={`wizard-step-chip ${step === 4 ? 'active' : ''}`}
+          onClick={() => onChangeStep(4)}
+        >
+          4단계 · 최종 번호
+        </button>
+      </div>
+
+      {/* STEP 3: Per-Slip Purchase Plan & Strategy Selection */}
+      {step === 3 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                <Wallet size={16} color="#38bdf8" /> 3단계: 로또 용지별 구매 계획 및 전략 선택
+              </h2>
+              <p className="card-subtitle">
+                용지마다 적용할 <strong>전략 프리셋 또는 커스텀 비율</strong>을 선택하고, 아래
+                비어 있는 줄에서 <strong>+ 신규 번호</strong> · <strong>A복사 · B복사</strong>로
+                구매 구성을 완성하세요.
+              </p>
+            </div>
+            <span className="tag tag-blue">
+              용지 {planSummary.slipCount}장 · 총 {planSummary.totalGames}게임 (
+              {planSummary.totalBudget.toLocaleString()}원)
+            </span>
+          </div>
+
+          <div className="helper-box">
+            <strong>직관적인 그룹 방식:</strong> 예를 들어 첫 줄이 <strong>A</strong>일 때{' '}
+            <strong>A복사</strong>를 두 번 누르고 <strong>+ 신규(B)</strong> →{' '}
+            <strong>B복사</strong>를 누르면 <strong>A 3개 + B 2개</strong> 용지가 완성됩니다.
+            (더 많이 복사된 그룹이 우선 최고점을 받습니다.)
+          </div>
+
+          <div className="plan-summary-bar">
+            <div className="row-wrap" style={{ gap: 8 }}>
+              <span style={{ fontWeight: 700, color: '#e2e8f0' }}>
+                총 {planSummary.slipCount}장 · {planSummary.totalGames}게임 (
+                {planSummary.totalBudget.toLocaleString()}원)
+              </span>
+              <span className="tag tag-amber">동일 그룹 {planSummary.totalSharedGames}게임</span>
+              <span className="tag tag-emerald">단독 {planSummary.totalSingleGames}게임</span>
+              <span className="tag tag-blue">고유 조합 {planSummary.totalDistinctCombos}종</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={planSlips.length >= MAX_SLIPS}
+              onClick={addSlip}
+            >
+              <Plus size={14} /> 용지 추가 ({planSlips.length}/{MAX_SLIPS})
+            </button>
+          </div>
+
+          <div className="plan-slips-grid">
+            {planSlips.map((slip, sIdx) => {
+              const rows = slip.rows;
+              const stats = getSlipGroupStats(rows);
+              const statByKey = new Map(stats.map((st) => [st.key, st]));
+              const nextKey = getNextGroupKey(rows);
+              const occSeen = new Map<SlipGroupKey, number>();
+
+              return (
+                <div key={slip.id} className="plan-slip">
+                  <div className="plan-slip-header">
+                    <div className="row-wrap" style={{ gap: 8 }}>
+                      <span className="plan-slip-num">{sIdx + 1}</span>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
+                          로또 6/45 · {sIdx + 1}번째 용지
+                        </div>
+                        <div style={{ fontSize: 11, opacity: 0.92 }}>
+                          구매 {rows.length}게임 · {(rows.length * 1000).toLocaleString()}원
+                        </div>
+                      </div>
+                    </div>
+                    <div className="row-wrap" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className="plan-slip-icon-btn"
+                        title="이 용지 복제"
+                        disabled={planSlips.length >= MAX_SLIPS}
+                        onClick={() => duplicateSlip(sIdx)}
+                        aria-label={`${sIdx + 1}번째 용지 복제`}
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="plan-slip-icon-btn"
+                        title={planSlips.length <= 1 ? '최소 1장은 필요합니다' : '이 용지 삭제'}
+                        disabled={planSlips.length <= 1}
+                        onClick={() => removeSlip(sIdx)}
+                        aria-label={`${sIdx + 1}번째 용지 삭제`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Per-slip strategy selector with hover ratio preview */}
+                  <div className="plan-slip-strategy">
+                    <span className="plan-slip-strategy-label">적용 전략</span>
+                    <StrategyDropdown
+                      value={slip.presetId || 'current'}
+                      onChange={(nextId) => handleSelectSlipStrategy(sIdx, nextId)}
+                      onOpenCustom={() => openSlipCustomModal(sIdx)}
+                      currentWeights={weights}
+                      currentEnabled={enabledMap}
+                      currentPresetLabel={currentPresetLabel}
+                      customPresets={customPresets}
+                      slipCustomWeights={slip.customWeights}
+                      slipCustomEnabled={slip.customEnabled}
+                      ariaLabel={`${sIdx + 1}번째 용지 적용 전략`}
+                      variant="paper"
+                    />
+                  </div>
+
+                  {/* Actual OMR-style 5-row preview with inline Add/Copy actions */}
+                  <div className="plan-slip-body">
+                    <div className="plan-timing-col" aria-hidden="true">
+                      {ROW_LETTERS.map((letter) => (
+                        <span key={letter} className="plan-timing-mark" />
+                      ))}
+                    </div>
+
+                    <div className="plan-omr-rows">
+                      {Array.from({ length: MAX_GAMES_PER_SLIP }, (_, rIdx) => {
+                        if (rIdx < rows.length) {
+                          const groupKey = rows[rIdx];
+                          const totalInGroup = statByKey.get(groupKey)?.count ?? 1;
+                          const occ = (occSeen.get(groupKey) ?? 0) + 1;
+                          occSeen.set(groupKey, occ);
+
+                          return (
+                            <div key={rIdx} className={`plan-omr-row group-${groupKey}`}>
+                              <span className={`plan-group-chip group-${groupKey}`}>
+                                {groupKey}
+                              </span>
+                              <span className={`plan-row-badge group-${groupKey}`}>
+                                {totalInGroup > 1 ? `${groupKey}그룹 ${occ}/${totalInGroup}` : '단독'}
+                              </span>
+                              <span className="plan-omr-dots" aria-hidden="true">
+                                {Array.from({ length: 6 }, (_, d) => (
+                                  <span key={d} className="plan-omr-dot" />
+                                ))}
+                              </span>
+                              <span className="plan-row-detail">
+                                {totalInGroup > 1 ? '같은 번호' : '신규 번호'}
+                              </span>
+                              <button
+                                type="button"
+                                className="plan-row-remove-btn"
+                                disabled={rows.length <= 1}
+                                onClick={() => removeSlipRow(sIdx, rIdx)}
+                                title={
+                                  rows.length <= 1
+                                    ? '최소 1게임은 있어야 합니다'
+                                    : `${rIdx + 1}번째 줄 삭제`
+                                }
+                                aria-label={`${rIdx + 1}번째 줄 삭제`}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (rIdx === rows.length) {
+                          return (
+                            <div key={rIdx} className="plan-omr-row next-slot">
+                              {nextKey && (
+                                <button
+                                  type="button"
+                                  className="plan-inline-btn new"
+                                  onClick={() => appendSlipRow(sIdx, nextKey)}
+                                >
+                                  + 신규({nextKey})
+                                </button>
+                              )}
+                              {stats.map((st) => (
+                                <button
+                                  key={st.key}
+                                  type="button"
+                                  className={`plan-inline-btn copy group-${st.key}`}
+                                  onClick={() => appendSlipRow(sIdx, st.key)}
+                                  title={`${st.key}그룹과 동일한 번호를 한 게임 추가`}
+                                >
+                                  {st.key}복사
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={rIdx} className="plan-omr-row empty">
+                            <span className="plan-row-empty-text">미구매</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="plan-slip-footer">
+                    <span>
+                      구성: <strong>{formatSlipGroupsSummary(rows)}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="slip-clear-btn"
+                      disabled={rows.length === 1 && rows[0] === 'A'}
+                      onClick={() => updateSlip(sIdx, { rows: ['A'] })}
+                    >
+                      초기화
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {planSlips.length < MAX_SLIPS && (
+              <button type="button" className="plan-add-card" onClick={addSlip}>
+                <Plus size={24} />
+                <strong>새 로또 용지 추가</strong>
+                <span style={{ fontSize: 12 }}>
+                  클릭하면 {planSlips.length + 1}번째 용지가 추가됩니다
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="wizard-footer">
+            <button type="button" className="btn" onClick={() => onChangeStep(2)}>
+              <ArrowLeft size={15} /> 이전 (전략 선택)
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={goToFinalStep}
+            >
+              다음: 최종 번호 뽑기 <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: Strategy & Algorithm Weights Only */}
+      {step === 2 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                <Sliders size={16} /> 2단계: 예측 전략 및 알고리즘 선택
+              </h2>
+              <p className="card-subtitle">
+                어떤 통계 기준으로 다음 번호를 추릴지 선택하세요. 처음이라면 기본 프리셋 그대로
+                다음 단계로 넘어가셔도 됩니다.
+              </p>
+            </div>
+          </div>
+
+          <div className="helper-box">
+            기본적으로 <strong>단일 알고리즘(100%) 프리셋</strong> 또는{' '}
+            <strong>복합 추천 프리셋</strong>을 선택할 수 있습니다. 아래 슬라이더로 직접
+            조절하거나 나만의 프리셋으로 저장해 두고 3단계 용지별로 적용할 수도 있습니다.
+          </div>
+
+          {pinnedSlipsCount > 0 && (
+            <div
+              className="row-wrap"
+              style={{
+                marginBottom: 12,
+                padding: '9px 12px',
+                borderRadius: 9,
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                justifyContent: 'space-between',
+                fontSize: 12,
+              }}
+            >
+              <span style={{ color: '#fde68a' }}>
+                현재 3단계 구매 계획에서 <strong>{pinnedSlipsCount}개 용지</strong>가 개별 프리셋
+                또는 커스텀 전략으로 고정되어 있어 2단계 비율 조정과 별개로 동작합니다.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => commitSlips(planSlips.map((s) => ({ ...s, presetId: 'current' })))}
+              >
+                모든 용지를 2단계 기본 전략으로 통일
+              </button>
+            </div>
+          )}
+
+          <div className="stack-sm" style={{ marginBottom: 12 }}>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
+                단일 알고리즘:
+              </span>
+              {singlePresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`btn btn-sm ${activePreset === preset.id ? 'btn-primary' : ''}`}
+                  title={preset.description}
+                  onClick={() => onSelectPreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
+                복합 추천:
+              </span>
+              {comboPresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`btn btn-sm ${activePreset === preset.id ? 'btn-primary' : ''}`}
+                  title={preset.description}
+                  onClick={() => onSelectPreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {customPresets.length > 0 && (
+            <div className="row-wrap" style={{ marginBottom: 12 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>
+                내 저장 프리셋:
+              </span>
+              {customPresets.map((cp) => (
+                <div
+                  key={cp.id}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    borderRadius: 9,
+                    border:
+                      activePreset === cp.id
+                        ? '1px solid rgba(52, 211, 153, 0.55)'
+                        : '1px solid var(--border-subtle)',
+                    background:
+                      activePreset === cp.id ? 'rgba(16, 185, 129, 0.16)' : 'var(--bg-surface-2)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: activePreset === cp.id ? '#6ee7b7' : 'var(--text-primary)',
+                    }}
+                    onClick={() => onSelectPreset(cp.id)}
+                  >
+                    {cp.label}
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                      padding: '4px 7px 4px 2px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                    }}
+                    title={`${cp.label} 삭제`}
+                    onClick={() => onDeleteCustomPreset(cp.id)}
+                    aria-label={`${cp.label} 삭제`}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {step1Toast && (
+            <div
+              style={{
+                marginBottom: 12,
+                padding: '8px 12px',
+                borderRadius: 8,
+                background: 'rgba(16, 185, 129, 0.14)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                color: '#6ee7b7',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {step1Toast}
+            </div>
+          )}
+
+          {step2RatioInfo.rawSum > 0 && step2RatioInfo.rawSum !== 100 && (
+            <div
+              style={{
+                marginBottom: 12,
+                padding: '8px 12px',
+                borderRadius: 8,
+                background: 'rgba(59, 130, 246, 0.1)',
+                border: '1px solid rgba(59, 130, 246, 0.28)',
+                fontSize: 12,
+                color: '#bfdbfe',
+              }}
+            >
+              켜진(ON) 알고리즘 합계 <strong>{step2RatioInfo.rawSum}%</strong> → 종합 점수 계산 시{' '}
+              <strong>100% 기준으로 자동 비례 환산</strong>됩니다. ({step2RatioInfo.summaryText})
+            </div>
+          )}
+
+          <div className="grid-2">
+            {PREDICTOR_LIST.map((pred) => {
+              const isOn = enabledMap[pred.id];
+              const weight = weights[pred.id] ?? 0;
+              const eff = step2RatioInfo.items.find((i) => i.id === pred.id)?.effectivePct ?? 0;
+              return (
+                <div key={pred.id} className="algo-row" style={{ marginBottom: 0 }}>
+                  <div className="algo-row-top">
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                        fontSize: 13,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isOn}
+                        onChange={() => onTogglePredictor(pred.id)}
+                      />
+                      {pred.shortName}
+                    </label>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#93c5fd' }}>
+                      {!isOn
+                        ? 'OFF'
+                        : step2RatioInfo.rawSum !== 100 && weight > 0
+                          ? `${weight}% (실제 ${eff}%)`
+                          : `${weight}%`}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    {pred.description}
+                  </div>
+                  <div className="algo-slider-wrap">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={!isOn}
+                      value={weight}
+                      onChange={(e) => onChangeWeight(pred.id, Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div
+            className="row-wrap"
+            style={{
+              marginTop: 14,
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'var(--bg-surface-2)',
+              border: '1px solid var(--border-subtle)',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span style={{ fontSize: 12, fontWeight: 600 }}>
+              현재 조정한 알고리즘 ON/OFF 및 비율을 나만의 프리셋으로 저장:
+            </span>
+            <div className="row-wrap">
+              <input
+                type="text"
+                className="input-field"
+                style={{ width: 200, padding: '5px 10px', fontSize: 12 }}
+                placeholder="프리셋 이름 (예: 내 수렴 50% 전략)"
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveNewPreset();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-emerald"
+                disabled={!newPresetName.trim()}
+                onClick={handleSaveNewPreset}
+              >
+                <Plus size={14} /> 사용자 프리셋 추가
+              </button>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            <StrategyAdvancedPanel
+              params={params}
+              onChangeParams={onChangeParams}
+              filterConfig={filterConfig}
+              onChangeFilterConfig={onChangeFilterConfig}
+              convergedWindow={convergedWindow}
+              isOpen={showAdvanced}
+              onToggle={() => setShowAdvanced((v) => !v)}
+            />
+          </div>
+
+          <div className="wizard-footer">
+            <button type="button" className="btn" onClick={() => onChangeStep(1)}>
+              <ArrowLeft size={15} /> 이전 (내 직감 마킹)
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onChangeStep(3)}
+            >
+              다음: 구매 계획 설정 <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 1: Personal Intuition Condenser Input (Slip-based up to 5+5=10 games) */}
+      {step === 1 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                <Target size={16} color="#fbbf24" /> 1단계: 내 직감 용지 입력 (픽1·픽2 최대 10게임)
+                <span
+                  className={`tag ${
+                    entropyState.source === 'nist-hybrid' ? 'tag-emerald' : 'tag-blue'
+                  }`}
+                  title={
+                    entropyState.source === 'nist-hybrid'
+                      ? `NIST 물리 비콘 512bit 펄스(${entropyState.pulseTime ?? ''}) ⊕ OS 하드웨어 CSPRNG 결합 — 아래 자동·반자동 버튼에 적용`
+                      : '로컬 OS 하드웨어 CSPRNG (오프라인 자동 폴백) — 아래 자동·반자동 버튼에 적용'
+                  }
+                >
+                  <Shield size={11} />
+                  {entropyState.source === 'nist-hybrid'
+                    ? '진짜 난수 적용 (NIST+PC)'
+                    : 'PC 보안 난수 적용'}
+                </span>
+              </h2>
+              <p className="card-subtitle">
+                실제 로또 용지처럼 <strong>픽1 용지(최대 5게임)</strong>와{' '}
+                <strong>픽2 용지(최대 5게임)</strong>를 수동 · 반자동 · 자동으로 채우면, 총 최대
+                10게임의 등장 빈도를 분석해 내 직감 알고리즘이 점수를 계산합니다.
+              </p>
+            </div>
+          </div>
+
+          <div className="helper-box">
+            각 게임마다 번호 6개를 직접 찍거나 하단의 <strong>반자동 · 자동</strong> 버튼(보안·물리
+            난수 적용)으로 채운 뒤 <strong>용지에 게임 추가</strong>를 누르세요. 추가된 게임은{' '}
+            <strong>복사</strong> 버튼으로 그대로 복제할 수 있습니다. (입력하지 않고 넘어가면
+            통계만으로 추천합니다.)
+          </div>
+
+          {step2Notice && (
+            <div
+              style={{
+                marginBottom: 12,
+                padding: '8px 12px',
+                borderRadius: 9,
+                background: 'rgba(245, 158, 11, 0.14)',
+                border: '1px solid rgba(245, 158, 11, 0.4)',
+                color: '#fde68a',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {step2Notice}
+            </div>
+          )}
+
+          <div className="row-wrap" style={{ marginBottom: 12 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${paintMode === 'A' ? 'btn-amber' : ''}`}
+              onClick={() => switchPaintMode('A')}
+            >
+              1차 직감 용지 (픽1 · {gamesA.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${paintMode === 'B' ? 'btn-primary' : ''}`}
+              onClick={() => switchPaintMode('B')}
+            >
+              2차 후보 용지 (픽2 · {gamesB.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${paintMode === 'EX' ? 'tag-rose' : ''}`}
+              style={
+                paintMode === 'EX'
+                  ? { borderColor: '#f43f5e', background: 'rgba(244,63,94,0.22)' }
+                  : undefined
+              }
+              onClick={() => switchPaintMode('EX')}
+            >
+              제외수 ({normalizedPersonal.excluded.length}/{MAX_EXCLUDED})
+            </button>
+          </div>
+
+          <div className="grid-2" style={{ alignItems: 'start' }}>
+            {/* Left: Single-game OMR marking sheet with Auto / Semi-Auto / Clear */}
+            <div>
+              <div className="lotto-slip">
+                <div
+                  className={`lotto-slip-header ${
+                    paintMode === 'B' ? 'mode-b' : paintMode === 'EX' ? 'mode-ex' : ''
+                  }`}
+                >
+                  <div className="row-wrap" style={{ gap: 9 }}>
+                    <span className="lotto-slip-badge">
+                      {paintMode === 'A' ? '1' : paintMode === 'B' ? '2' : 'X'}
+                    </span>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
+                        로또 6/45 ·{' '}
+                        {paintMode === 'A'
+                          ? '픽1 (1차 직감 게임 입력)'
+                          : paintMode === 'B'
+                            ? '픽2 (2차 후보 게임 입력)'
+                            : '제외수 마킹'}
+                      </div>
+                      <div style={{ fontSize: 10, opacity: 0.9 }}>
+                        {paintMode === 'EX'
+                          ? '추천에서 완전히 뺄 번호를 표시하세요'
+                          : '직접 6개 찍거나 아래 반자동·자동을 누르세요'}
+                      </div>
+                    </div>
+                  </div>
+                  <strong style={{ fontSize: 14 }}>
+                    {paintMode === 'EX'
+                      ? `${normalizedPersonal.excluded.length}/${MAX_EXCLUDED}`
+                      : `${draftNumbers.length}/6`}
+                  </strong>
+                </div>
+
+                <div className="lotto-slip-body">
+                  <div className="omr-timing-col" aria-hidden="true">
+                    {Array.from({ length: 7 }, (_, idx) => (
+                      <span key={idx} className="omr-timing-mark" />
+                    ))}
+                  </div>
+
+                  <div className="omr-grid">
+                    {Array.from({ length: 45 }, (_, i) => i + 1).map((num) => {
+                      const isExcluded = normalizedPersonal.excluded.includes(num);
+                      const isMarked =
+                        paintMode === 'EX' ? isExcluded : draftNumbers.includes(num);
+                      const isAutoMarked =
+                        paintMode !== 'EX' && isMarked && draftAutoNumbers.includes(num);
+
+                      const cellClass = isMarked
+                        ? paintMode === 'EX'
+                          ? 'omr-cell marked-ex'
+                          : isAutoMarked
+                            ? 'omr-cell marked-auto'
+                            : 'omr-cell marked'
+                        : paintMode !== 'EX' && isExcluded
+                          ? 'omr-cell disabled-ex'
+                          : 'omr-cell';
+
+                      return (
+                        <button
+                          key={num}
+                          type="button"
+                          className={cellClass}
+                          onClick={() => toggleNumberInPicker(num)}
+                          aria-pressed={isMarked}
+                          title={
+                            paintMode !== 'EX' && isExcluded
+                              ? '제외수로 지정된 번호'
+                              : isAutoMarked
+                                ? '보안·물리 난수로 자동 채워진 번호'
+                                : undefined
+                          }
+                        >
+                          {num}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {paintMode !== 'EX' ? (
+                  <div className="lotto-slip-footer" style={{ flexDirection: 'column', gap: 8 }}>
+                    <div
+                      className="row-wrap"
+                      style={{ width: '100%', justifyContent: 'space-between' }}
+                    >
+                      <div className="row-wrap" style={{ gap: 5 }}>
+                        <button
+                          type="button"
+                          className="omr-action-btn"
+                          onClick={handleDraftAuto}
+                          title="보안·물리 난수로 6개 번호를 모두 자동 추첨합니다"
+                        >
+                          자동 (6개 랜덤)
+                        </button>
+                        <button
+                          type="button"
+                          className="omr-action-btn"
+                          onClick={handleDraftSemiAuto}
+                          title="직접 찍은 번호는 유지하고 빈 자리를 보안·물리 난수로 채웁니다"
+                        >
+                          반자동 (나머지 랜덤)
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="slip-clear-btn"
+                        onClick={() => {
+                          setDraftNumbers([]);
+                          setDraftAutoNumbers([]);
+                        }}
+                      >
+                        비우기
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ width: '100%' }}
+                      disabled={
+                        draftNumbers.length !== 6 ||
+                        (paintMode === 'A' ? gamesA.length : gamesB.length) >=
+                          MAX_PERSONAL_GAMES_PER_SLIP
+                      }
+                      onClick={handleAddDraftGame}
+                    >
+                      <Plus size={14} />
+                      {(paintMode === 'A' ? gamesA.length : gamesB.length) >=
+                      MAX_PERSONAL_GAMES_PER_SLIP
+                        ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지가 5게임으로 가득 찼습니다`
+                        : draftNumbers.length === 6
+                          ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지에 게임 추가 (${
+                              (paintMode === 'A' ? gamesA.length : gamesB.length) + 1
+                            }/5)`
+                          : `6개 마킹 시 ${paintMode === 'A' ? '픽1' : '픽2'} 용지에 추가 (${draftNumbers.length}/6)`}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="lotto-slip-footer">
+                    <span>OMR 7×7 제외수 용지</span>
+                    <button
+                      type="button"
+                      className="slip-clear-btn"
+                      onClick={() =>
+                        onChangePersonalInput({ ...normalizedPersonal, excluded: [] })
+                      }
+                    >
+                      제외수 비우기
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Active Pick Slip (up to 5 games) + Summary + Plan reflection */}
+            <div
+              className="stack-md"
+              style={{
+                padding: 14,
+                borderRadius: 12,
+                background: 'var(--bg-root)',
+                border: '1px solid var(--border-subtle)',
+                fontSize: 13,
+              }}
+            >
+              {paintMode !== 'EX' ? (
+                <div>
+                  <div
+                    className="row-wrap"
+                    style={{ justifyContent: 'space-between', marginBottom: 8 }}
+                  >
+                    <strong>
+                      {paintMode === 'A' ? '픽1 (1차 직감 용지)' : '픽2 (2차 후보 용지)'} ·{' '}
+                      {(paintMode === 'A' ? gamesA : gamesB).length}/{MAX_PERSONAL_GAMES_PER_SLIP}
+                      게임
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={(paintMode === 'A' ? gamesA : gamesB).length === 0}
+                      onClick={() => updateGamesForSlip(paintMode, [])}
+                    >
+                      이 용지 비우기
+                    </button>
+                  </div>
+
+                  <div className="stack-sm">
+                    {ROW_LETTERS.map((letter, idx) => {
+                      const activeList = paintMode === 'A' ? gamesA : gamesB;
+                      const game = activeList[idx];
+                      if (!game) {
+                        return (
+                          <div key={letter} className="pick-slip-row empty">
+                            <span className="row-letter-chip">{letter}</span>
+                            <span className="muted" style={{ fontSize: 12 }}>
+                              비어 있음 — 좌측 용지에서 6개 선택 후 추가
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      const fillLabel =
+                        game.fillType === 'auto'
+                          ? '자동'
+                          : game.fillType === 'semi'
+                            ? '반자동'
+                            : '수동';
+                      const fillTagClass =
+                        game.fillType === 'auto'
+                          ? 'tag-blue'
+                          : game.fillType === 'semi'
+                            ? 'tag-emerald'
+                            : 'tag-amber';
+                      const autoNumSet = new Set(game.autoNumbers ?? []);
+
+                      return (
+                        <div key={game.id} className="pick-slip-row filled">
+                          <div className="row-wrap" style={{ gap: 6 }}>
+                            <span className="row-letter-chip">{letter}</span>
+                            <span
+                              className={`tag ${fillTagClass}`}
+                              style={{ fontSize: 10, padding: '1px 6px' }}
+                            >
+                              {fillLabel}
+                            </span>
+                            <div className="balls-row" style={{ gap: 4 }}>
+                              {game.numbers.map((n) => (
+                                <LottoBall
+                                  key={n}
+                                  num={n}
+                                  size="sm"
+                                  highlight={autoNumSet.has(n)}
+                                  title={
+                                    autoNumSet.has(n)
+                                      ? `${n}번 (보안·물리 난수 자동 채움)`
+                                      : `${n}번 (수동 선택)`
+                                  }
+                                />
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="row-wrap" style={{ gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '4px 7px', fontSize: 11 }}
+                              disabled={activeList.length >= MAX_PERSONAL_GAMES_PER_SLIP}
+                              onClick={() => handleDuplicatePickGame(paintMode, idx)}
+                              title="이 게임을 그대로 복사해서 다음 줄에 추가"
+                            >
+                              <Copy size={12} /> 복사
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '4px 7px', fontSize: 11 }}
+                              onClick={() => handleRemovePickGame(paintMode, idx)}
+                              title="이 게임 삭제"
+                              aria-label={`${letter}줄 삭제`}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: 6 }}>현재 지정된 제외수</div>
+                  <div style={{ fontSize: 12 }}>
+                    <span className="tag tag-rose">제외수</span>{' '}
+                    {normalizedPersonal.excluded.length > 0
+                      ? normalizedPersonal.excluded.join(', ')
+                      : '선택 없음'}
+                  </div>
+                </div>
+              )}
+
+              <hr style={{ borderColor: 'var(--border-subtle)', width: '100%', margin: 0 }} />
+
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                  직감 용지 전체 요약 (픽1 {gamesA.length} + 픽2 {gamesB.length} = 총{' '}
+                  {gamesA.length + gamesB.length}/10게임)
+                </div>
+                <div className="stack-sm" style={{ fontSize: 12 }}>
+                  <div>
+                    <span className="tag tag-amber">픽1(1차)</span>{' '}
+                    {personalFreq.uniqueA.length > 0
+                      ? personalFreq.uniqueA
+                          .map((n) =>
+                            personalFreq.freqA[n] > 1
+                              ? `${n}(${personalFreq.freqA[n]}회)`
+                              : `${n}`,
+                          )
+                          .join(', ')
+                      : '선택 없음'}
+                  </div>
+                  <div>
+                    <span className="tag tag-blue">픽2(2차)</span>{' '}
+                    {personalFreq.uniqueB.length > 0
+                      ? personalFreq.uniqueB
+                          .map((n) =>
+                            personalFreq.freqB[n] > 1
+                              ? `${n}(${personalFreq.freqB[n]}회)`
+                              : `${n}`,
+                          )
+                          .join(', ')
+                      : '선택 없음'}
+                  </div>
+                  <div>
+                    <span className="tag tag-rose">제외수</span>{' '}
+                    {normalizedPersonal.excluded.length > 0
+                      ? normalizedPersonal.excluded.join(', ')
+                      : '선택 없음'}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: 8,
+                  background: 'var(--bg-surface-2)',
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: '#93c5fd', marginBottom: 3 }}>
+                  2·3단계 연계 안내
+                </div>
+                <div className="muted">
+                  2단계에서 고른 전략이나 3단계 용지별 전략에서 <strong>내 직감 번호</strong>가
+                  포함되어 있으면 위 픽1·픽2 번호가 조합에 반영됩니다. 마킹하지 않고 바로 넘어가면
+                  통계 알고리즘만으로 추천합니다.
+                </div>
+              </div>
+
+              <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                <span>한 조합에 반영할 픽1(1차) 개수</span>
+                <div className="row-wrap">
+                  <input
+                    type="number"
+                    className="input-field"
+                    style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
+                    min={1}
+                    max={4}
+                    value={normalizedPersonal.pickMinA}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(4, Number(e.target.value) || 1));
+                      onChangePersonalInput({
+                        ...normalizedPersonal,
+                        pickMinA: v,
+                        pickMaxA: Math.max(v, normalizedPersonal.pickMaxA),
+                      });
+                    }}
+                  />
+                  <span>~</span>
+                  <input
+                    type="number"
+                    className="input-field"
+                    style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
+                    min={1}
+                    max={4}
+                    value={normalizedPersonal.pickMaxA}
+                    onChange={(e) => {
+                      const v = Math.max(
+                        normalizedPersonal.pickMinA,
+                        Math.min(4, Number(e.target.value) || 2),
+                      );
+                      onChangePersonalInput({ ...normalizedPersonal, pickMaxA: v });
+                    }}
+                  />
+                  <span className="muted">개</span>
+                </div>
+              </div>
+
+              <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                <span>한 조합에 반영할 픽2(2차) 개수</span>
+                <div className="row-wrap">
+                  <input
+                    type="number"
+                    className="input-field"
+                    style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
+                    min={0}
+                    max={4}
+                    value={normalizedPersonal.pickMinB}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(4, Number(e.target.value) || 0));
+                      onChangePersonalInput({
+                        ...normalizedPersonal,
+                        pickMinB: v,
+                        pickMaxB: Math.max(v, normalizedPersonal.pickMaxB),
+                      });
+                    }}
+                  />
+                  <span>~</span>
+                  <input
+                    type="number"
+                    className="input-field"
+                    style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
+                    min={0}
+                    max={4}
+                    value={normalizedPersonal.pickMaxB}
+                    onChange={(e) => {
+                      const v = Math.max(
+                        normalizedPersonal.pickMinB,
+                        Math.min(4, Number(e.target.value) || 2),
+                      );
+                      onChangePersonalInput({ ...normalizedPersonal, pickMaxB: v });
+                    }}
+                  />
+                  <span className="muted">개</span>
+                </div>
+              </div>
+
+              <div className="row-wrap">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setDraftNumbers([]);
+                    setDraftAutoNumbers([]);
+                    onChangePersonalInput({
+                      ...normalizedPersonal,
+                      gamesA: [],
+                      gamesB: [],
+                      groupA: [],
+                      groupB: [],
+                      excluded: [],
+                    });
+                  }}
+                >
+                  전체 초기화
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="wizard-footer">
+            <span className="muted" style={{ fontSize: 12 }}>
+              입력하지 않고 넘어가도 다음 단계에서 통계 전략만으로 번호를 뽑을 수 있습니다.
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onChangeStep(2)}
+            >
+              다음: 전략 · 알고리즘 선택 <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: Final Recommended Tickets */}
+      {step === 4 && (
+        <div className="stack-md">
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <Sparkles size={16} color="#22d3ee" /> 4단계: {nextRound}회차 최종 추천 번호
+                  <span className="tag tag-emerald">최고점 순위 조합</span>
+                </h2>
+                <p className="card-subtitle">
+                  각 용지에 지정된 전략 기준 <strong>가장 높은 점수 순서대로</strong> 자동
+                  계산되었습니다. (복사 수가 많은 그룹 → 단독 순으로 최고점 배정)
+                </p>
+              </div>
+            </div>
+
+            {toastMsg && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: '9px 13px',
+                  borderRadius: 9,
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  color: '#6ee7b7',
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                {toastMsg}
+              </div>
+            )}
+
+            {(() => {
+              const slipGroups = Array.from(
+                tickets
+                  .reduce((map, t) => {
+                    const slipNo = t.slipIndex ?? Math.floor((t.index - 1) / 5) + 1;
+                    const arr = map.get(slipNo) ?? [];
+                    arr.push(t);
+                    map.set(slipNo, arr);
+                    return map;
+                  }, new Map<number, GeneratedTicket[]>())
+                  .entries(),
+              ).sort(([a], [b]) => a - b);
+
+              return (
+                <>
+                  <div
+                    className="helper-box"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '8px 12px',
+                      marginBottom: 12,
+                      fontSize: 12,
+                    }}
+                  >
+                    <span>
+                      구매 안내: 총 <strong>{tickets.length}게임</strong> ·{' '}
+                      <strong>{(tickets.length * 1000).toLocaleString()}원</strong> (용지{' '}
+                      <strong>{slipGroups.length}장</strong>) — 같은 그룹 이름(<strong>A·B…</strong>)끼리는
+                      동일한 번호입니다. 위에서부터 순서대로 마킹하세요.
+                    </span>
+                  </div>
+
+                  <div className="slips-grid">
+                    {slipGroups.map(([slipNo, slipTickets]) => {
+                      const slipStrategy = slipTickets[0]?.strategyLabel;
+                      const slipRows = slipTickets.map(
+                        (t, idx) => t.groupKey ?? t.rowLetter ?? ROW_LETTERS[idx],
+                      );
+                      const slipGroupDesc = formatSlipGroupsSummary(slipRows);
+                      return (
+                        <div key={slipNo} className="result-slip-card">
+                          <div className="result-slip-head">
+                            <div className="row-wrap" style={{ gap: 6 }}>
+                              <strong style={{ fontSize: 13, color: '#fde68a' }}>
+                                {slipNo}번째 용지 ({slipTickets.length}게임 ·{' '}
+                                {(slipTickets.length * 1000).toLocaleString()}원)
+                              </strong>
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                {slipGroupDesc}
+                              </span>
+                            </div>
+                            {slipStrategy && (
+                              <span className="tag tag-blue" style={{ fontSize: 10 }}>
+                                {slipStrategy}
+                              </span>
+                            )}
+                          </div>
+
+                          {slipTickets.map((t, idx) => {
+                            const gk = t.groupKey ?? t.rowLetter ?? ROW_LETTERS[idx];
+                            const isShared = Boolean(t.setLabel && t.setLabel.includes('그룹'));
+                            return (
+                              <div
+                                key={t.index}
+                                className={`result-slip-row group-row-${gk} ${
+                                  isShared ? 'condensed' : ''
+                                }`}
+                                title={`${t.summary} · 합계 ${t.sum} · 홀짝 ${t.oddCount}:${6 - t.oddCount} · 분산도(AC) ${t.ac}`}
+                              >
+                                <div className="row-wrap" style={{ gap: 6, flexShrink: 0 }}>
+                                  <span className={`row-letter-chip group-chip-${gk}`}>{gk}</span>
+                                  <span
+                                    className={`tag group-tag-${gk}`}
+                                    style={{ fontSize: 10, padding: '2px 6px' }}
+                                  >
+                                    {t.setLabel ?? `${gk} 단독`}
+                                  </span>
+                                </div>
+
+                                <div className="balls-row" style={{ gap: 5 }}>
+                                  {t.numbers.map((num) => (
+                                    <LottoBall
+                                      key={num}
+                                      num={num}
+                                      size="sm"
+                                      source={t.mode === 'condensed' ? t.sources[num] : undefined}
+                                    />
+                                  ))}
+                                </div>
+
+                                <span
+                                  className="muted"
+                                  style={{ fontSize: 11, fontWeight: 700, flexShrink: 0 }}
+                                >
+                                  {t.compositeScore.toFixed(2)}점
+                                </span>
+                              </div>
+                            );
+                          })}
+
+                          {slipTickets.length < 5 && (
+                            <div
+                              className="muted"
+                              style={{
+                                fontSize: 11,
+                                textAlign: 'right',
+                                paddingTop: 2,
+                              }}
+                            >
+                              나머지 {5 - slipTickets.length}줄 미구매
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
+
+            <div className="wizard-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onChangeStep(3)}
+              >
+                <ArrowLeft size={15} /> 이전 (구매 계획 수정)
+              </button>
+              <div className="row-wrap">
+                <button type="button" className="btn" onClick={copyAllTickets}>
+                  <Copy size={14} /> 조합 복사
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-emerald"
+                  onClick={() => {
+                    onSaveTickets();
+                    const hasManual =
+                      personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
+                    flashToast(
+                      hasManual
+                        ? `${nextRound}회차 추천 조합이 저장되었고, 내 직감 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
+                        : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.`,
+                    );
+                  }}
+                >
+                  <BookmarkPlus size={14} /> 이 번호 저장하기
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header" style={{ marginBottom: showScoreBoard ? 14 : 0 }}>
+              <div>
+                <h2 className="card-title">1~45번 알고리즘 종합 점수 자세히 보기</h2>
+                <p className="card-subtitle">
+                  각 번호가 5개 알고리즘에서 몇 점을 받아 조합되었는지 확인하고 싶을 때 펼쳐보세요.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowScoreBoard((v) => !v)}
+              >
+                {showScoreBoard ? '점수판 접기 ▲' : '점수판 펼치기 ▼'}
+              </button>
+            </div>
+
+            {showScoreBoard && (
+              <>
+                <div className="heatmap-grid">
+                  {Array.from({ length: 45 }, (_, i) => i + 1).map((num) => {
+                    const score = evaluation.compositeScores[num] ?? 50;
+                    const ratio =
+                      maxComposite > minComposite
+                        ? (score - minComposite) / (maxComposite - minComposite)
+                        : 0.5;
+                    const bgAlpha = (0.06 + ratio * 0.34).toFixed(2);
+                    const isSelected = selectedNum === num;
+                    const rank = evaluation.topNumbers.indexOf(num) + 1;
+
+                    return (
+                      <button
+                        key={num}
+                        type="button"
+                        className={`heatmap-cell ${isSelected ? 'selected' : ''}`}
+                        style={{ background: `rgba(59, 130, 246, ${bgAlpha})` }}
+                        onClick={() => setSelectedNum(num)}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: 13 }}>{num}</div>
+                        <div style={{ fontSize: 11, color: '#93c5fd', fontWeight: 700 }}>
+                          {score.toFixed(0)}점
+                        </div>
+                        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>#{rank}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: 14,
+                    padding: 13,
+                    borderRadius: 10,
+                    background: 'var(--bg-surface-2)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div
+                    className="row-wrap"
+                    style={{ justifyContent: 'space-between', marginBottom: 8 }}
+                  >
+                    <div className="row-wrap">
+                      <LottoBall num={selectedNum} size="md" />
+                      <strong>{selectedNum}번 알고리즘별 상세 기여도</strong>
+                    </div>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8' }}>
+                      종합 {evaluation.compositeScores[selectedNum]?.toFixed(1)}점 (전체{' '}
+                      {evaluation.topNumbers.indexOf(selectedNum) + 1}위)
+                    </span>
+                  </div>
+
+                  <div className="stack-sm">
+                    {PREDICTOR_LIST.map((pred) => {
+                      const subScore = evaluation.breakdown[selectedNum]?.[pred.id] ?? 0;
+                      const reason = evaluation.results[pred.id]?.reasons[selectedNum] ?? '';
+                      return (
+                        <div key={pred.id} style={{ fontSize: 12 }}>
+                          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                            <span>
+                              <strong>{pred.shortName}</strong>{' '}
+                              <span className="muted">
+                                (가중치 {enabledMap[pred.id] ? `${weights[pred.id]}%` : 'OFF'})
+                              </span>
+                            </span>
+                            <strong>{subScore.toFixed(1)}점</strong>
+                          </div>
+                          <div
+                            style={{
+                              height: 6,
+                              borderRadius: 999,
+                              background: 'var(--bg-root)',
+                              overflow: 'hidden',
+                              margin: '4px 0',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${Math.min(100, Math.max(0, subScore))}%`,
+                                height: '100%',
+                                background: enabledMap[pred.id] ? '#3b82f6' : '#475569',
+                              }}
+                            />
+                          </div>
+                          <div className="muted">{reason}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Per-Slip Custom Strategy Overlay Modal */}
+      {customModalSlipIdx !== null && planSlips[customModalSlipIdx] && modalDraft && (
+        <StrategyEditorModal
+          title={`${customModalSlipIdx + 1}번째 용지 커스텀 전략 설정`}
+          subtitle="이 용지에만 적용할 알고리즘 ON/OFF, 가중치 비율, 고급 설정을 즉석에서 조정하세요."
+          draft={modalDraft}
+          convergedWindow={convergedWindow}
+          customPresets={customPresets}
+          onChangeDraft={setModalDraft}
+          onCancel={closeCustomModal}
+          onApply={applyCustomModal}
+        />
+      )}
+    </div>
+  );
+};

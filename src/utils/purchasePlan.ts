@@ -1,0 +1,425 @@
+import type {
+  AlgorithmParams,
+  CombinationFilterConfig,
+  GeneratedTicket,
+  PredictorEnabledMap,
+  PredictorId,
+  PredictorWeights,
+  PurchasePlan,
+  SlipGroupKey,
+  SlipPlan,
+} from '../types/lotto';
+
+export const MAX_SLIPS = 20;
+export const MAX_GAMES_PER_SLIP = 5;
+export const SLIP_GROUP_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
+export const ROW_LETTERS = SLIP_GROUP_KEYS;
+
+const VALID_GROUP_KEYS = new Set<SlipGroupKey>(SLIP_GROUP_KEYS);
+
+export const DEFAULT_PURCHASE_PLAN: PurchasePlan = {
+  slips: [
+    {
+      id: 'slip-1',
+      rows: ['A', 'A', 'B', 'C', 'D'],
+      presetId: 'current',
+    },
+  ],
+};
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(num)));
+}
+
+export function canonicalizeSlipRows(rawRows: unknown[]): SlipGroupKey[] {
+  const valid: SlipGroupKey[] = [];
+  for (const item of rawRows) {
+    if (typeof item === 'string' && VALID_GROUP_KEYS.has(item as SlipGroupKey)) {
+      valid.push(item as SlipGroupKey);
+      if (valid.length >= MAX_GAMES_PER_SLIP) break;
+    }
+  }
+  if (valid.length === 0) return ['A'];
+
+  const remap = new Map<SlipGroupKey, SlipGroupKey>();
+  const out: SlipGroupKey[] = [];
+  for (const key of valid) {
+    let mapped = remap.get(key);
+    if (!mapped) {
+      mapped = SLIP_GROUP_KEYS[remap.size];
+      remap.set(key, mapped);
+    }
+    out.push(mapped);
+  }
+  return out;
+}
+
+export interface SlipGroupStat {
+  key: SlipGroupKey;
+  count: number;
+  firstIdx: number;
+}
+
+export function getSlipGroupStats(rows: SlipGroupKey[]): SlipGroupStat[] {
+  const map = new Map<SlipGroupKey, SlipGroupStat>();
+  rows.forEach((key, idx) => {
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(key, { key, count: 1, firstIdx: idx });
+    }
+  });
+  return Array.from(map.values());
+}
+
+export function getNextGroupKey(rows: SlipGroupKey[]): SlipGroupKey | null {
+  const usedCount = getSlipGroupStats(rows).length;
+  return usedCount < SLIP_GROUP_KEYS.length ? SLIP_GROUP_KEYS[usedCount] : null;
+}
+
+export function formatSlipGroupsSummary(rows: SlipGroupKey[]): string {
+  const stats = getSlipGroupStats(rows);
+  if (stats.length === 1 && stats[0].count > 1) {
+    return `${stats[0].key}×${stats[0].count} (전체 동일)`;
+  }
+  if (stats.every((s) => s.count === 1)) {
+    return `${stats.map((s) => s.key).join(' · ')} (모두 개별)`;
+  }
+  return stats.map((s) => (s.count > 1 ? `${s.key}×${s.count}` : s.key)).join(' · ');
+}
+
+interface LegacySlipShape {
+  id?: string;
+  rows?: unknown[];
+  totalGames?: number;
+  sameGamesPerSet?: number;
+  duplicateSetCount?: number;
+  algorithmGames?: number;
+  sameNumberGames?: number;
+  presetId?: string;
+  customWeights?: Partial<PredictorWeights>;
+  customEnabled?: Partial<PredictorEnabledMap>;
+  customParams?: Partial<AlgorithmParams>;
+  customFilterConfig?: Partial<CombinationFilterConfig>;
+}
+
+const PREDICTOR_IDS: readonly PredictorId[] = [
+  'meanReversion',
+  'gapHazard',
+  'emaMomentum',
+  'markovSynergy',
+  'personalCondenser',
+] as const;
+
+function sanitizeWeights(raw: unknown): PredictorWeights | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out = {} as PredictorWeights;
+  let hasAny = false;
+  for (const id of PREDICTOR_IDS) {
+    const val = Number(obj[id]);
+    if (Number.isFinite(val)) hasAny = true;
+    out[id] = Number.isFinite(val) ? Math.max(0, Math.min(100, val)) : 0;
+  }
+  return hasAny ? out : undefined;
+}
+
+function sanitizeEnabled(raw: unknown): PredictorEnabledMap | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out = {} as PredictorEnabledMap;
+  let hasAny = false;
+  for (const id of PREDICTOR_IDS) {
+    if (typeof obj[id] === 'boolean') hasAny = true;
+    out[id] = Boolean(obj[id]);
+  }
+  return hasAny ? out : undefined;
+}
+
+function buildRowsFromCounts(
+  totalGames: number,
+  sameGamesPerSet: number,
+  duplicateSetCount: number,
+): SlipGroupKey[] {
+  const rows: SlipGroupKey[] = [];
+  let keyIdx = 0;
+  for (let s = 0; s < duplicateSetCount; s += 1) {
+    const key = SLIP_GROUP_KEYS[keyIdx++];
+    for (let k = 0; k < sameGamesPerSet && rows.length < totalGames; k += 1) {
+      rows.push(key);
+    }
+  }
+  while (rows.length < totalGames && keyIdx < SLIP_GROUP_KEYS.length) {
+    rows.push(SLIP_GROUP_KEYS[keyIdx++]);
+  }
+  return canonicalizeSlipRows(rows);
+}
+
+export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): SlipPlan {
+  const presetId =
+    typeof overrides.presetId === 'string' && overrides.presetId.trim()
+      ? overrides.presetId
+      : 'current';
+  const id =
+    typeof overrides.id === 'string' && overrides.id.trim()
+      ? overrides.id
+      : `slip-${Date.now()}-${index}`;
+
+  let rows: SlipGroupKey[];
+  if (Array.isArray(overrides.rows) && overrides.rows.length > 0) {
+    rows = canonicalizeSlipRows(overrides.rows);
+  } else {
+    const totalGames = clampInt(overrides.totalGames, 1, MAX_GAMES_PER_SLIP, MAX_GAMES_PER_SLIP);
+    if (overrides.sameGamesPerSet !== undefined || overrides.duplicateSetCount !== undefined) {
+      const rawPerSet = clampInt(overrides.sameGamesPerSet, 1, totalGames, 1);
+      const maxSets = rawPerSet >= 2 ? Math.floor(totalGames / rawPerSet) : 0;
+      const rawSets = clampInt(
+        overrides.duplicateSetCount,
+        0,
+        maxSets,
+        rawPerSet >= 2 && maxSets >= 1 ? 1 : 0,
+      );
+      if (rawPerSet >= 2 && rawSets >= 1) {
+        rows = buildRowsFromCounts(totalGames, rawPerSet, rawSets);
+      } else {
+        rows = SLIP_GROUP_KEYS.slice(0, totalGames);
+      }
+    } else if (overrides.sameNumberGames !== undefined) {
+      const legacySame = clampInt(overrides.sameNumberGames, 0, totalGames, 0);
+      if (legacySame >= 2) {
+        rows = buildRowsFromCounts(totalGames, legacySame, 1);
+      } else {
+        rows = SLIP_GROUP_KEYS.slice(0, totalGames);
+      }
+    } else {
+      rows = SLIP_GROUP_KEYS.slice(0, totalGames);
+    }
+  }
+
+  const customWeights = sanitizeWeights(overrides.customWeights);
+  const customEnabled = sanitizeEnabled(overrides.customEnabled);
+  const customParams =
+    overrides.customParams && typeof overrides.customParams === 'object'
+      ? {
+          tolerancePct: Number(overrides.customParams.tolerancePct ?? 2.5),
+          convergenceWindowOverride:
+            overrides.customParams.convergenceWindowOverride === null ||
+            overrides.customParams.convergenceWindowOverride === undefined
+              ? null
+              : Number(overrides.customParams.convergenceWindowOverride),
+          emaHalfLife: Number(overrides.customParams.emaHalfLife ?? 10),
+          markovBlend: Number(overrides.customParams.markovBlend ?? 0.5),
+        }
+      : undefined;
+  const customFilterConfig =
+    overrides.customFilterConfig && typeof overrides.customFilterConfig === 'object'
+      ? {
+          enabled: Boolean(overrides.customFilterConfig.enabled ?? true),
+          minSum: Number(overrides.customFilterConfig.minSum ?? 90),
+          maxSum: Number(overrides.customFilterConfig.maxSum ?? 180),
+          minOdd: Number(overrides.customFilterConfig.minOdd ?? 1),
+          maxOdd: Number(overrides.customFilterConfig.maxOdd ?? 5),
+          minHigh: Number(overrides.customFilterConfig.minHigh ?? 1),
+          maxHigh: Number(overrides.customFilterConfig.maxHigh ?? 5),
+          maxConsecutive: Number(overrides.customFilterConfig.maxConsecutive ?? 3),
+          maxSameDecade: Number(overrides.customFilterConfig.maxSameDecade ?? 3),
+          minAC: Number(overrides.customFilterConfig.minAC ?? 7),
+        }
+      : undefined;
+
+  return {
+    id,
+    rows,
+    presetId,
+    ...(customWeights ? { customWeights } : {}),
+    ...(customEnabled ? { customEnabled } : {}),
+    ...(customParams ? { customParams } : {}),
+    ...(customFilterConfig ? { customFilterConfig } : {}),
+  };
+}
+
+interface LegacyPurchasePlan {
+  totalBudget?: number;
+  sameGamesPerSet?: number;
+  duplicateSetCount?: number;
+  slipPresets?: unknown[];
+}
+
+export function normalizePurchasePlan(raw: unknown): PurchasePlan {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as { slips?: unknown } & LegacyPurchasePlan;
+
+    if (Array.isArray(obj.slips) && obj.slips.length > 0) {
+      const normalizedSlips = obj.slips.slice(0, MAX_SLIPS).map((item, idx) => {
+        const s = item && typeof item === 'object' ? (item as LegacySlipShape) : {};
+        return createSlipPlan(idx + 1, {
+          id: typeof s.id === 'string' && s.id.trim() ? s.id : `slip-${idx + 1}`,
+          rows: s.rows,
+          totalGames: s.totalGames,
+          sameGamesPerSet: s.sameGamesPerSet,
+          duplicateSetCount: s.duplicateSetCount,
+          algorithmGames: s.algorithmGames,
+          sameNumberGames: s.sameNumberGames,
+          presetId: s.presetId,
+          customWeights: s.customWeights,
+          customEnabled: s.customEnabled,
+          customParams: s.customParams,
+          customFilterConfig: s.customFilterConfig,
+        });
+      });
+      return { slips: normalizedSlips };
+    }
+
+    if (typeof obj.totalBudget === 'number' && Number.isFinite(obj.totalBudget)) {
+      const totalGames = clampInt(
+        Math.floor(obj.totalBudget / 1000),
+        1,
+        MAX_SLIPS * MAX_GAMES_PER_SLIP,
+        MAX_GAMES_PER_SLIP,
+      );
+      const slipCount = Math.ceil(totalGames / MAX_GAMES_PER_SLIP);
+      const sameGames = clampInt(obj.sameGamesPerSet, 1, MAX_GAMES_PER_SLIP, 1);
+      const maxSets = Math.floor(totalGames / sameGames);
+      const setCount = clampInt(obj.duplicateSetCount, 0, maxSets, 0);
+      const legacyPresets = Array.isArray(obj.slipPresets) ? obj.slipPresets : [];
+
+      const slips: SlipPlan[] = [];
+      for (let s = 0; s < slipCount; s += 1) {
+        const cap = s < slipCount - 1 ? MAX_GAMES_PER_SLIP : totalGames - s * MAX_GAMES_PER_SLIP;
+        const hasSet = s < setCount && sameGames >= 2 && cap >= sameGames;
+        const presetRaw = legacyPresets[s];
+        slips.push(
+          createSlipPlan(s + 1, {
+            id: `slip-${s + 1}`,
+            totalGames: cap,
+            sameGamesPerSet: hasSet ? sameGames : 1,
+            duplicateSetCount: hasSet ? 1 : 0,
+            presetId: typeof presetRaw === 'string' && presetRaw.trim() ? presetRaw : 'current',
+          }),
+        );
+      }
+      return { slips };
+    }
+  }
+
+  return {
+    slips: DEFAULT_PURCHASE_PLAN.slips.map((s) => ({ ...s, rows: [...s.rows] })),
+  };
+}
+
+export interface PurchasePlanSummary {
+  slipCount: number;
+  totalGames: number;
+  totalBudget: number;
+  totalSharedGames: number;
+  totalDistinctCombos: number;
+  totalSingleGames: number;
+}
+
+export function summarizePurchasePlan(plan: PurchasePlan): PurchasePlanSummary {
+  const normalized = normalizePurchasePlan(plan);
+  let totalGames = 0;
+  let totalSharedGames = 0;
+  let totalDistinctCombos = 0;
+
+  for (const slip of normalized.slips) {
+    totalGames += slip.rows.length;
+    const stats = getSlipGroupStats(slip.rows);
+    totalDistinctCombos += stats.length;
+    for (const g of stats) {
+      if (g.count > 1) {
+        totalSharedGames += g.count;
+      }
+    }
+  }
+
+  return {
+    slipCount: normalized.slips.length,
+    totalGames,
+    totalBudget: totalGames * 1000,
+    totalSharedGames,
+    totalDistinctCombos,
+    totalSingleGames: totalGames - totalSharedGames,
+  };
+}
+
+export interface GroupedSlipTickets {
+  slipNo: number;
+  totalGames: number;
+  rows: SlipGroupKey[];
+  summaryText: string;
+  strategyLabel?: string;
+  tickets: GeneratedTicket[];
+}
+
+export function groupTicketsBySlip(
+  tickets: GeneratedTicket[],
+  purchasePlan?: PurchasePlan,
+): GroupedSlipTickets[] {
+  const grouped = new Map<number, GeneratedTicket[]>();
+  for (const t of tickets) {
+    const slipNo = t.slipIndex ?? Math.floor((t.index - 1) / MAX_GAMES_PER_SLIP) + 1;
+    const arr = grouped.get(slipNo) ?? [];
+    arr.push(t);
+    grouped.set(slipNo, arr);
+  }
+
+  if (purchasePlan?.slips && purchasePlan.slips.length > 0) {
+    const normalized = normalizePurchasePlan(purchasePlan);
+    const result: GroupedSlipTickets[] = [];
+    normalized.slips.forEach((slip, sIdx) => {
+      const slipNo = sIdx + 1;
+      const slipTickets = grouped.get(slipNo) ?? [];
+      if (slipTickets.length === 0) return;
+      const rows = slipTickets.map((t, rIdx) => t.groupKey ?? slip.rows[rIdx] ?? SLIP_GROUP_KEYS[rIdx]);
+      const canonical = canonicalizeSlipRows(rows);
+      result.push({
+        slipNo,
+        totalGames: slipTickets.length,
+        rows: canonical,
+        summaryText: formatSlipGroupsSummary(canonical),
+        strategyLabel: slipTickets[0]?.strategyLabel,
+        tickets: slipTickets,
+      });
+    });
+    if (result.length > 0) {
+      return result;
+    }
+  }
+
+  return Array.from(grouped.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([slipNo, list]) => {
+      const hasGroupKeys = list.some((t) => Boolean(t.groupKey));
+      let rows: SlipGroupKey[];
+      if (hasGroupKeys) {
+        rows = canonicalizeSlipRows(
+          list.map((t, i) => t.groupKey ?? SLIP_GROUP_KEYS[i] ?? 'A'),
+        );
+      } else {
+        const comboToKey = new Map<string, SlipGroupKey>();
+        rows = canonicalizeSlipRows(
+          list.map((t) => {
+            const comboKey = t.numbers.join(',');
+            let mapped = comboToKey.get(comboKey);
+            if (!mapped) {
+              mapped = SLIP_GROUP_KEYS[Math.min(comboToKey.size, SLIP_GROUP_KEYS.length - 1)];
+              comboToKey.set(comboKey, mapped);
+            }
+            return mapped;
+          }),
+        );
+      }
+      return {
+        slipNo,
+        totalGames: list.length,
+        rows,
+        summaryText: formatSlipGroupsSummary(rows),
+        strategyLabel: list[0]?.strategyLabel,
+        tickets: list,
+      };
+    });
+}

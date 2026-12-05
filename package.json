@@ -1,0 +1,28 @@
+{
+  "name": "lotto-pgc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "동행복권 로또 당첨 이력 평균 수렴 분석 및 복합 예측 GUI 프로그램",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs --open-app",
+    "sync": "node scripts/sync-draws.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

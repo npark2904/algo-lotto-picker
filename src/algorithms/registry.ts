@@ -1,0 +1,275 @@
+import type {
+  CompositeEvaluation,
+  LottoPredictor,
+  PredictorContext,
+  PredictorEnabledMap,
+  PredictorId,
+  PredictorResult,
+  PredictorWeights,
+} from '../types/lotto';
+import { emaMomentumPredictor } from './emaMomentum';
+import { gapHazardPredictor } from './gapHazard';
+import { markovSynergyPredictor } from './markovSynergy';
+import { meanReversionPredictor } from './meanReversion';
+import { personalCondenserPredictor } from './personalCondenser';
+
+/**
+ * Plugin-style predictor registry.
+ * Adding a new algorithm module only requires registering it here.
+ */
+export const PREDICTOR_LIST: LottoPredictor[] = [
+  meanReversionPredictor,
+  gapHazardPredictor,
+  emaMomentumPredictor,
+  markovSynergyPredictor,
+  personalCondenserPredictor,
+];
+
+export const PREDICTOR_MAP: Record<PredictorId, LottoPredictor> = {
+  meanReversion: meanReversionPredictor,
+  gapHazard: gapHazardPredictor,
+  emaMomentum: emaMomentumPredictor,
+  markovSynergy: markovSynergyPredictor,
+  personalCondenser: personalCondenserPredictor,
+};
+
+export interface PredictorPreset {
+  id: string;
+  label: string;
+  description: string;
+  category?: 'single' | 'combo';
+  weights: PredictorWeights;
+  enabled: PredictorEnabledMap;
+}
+
+export const PREDICTOR_PRESETS: PredictorPreset[] = [
+  {
+    id: 'only-meanReversion',
+    label: '평균 수렴 단독',
+    description: '수렴 주기 W* 대비 부족 출현·회귀 압력 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 100,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-gapHazard',
+    label: '오래 안 나온 번호 단독',
+    description: '장기 미출현(콜드 넘버) 갭 위상 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 100,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: true,
+      emaMomentum: false,
+      markovSynergy: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-emaMomentum',
+    label: '최근 자주 나온 번호 단독',
+    description: '최근 단기 출현 추세(핫 넘버 EMA 모멘텀 100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 100,
+      markovSynergy: 0,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: true,
+      markovSynergy: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-markovSynergy',
+    label: '연관 번호 단독',
+    description: '역대 동반 출현 시너지(마코프 연관성 100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 100,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: true,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-personalCondenser',
+    label: '내 직감 번호 단독',
+    description: '1단계에서 마킹한 내 직감 번호 가중치(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      personalCondenser: 100,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      personalCondenser: true,
+    },
+  },
+  {
+    id: 'balanced',
+    label: '균형 복합',
+    description: '평균 수렴(35%) + 오래 안 나온 번호(25%) + 최근 자주 나온 번호(15%) + 연관 번호(15%) + 내 직감(10%)',
+    category: 'combo',
+    weights: {
+      meanReversion: 35,
+      gapHazard: 25,
+      emaMomentum: 15,
+      markovSynergy: 15,
+      personalCondenser: 10,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      personalCondenser: true,
+    },
+  },
+  {
+    id: 'convergence',
+    label: '평균 수렴 집중',
+    description: '수렴 주기 W* 내 과소 출현 및 평균 복귀 임박 번호 집중 공략',
+    weights: {
+      meanReversion: 60,
+      gapHazard: 25,
+      emaMomentum: 5,
+      markovSynergy: 10,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'condenser',
+    label: '내 직감 번호 집중',
+    description: '1·2차 직감 번호를 한 줄당 1~2개씩 나눠 담고 나머지 자리를 통계 상위 번호로 채움',
+    weights: {
+      meanReversion: 35,
+      gapHazard: 20,
+      emaMomentum: 10,
+      markovSynergy: 10,
+      personalCondenser: 25,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      personalCondenser: true,
+    },
+  },
+  {
+    id: 'hotCold',
+    label: '핫·콜드 조화',
+    description: '단기 상승 모멘텀(핫 넘버)과 미출현 회귀(콜드 넘버)를 반반 결합',
+    weights: {
+      meanReversion: 30,
+      gapHazard: 20,
+      emaMomentum: 35,
+      markovSynergy: 15,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      personalCondenser: false,
+    },
+  },
+];
+
+export function evaluateComposite(
+  ctx: PredictorContext,
+  weights: PredictorWeights,
+  enabledMap: PredictorEnabledMap,
+  options?: { skipDisabled?: boolean },
+): CompositeEvaluation {
+  const results = {} as Record<PredictorId, PredictorResult>;
+  let activeWeightSum = 0;
+
+  for (const predictor of PREDICTOR_LIST) {
+    const isActive = Boolean(enabledMap[predictor.id] && (weights[predictor.id] ?? 0) > 0);
+    if (options?.skipDisabled && !isActive) {
+      continue;
+    }
+    results[predictor.id] = predictor.evaluate(ctx);
+    if (isActive) {
+      activeWeightSum += weights[predictor.id];
+    }
+  }
+
+  const compositeScores: Record<number, number> = {};
+  const breakdown: Record<number, Record<PredictorId, number>> = {};
+
+  for (let num = 1; num <= 45; num += 1) {
+    let weightedSum = 0;
+    const numBreak = {} as Record<PredictorId, number>;
+
+    for (const predictor of PREDICTOR_LIST) {
+      const id = predictor.id;
+      const rawScore = results[id]?.scores[num] ?? 50;
+      const w = enabledMap[id] ? Math.max(0, weights[id] ?? 0) : 0;
+      numBreak[id] = Number(rawScore.toFixed(1));
+      weightedSum += rawScore * w;
+    }
+
+    breakdown[num] = numBreak;
+    compositeScores[num] =
+      activeWeightSum > 0 ? Number((weightedSum / activeWeightSum).toFixed(6)) : 50;
+  }
+
+  const topNumbers = Array.from({ length: 45 }, (_, i) => i + 1).sort(
+    (a, b) => compositeScores[b] - compositeScores[a],
+  );
+
+  return {
+    compositeScores,
+    breakdown,
+    results,
+    topNumbers,
+  };
+}
