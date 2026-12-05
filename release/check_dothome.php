@@ -81,12 +81,241 @@ function lpgc_test_filesystem() {
         }
     }
 
+    // 3) Parent directory (outside web root if script is at html/) write test
+    $parentDir = dirname($dir);
+    $parentDirWritable = false;
+    $parentWriteOk = false;
+    $parentWriteError = null;
+    $openBasedir = ini_get('open_basedir');
+
+    if ($parentDir !== '' && $parentDir !== $dir) {
+        $parentDirWritable = @is_writable($parentDir);
+        $parentTmp = $parentDir . DIRECTORY_SEPARATOR . '.lotto_parent_' . str_replace('.', '', uniqid('', true)) . '.tmp';
+        try {
+            $written = @file_put_contents($parentTmp, 'parent-ok');
+            if ($written === false) {
+                $err = error_get_last();
+                $parentWriteError = isset($err['message']) ? $err['message'] : 'parent file_put_contents failed';
+            } else {
+                $readBack = @file_get_contents($parentTmp);
+                if ($readBack === 'parent-ok') {
+                    $parentWriteOk = true;
+                } else {
+                    $parentWriteError = 'Parent readback verification mismatch';
+                }
+            }
+        } finally {
+            if (file_exists($parentTmp)) {
+                @unlink($parentTmp);
+            }
+        }
+    } else {
+        $parentWriteError = 'No parent directory';
+    }
+
     return [
         'dirWritable' => $dirWritable,
         'fileWriteOk' => $fileWriteOk,
         'fileWriteError' => $fileWriteError,
         'subdirWriteOk' => $subdirWriteOk,
         'subdirWriteError' => $subdirWriteError,
+        'parentDirWritable' => $parentDirWritable,
+        'parentWriteOk' => $parentWriteOk,
+        'parentWriteError' => $parentWriteError,
+        'openBasedir' => $openBasedir !== false && $openBasedir !== '' ? $openBasedir : null,
+    ];
+}
+
+function lpgc_test_sqlite() {
+    $hasPdo = class_exists('PDO');
+    $drivers = $hasPdo ? PDO::getAvailableDrivers() : [];
+    $pdoSqliteLoaded = extension_loaded('pdo_sqlite') || in_array('sqlite', $drivers, true);
+    $sqlite3ExtLoaded = extension_loaded('sqlite3');
+
+    $res = [
+        'pdoLoaded' => $hasPdo,
+        'pdoSqliteLoaded' => $pdoSqliteLoaded,
+        'sqlite3ExtLoaded' => $sqlite3ExtLoaded,
+        'sqliteVersion' => null,
+        'dbWriteOk' => false,
+        'walModeSupported' => false,
+        'journalModeActual' => null,
+        'foreignKeysOk' => false,
+        'error' => null,
+    ];
+
+    if (!$hasPdo || !$pdoSqliteLoaded) {
+        $res['error'] = 'PDO 또는 pdo_sqlite 드라이버가 활성화되지 않았습니다.';
+        return $res;
+    }
+
+    $tmpDb = __DIR__ . DIRECTORY_SEPARATOR . '.lotto_sq_' . str_replace('.', '', uniqid('', true)) . '.sqlite';
+    $pdo = null;
+
+    try {
+        $pdo = new PDO('sqlite:' . $tmpDb, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 5,
+        ]);
+        $res['sqliteVersion'] = $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+
+        $jm = $pdo->query('PRAGMA journal_mode = WAL')->fetchColumn();
+        $res['journalModeActual'] = $jm !== false ? (string) $jm : null;
+        $res['walModeSupported'] = ($res['journalModeActual'] !== null && strtolower($res['journalModeActual']) === 'wal');
+
+        $pdo->exec('PRAGMA foreign_keys = ON');
+        $fk = $pdo->query('PRAGMA foreign_keys')->fetchColumn();
+        $res['foreignKeysOk'] = ((int) $fk === 1);
+
+        $pdo->exec('CREATE TABLE t_probe (id INTEGER PRIMARY KEY, val TEXT NOT NULL)');
+        $stmt = $pdo->prepare('INSERT INTO t_probe (val) VALUES (:val)');
+        $stmt->execute([':val' => 'dothome-ok']);
+        $got = $pdo->query("SELECT val FROM t_probe WHERE id = 1")->fetchColumn();
+        $res['dbWriteOk'] = ($got === 'dothome-ok');
+    } catch (Exception $e) {
+        $res['error'] = $e->getMessage();
+    } catch (Throwable $t) {
+        $res['error'] = $t->getMessage();
+    } finally {
+        $pdo = null;
+        foreach ([$tmpDb, $tmpDb . '-wal', $tmpDb . '-shm', $tmpDb . '-journal'] as $f) {
+            if (file_exists($f)) {
+                @unlink($f);
+            }
+        }
+    }
+
+    return $res;
+}
+
+function lpgc_test_auth_crypto() {
+    $argonConst = defined('PASSWORD_ARGON2ID');
+    $argonOk = false;
+    $argonErr = null;
+    if ($argonConst) {
+        try {
+            $h = @password_hash('LottoTest#2026', PASSWORD_ARGON2ID);
+            if (is_string($h) && $h !== '' && @password_verify('LottoTest#2026', $h)) {
+                $argonOk = true;
+            } else {
+                $argonErr = 'PASSWORD_ARGON2ID hashing returned false';
+            }
+        } catch (Throwable $e) {
+            $argonErr = $e->getMessage();
+        } catch (Exception $e) {
+            $argonErr = $e->getMessage();
+        }
+    }
+
+    $bcryptOk = false;
+    $bcryptErr = null;
+    if (defined('PASSWORD_BCRYPT')) {
+        try {
+            $hb = @password_hash('LottoTest#2026', PASSWORD_BCRYPT, ['cost' => 10]);
+            if (is_string($hb) && $hb !== '' && @password_verify('LottoTest#2026', $hb)) {
+                $bcryptOk = true;
+            } else {
+                $bcryptErr = 'PASSWORD_BCRYPT hashing returned false';
+            }
+        } catch (Throwable $e) {
+            $bcryptErr = $e->getMessage();
+        } catch (Exception $e) {
+            $bcryptErr = $e->getMessage();
+        }
+    }
+
+    $randomBytesOk = false;
+    if (function_exists('random_bytes')) {
+        try {
+            $rb = random_bytes(16);
+            $randomBytesOk = (strlen($rb) === 16);
+        } catch (Exception $e) {
+            $randomBytesOk = false;
+        }
+    }
+
+    return [
+        'argon2idDefined' => $argonConst,
+        'argon2idOk' => $argonOk,
+        'argon2idError' => $argonErr,
+        'bcryptOk' => $bcryptOk,
+        'bcryptError' => $bcryptErr,
+        'randomBytesOk' => $randomBytesOk,
+        'hashHmacOk' => function_exists('hash_hmac') && in_array('sha256', hash_algos(), true),
+        'sessionSavePath' => session_save_path() ?: null,
+        'sessionSavePathWritable' => session_save_path() ? @is_writable(session_save_path()) : null,
+    ];
+}
+
+function lpgc_test_tcp_connect($target, $timeoutSec) {
+    $start = microtime(true);
+    $errno = 0;
+    $errstr = '';
+    $canSocket = function_exists('stream_socket_client');
+    $fn = $canSocket ? 'stream_socket_client' : (function_exists('fsockopen') ? 'fsockopen' : null);
+
+    if ($fn === null) {
+        return [
+            'target' => $target,
+            'ok' => false,
+            'elapsedMs' => 0,
+            'error' => 'stream_socket_client / fsockopen disabled',
+        ];
+    }
+
+    $fp = null;
+    if ($canSocket) {
+        $fp = @stream_socket_client($target, $errno, $errstr, $timeoutSec);
+    } else {
+        $hostPort = preg_replace('#^tcp://#', '', $target);
+        $parts = explode(':', $hostPort);
+        if (count($parts) === 2) {
+            $fp = @fsockopen($parts[0], (int) $parts[1], $errno, $errstr, $timeoutSec);
+        }
+    }
+    $elapsedMs = (int) round((microtime(true) - $start) * 1000);
+
+    if ($fp !== false && $fp !== null) {
+        @fclose($fp);
+        return [
+            'target' => $target,
+            'ok' => true,
+            'elapsedMs' => $elapsedMs,
+            'error' => null,
+        ];
+    }
+
+    return [
+        'target' => $target,
+        'ok' => false,
+        'elapsedMs' => $elapsedMs,
+        'error' => ($errstr !== '' ? $errstr : 'connect failed') . ' (errno ' . $errno . ')',
+    ];
+}
+
+function lpgc_test_mail_capabilities() {
+    $disabledRaw = (string) ini_get('disable_functions');
+    $disabledList = array_filter(array_map('trim', explode(',', $disabledRaw)));
+    $relevant = ['mail', 'fsockopen', 'stream_socket_client', 'curl_exec'];
+    $disabledHit = [];
+    foreach ($relevant as $fn) {
+        if (in_array($fn, $disabledList, true)) {
+            $disabledHit[] = $fn;
+        }
+    }
+
+    return [
+        'mailFunctionAvailable' => function_exists('mail') && !in_array('mail', $disabledList, true),
+        'sendmailPath' => ini_get('sendmail_path') ?: null,
+        'smtpIni' => ini_get('SMTP') ?: null,
+        'smtpPortIni' => ini_get('smtp_port') ?: null,
+        'disabledFunctionsHit' => $disabledHit,
+        'outboundPorts' => [
+            'gmailSmtp587' => lpgc_test_tcp_connect('tcp://smtp.gmail.com:587', 3),
+            'gmailSmtp465' => lpgc_test_tcp_connect('ssl://smtp.gmail.com:465', 3),
+            'naverSmtp587' => lpgc_test_tcp_connect('tcp://smtp.naver.com:587', 3),
+            'resendApi443' => lpgc_test_tcp_connect('ssl://api.resend.com:443', 3),
+        ],
     ];
 }
 
@@ -322,6 +551,82 @@ if ($action === 'method_test') {
     ]);
 }
 
+if ($action === 'session_init') {
+    $token = bin2hex(function_exists('random_bytes') ? random_bytes(8) : openssl_random_pseudo_bytes(8));
+    $started = @session_start();
+    if ($started) {
+        $_SESSION['lpgc_diag_token'] = $token;
+    }
+    lpgc_send_json([
+        'started' => (bool) $started,
+        'sessionId' => $started ? session_id() : null,
+        'token' => $token,
+    ]);
+}
+
+if ($action === 'session_verify') {
+    $started = @session_start();
+    $saved = ($started && isset($_SESSION['lpgc_diag_token'])) ? $_SESSION['lpgc_diag_token'] : null;
+    if ($started && isset($_SESSION['lpgc_diag_token'])) {
+        unset($_SESSION['lpgc_diag_token']);
+    }
+    lpgc_send_json([
+        'started' => (bool) $started,
+        'token' => $saved,
+    ]);
+}
+
+if ($action === 'htaccess_setup') {
+    $subName = '.lotto_sec_' . preg_replace('/[^a-zA-Z0-9]/', '', str_replace('.', '', uniqid('', true)));
+    $subPath = __DIR__ . DIRECTORY_SEPARATOR . $subName;
+    $htaccessPath = $subPath . DIRECTORY_SEPARATOR . '.htaccess';
+    $probePath = $subPath . DIRECTORY_SEPARATOR . 'probe.txt';
+    $created = false;
+    $errMsg = null;
+
+    if (@mkdir($subPath, 0755)) {
+        $htaccessBody = "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n";
+        $w1 = @file_put_contents($htaccessPath, $htaccessBody);
+        $w2 = @file_put_contents($probePath, 'SENSITIVE_DB_PROBE');
+        if ($w1 !== false && $w2 !== false) {
+            $created = true;
+        } else {
+            $err = error_get_last();
+            $errMsg = isset($err['message']) ? $err['message'] : 'Failed to write htaccess probe files';
+        }
+    } else {
+        $err = error_get_last();
+        $errMsg = isset($err['message']) ? $err['message'] : 'Failed to create htaccess test dir';
+    }
+
+    if (!$created) {
+        if (file_exists($probePath)) @unlink($probePath);
+        if (file_exists($htaccessPath)) @unlink($htaccessPath);
+        if (is_dir($subPath)) @rmdir($subPath);
+    }
+
+    lpgc_send_json([
+        'created' => $created,
+        'dirName' => $created ? $subName : null,
+        'probeUrl' => $created ? ($subName . '/probe.txt') : null,
+        'error' => $errMsg,
+    ]);
+}
+
+if ($action === 'htaccess_cleanup') {
+    $dirName = isset($_GET['dir']) ? (string) $_GET['dir'] : '';
+    $cleaned = false;
+    if (preg_match('/^\.lotto_sec_[a-zA-Z0-9]+$/', $dirName)) {
+        $subPath = __DIR__ . DIRECTORY_SEPARATOR . $dirName;
+        if (is_dir($subPath)) {
+            @unlink($subPath . DIRECTORY_SEPARATOR . 'probe.txt');
+            @unlink($subPath . DIRECTORY_SEPARATOR . '.htaccess');
+            $cleaned = @rmdir($subPath);
+        }
+    }
+    lpgc_send_json(['cleaned' => (bool) $cleaned]);
+}
+
 if ($action === 'server_check') {
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ||
         (isset($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443);
@@ -348,6 +653,9 @@ if ($action === 'server_check') {
     ];
 
     $filesystem = lpgc_test_filesystem();
+    $sqlite = lpgc_test_sqlite();
+    $authCrypto = lpgc_test_auth_crypto();
+    $mailCaps = lpgc_test_mail_capabilities();
     $dhlottery = lpgc_test_dhlottery();
     $nistBeacon = lpgc_test_nist_beacon();
 
@@ -355,6 +663,9 @@ if ($action === 'server_check') {
         'checkedAt' => gmdate('c'),
         'env' => $env,
         'filesystem' => $filesystem,
+        'sqlite' => $sqlite,
+        'authCrypto' => $authCrypto,
+        'mail' => $mailCaps,
         'dhlottery' => $dhlottery,
         'nistBeacon' => $nistBeacon,
     ]);
@@ -536,7 +847,7 @@ if ($action === 'server_check') {
     <header>
       <div>
         <h1>LottoPGC 닷홈 호스팅 환경 진단</h1>
-        <p class="subtitle">PHP, 파일 쓰기, 동행복권·NIST 아웃바운드 통신, HTTP 메서드, 브라우저 저장 기능을 한 번에 점검합니다.</p>
+        <p class="subtitle">PHP, SQLite, 보안 경로(.htaccess), 세션/암호해시, 메일/SMTP 포트, 동행복권 API, HTTP 메서드를 한 번에 점검합니다.</p>
       </div>
       <button id="retestBtn" class="btn" type="button">다시 테스트</button>
     </header>
@@ -668,11 +979,63 @@ if ($action === 'server_check') {
         };
       }
 
+      async function testSessionRoundTrip() {
+        try {
+          var r1 = await fetch('?action=session_init&_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+          var j1 = await r1.json();
+          if (!j1 || !j1.started || !j1.token) {
+            return { ok: false, error: 'session_init failed', step1: j1 };
+          }
+          var r2 = await fetch('?action=session_verify&_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+          var j2 = await r2.json();
+          var matched = Boolean(j2 && j2.started && j2.token === j1.token);
+          return {
+            ok: matched,
+            sessionId: j1.sessionId,
+            tokenMatched: matched,
+            error: matched ? null : '세션 쿠키가 다음 요청까지 유지되지 않았습니다.'
+          };
+        } catch (err) {
+          return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+      }
+
+      async function testHtaccessBlock() {
+        var setup = null;
+        try {
+          var sRes = await fetch('?action=htaccess_setup&_=' + Date.now(), { cache: 'no-store' });
+          setup = await sRes.json();
+          if (!setup || !setup.created || !setup.probeUrl) {
+            return { ok: false, blocked: false, error: (setup && setup.error) || '테스트 폴더 생성 실패' };
+          }
+          var pRes = await fetch(setup.probeUrl + '?_=' + Date.now(), { cache: 'no-store' });
+          var pBody = await pRes.text();
+          var leaked = pRes.status === 200 && pBody.indexOf('SENSITIVE_DB_PROBE') !== -1;
+          var blocked = (pRes.status === 403 || pRes.status === 404) && !leaked;
+          return {
+            ok: blocked,
+            blocked: blocked,
+            leaked: leaked,
+            httpStatus: pRes.status
+          };
+        } catch (err) {
+          return { ok: false, blocked: false, error: err && err.message ? err.message : String(err) };
+        } finally {
+          if (setup && setup.dirName) {
+            try {
+              await fetch('?action=htaccess_cleanup&dir=' + encodeURIComponent(setup.dirName) + '&_=' + Date.now(), { cache: 'no-store' });
+            } catch (e) {}
+          }
+        }
+      }
+
       function renderCards(report) {
         var html = '';
         var s = report.server;
         var m = report.methods;
         var b = report.browser;
+        var sess = report.session;
+        var ht = report.htaccessBlock;
 
         if (!s || s.fetchError) {
           html += makeCard('서버 진단 호출', 'fail', '실패', [
@@ -691,14 +1054,51 @@ if ($action === 'server_check') {
           ]);
 
           var fs = s.filesystem || {};
-          var fsAllOk = fs.dirWritable && fs.fileWriteOk && fs.subdirWriteOk;
-          var fsPartial = fs.fileWriteOk || fs.subdirWriteOk;
-          var fsLevel = fsAllOk ? 'ok' : (fsPartial ? 'warn' : 'fail');
-          var fsBadge = fsAllOk ? '쓰기 가능' : (fsPartial ? '일부 제한' : '쓰기 불가');
-          html += makeCard('파일 및 하위 폴더 쓰기 권한', fsLevel, fsBadge, [
-            '폴더 쓰기(is_writable): ' + (fs.dirWritable ? '가능' : '불가'),
-            '파일 생성/읽기/삭제: ' + (fs.fileWriteOk ? '성공' : ('실패 - ' + (fs.fileWriteError || ''))),
-            '하위 폴더(data/) 생성/쓰기: ' + (fs.subdirWriteOk ? '성공' : ('실패 - ' + (fs.subdirWriteError || '')))
+          var dbSafeOutside = Boolean(fs.parentWriteOk);
+          var htBlocked = Boolean(ht && ht.blocked);
+          var fsAllOk = fs.dirWritable && fs.fileWriteOk && fs.subdirWriteOk && (dbSafeOutside || htBlocked);
+          var fsLevel = fsAllOk ? 'ok' : (fs.fileWriteOk ? 'warn' : 'fail');
+          var fsBadge = dbSafeOutside ? '상위폴더 보관 가능' : (htBlocked ? '.htaccess 차단 가능' : '보안경로 점검필요');
+          html += makeCard('파일 쓰기 & DB 보안 경로', fsLevel, fsBadge, [
+            '현재 폴더 / 하위 폴더 쓰기: ' + (fs.fileWriteOk && fs.subdirWriteOk ? '성공' : '실패'),
+            '상위(웹루트 밖) 쓰기: ' + (fs.parentWriteOk ? '가능 (최적 — 외부 다운로드 원천 차단)' : ('불가 - ' + (fs.parentWriteError || '권한 제한'))),
+            '.htaccess 직접접근 차단 테스트: ' + (htBlocked ? ('성공 (HTTP ' + ht.httpStatus + ')') : ('실패/미확인 (HTTP ' + (ht ? ht.httpStatus : '-') + ')')),
+            'open_basedir: ' + (fs.openBasedir || '제한 없음')
+          ]);
+
+          var sq = s.sqlite || {};
+          var sqLevel = (sq.pdoSqliteLoaded && sq.dbWriteOk) ? (sq.walModeSupported ? 'ok' : 'warn') : 'fail';
+          var sqBadge = (sq.pdoSqliteLoaded && sq.dbWriteOk) ? ('사용 가능 (' + (sq.sqliteVersion || 'SQLite') + ')') : '지원 안됨';
+          var sqLines = [
+            'PDO / pdo_sqlite: ' + (sq.pdoSqliteLoaded ? '지원' : '미지원') + ' / sqlite3 확장: ' + (sq.sqlite3ExtLoaded ? '지원' : '미지원'),
+            'DB 파일 생성 · CRUD 테스트: ' + (sq.dbWriteOk ? '성공' : ('실패 - ' + (sq.error || ''))),
+            'WAL 모드 / 외래키(CASCADE): ' + (sq.walModeSupported ? 'WAL 지원' : ('WAL 미지원(' + (sq.journalModeActual || '-') + ')')) + ' / ' + (sq.foreignKeysOk ? 'FK ON' : 'FK OFF')
+          ];
+          html += makeCard('SQLite 데이터베이스', sqLevel, sqBadge, sqLines);
+
+          var ac = s.authCrypto || {};
+          var hashOk = ac.argon2idOk || ac.bcryptOk;
+          var sessOk = Boolean(sess && sess.ok);
+          var acLevel = (hashOk && sessOk) ? (ac.argon2idOk ? 'ok' : 'warn') : 'fail';
+          var acBadge = (hashOk && sessOk) ? (ac.argon2idOk ? 'Argon2id + 세션 정상' : 'Bcrypt + 세션 정상') : '일부 실패';
+          html += makeCard('암호 해싱 & PHP 세션', acLevel, acBadge, [
+            'Argon2id: ' + (ac.argon2idOk ? '지원 (최고 등급)' : '미지원') + ' / Bcrypt: ' + (ac.bcryptOk ? '지원' : '미지원'),
+            '난수(random_bytes) & HMAC-SHA256: ' + (ac.randomBytesOk && ac.hashHmacOk ? '정상' : '실패'),
+            '실제 브라우저 세션 쿠키 유지: ' + (sessOk ? '성공' : ('실패 - ' + (sess ? sess.error : ''))),
+            '세션 저장 경로: ' + (ac.sessionSavePath || '기본값')
+          ]);
+
+          var ml = s.mail || {};
+          var ports = ml.outboundPorts || {};
+          var anySmtp = (ports.gmailSmtp587 && ports.gmailSmtp587.ok) || (ports.gmailSmtp465 && ports.gmailSmtp465.ok) || (ports.naverSmtp587 && ports.naverSmtp587.ok);
+          var apiOk = Boolean(ports.resendApi443 && ports.resendApi443.ok);
+          var mailLevel = (anySmtp || apiOk) ? 'ok' : (ml.mailFunctionAvailable ? 'warn' : 'fail');
+          var mailBadge = anySmtp ? '외부 SMTP 가능' : (apiOk ? 'HTTPS 메일 API 가능' : (ml.mailFunctionAvailable ? '기본 mail()만 가능' : '발송 제한'));
+          html += makeCard('이메일 발송 (암호 초기화용)', mailLevel, mailBadge, [
+            'PHP mail() 함수: ' + (ml.mailFunctionAvailable ? '활성화됨' : '비활성화됨'),
+            'Gmail SMTP (587 / 465): ' + ((ports.gmailSmtp587 && ports.gmailSmtp587.ok) ? '587 열림' : '587 차단') + ' / ' + ((ports.gmailSmtp465 && ports.gmailSmtp465.ok) ? '465 열림' : '465 차단'),
+            'Naver SMTP (587): ' + ((ports.naverSmtp587 && ports.naverSmtp587.ok) ? '열림' : '차단'),
+            'HTTPS 메일 API (Resend 443): ' + (apiOk ? '연결 가능' : '차단/실패')
           ]);
 
           var dh = s.dhlottery || {};
@@ -727,12 +1127,14 @@ if ($action === 'server_check') {
         var getOk = m.GET && m.GET.ok;
         var postOk = m.POST && m.POST.ok;
         var putOk = m.PUT && m.PUT.ok;
-        var mLevel = (getOk && postOk && putOk) ? 'ok' : ((getOk && postOk) ? 'warn' : 'fail');
-        var mBadge = (getOk && postOk && putOk) ? '모두 허용' : ((getOk && postOk) ? 'PUT 제한됨 (POST 사용)' : '제한 있음');
+        var delOk = m.DELETE && m.DELETE.ok;
+        var mLevel = (getOk && postOk && putOk && delOk) ? 'ok' : ((getOk && postOk) ? 'warn' : 'fail');
+        var mBadge = (getOk && postOk && putOk && delOk) ? '모두 허용' : ((getOk && postOk) ? 'PUT/DELETE 일부 제한' : '제한 있음');
         html += makeCard('HTTP 메서드 지원 여부', mLevel, mBadge, [
           'GET: ' + (getOk ? '허용' : '실패 (HTTP ' + (m.GET ? m.GET.httpStatus : 0) + ')'),
           'POST: ' + (postOk ? '허용' : '실패 (HTTP ' + (m.POST ? m.POST.httpStatus : 0) + ')'),
-          'PUT: ' + (putOk ? '허용' : '차단/실패 (HTTP ' + (m.PUT ? m.PUT.httpStatus : 0) + ' — 저장 API를 POST로 구성 필요)')
+          'PUT: ' + (putOk ? '허용' : '차단/실패 (HTTP ' + (m.PUT ? m.PUT.httpStatus : 0) + ' — 저장 API를 POST로 구성 필요)'),
+          'DELETE: ' + (delOk ? '허용' : '차단/실패 (HTTP ' + (m.DELETE ? m.DELETE.httpStatus : 0) + ' — 삭제 API를 POST로 구성 필요)')
         ]);
 
         var bLevel = (b.cryptoRandomValuesOk && b.localStorageOk) ? 'ok' : (b.cryptoRandomValuesOk || b.localStorageOk ? 'warn' : 'fail');
@@ -750,7 +1152,7 @@ if ($action === 'server_check') {
         retestBtn.disabled = true;
         copyBtn.disabled = true;
         copyFeedback.textContent = '';
-        statusEl.textContent = '서버 및 브라우저 환경을 점검하고 있습니다... (최대 15초 소요)';
+        statusEl.textContent = '서버 및 브라우저 환경을 점검하고 있습니다... (최대 20초 소요)';
         rawEl.textContent = '진단 중...';
         cardsEl.innerHTML = '';
 
@@ -770,6 +1172,9 @@ if ($action === 'server_check') {
         var methodGet = await testHttpMethod('GET', null);
         var methodPost = await testHttpMethod('POST', { ping: 'post-ok' });
         var methodPut = await testHttpMethod('PUT', { ping: 'put-ok' });
+        var methodDelete = await testHttpMethod('DELETE', null);
+        var sessionResult = await testSessionRoundTrip();
+        var htaccessResult = await testHtaccessBlock();
         var browserResult = testBrowserFeatures();
 
         var fullReport = {
@@ -777,8 +1182,11 @@ if ($action === 'server_check') {
           methods: {
             GET: methodGet,
             POST: methodPost,
-            PUT: methodPut
+            PUT: methodPut,
+            DELETE: methodDelete
           },
+          session: sessionResult,
+          htaccessBlock: htaccessResult,
           browser: browserResult
         };
 
