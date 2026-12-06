@@ -7,10 +7,10 @@ import { normalizeScoresTo100 } from './normalize';
 
 export const personalCondenserPredictor: LottoPredictor = {
   id: 'personalCondenser',
-  name: '내 직감 번호 집중 분석',
-  shortName: '내 직감 번호',
+  name: '불운 역전 마킹 집중 분석',
+  shortName: '불운 역전',
   description:
-    '내가 마킹한 1·2차 직감 용지(최대 10게임)에서 반복 등장한 핵심 번호와 통계 지표를 결합해 점수를 계산합니다.',
+    '내가 마킹한 1·2차 불운 역전 용지(최대 10게임)에서 반복 등장한 핵심 번호와 통계 지표를 결합해 점수를 계산합니다.',
   defaultWeight: 10,
 
   evaluate(ctx: PredictorContext): PredictorResult {
@@ -46,7 +46,7 @@ export const personalCondenserPredictor: LottoPredictor = {
           reasons[num] = '사용자 제외수로 지정됨';
         } else {
           raw[num] = 50 + luckBonus(num);
-          reasons[num] = '1·2차 직감 용지 미입력 (중립 기준 적용)';
+          reasons[num] = '1·2차 불운 역전 용지 미입력 (중립 기준 적용)';
         }
       }
       return {
@@ -88,7 +88,7 @@ export const personalCondenserPredictor: LottoPredictor = {
         const tierBase = rank <= Math.max(2, Math.ceil(rankedA.length / 2)) ? 66 : 46;
 
         raw[num] = tierBase + ratioBonus + base * 0.3;
-        reasons[num] = `1차 직감 용지 ${countA}/${totalGamesA}게임 등장${
+        reasons[num] = `1차 마킹 용지 ${countA}/${totalGamesA}게임 등장${
           countB > 0 ? ` (+ 2차 ${countB}/${totalGamesB}게임)` : ''
         } · 핵심 후보 ${rank}순위`;
       } else if (countB > 0) {

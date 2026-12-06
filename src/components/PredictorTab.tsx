@@ -2,12 +2,11 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Ban,
   BookmarkPlus,
   ChevronRight,
   Copy,
-  Pin,
   Plus,
+  Power,
   Shield,
   Sliders,
   Sparkles,
@@ -52,12 +51,12 @@ import {
   ROW_LETTERS,
   summarizePurchasePlan,
 } from '../utils/purchasePlan';
+import { useBackOverlay } from '../utils/backNavigation';
 import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
-import { StrategyDropdown } from './StrategyDropdown';
 import {
   StrategyAdvancedPanel,
   StrategyEditorModal,
@@ -147,13 +146,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     slipIdx: number;
     tab: SlipNumberTab;
   } | null>(null);
+  const [unappliedTestMode, setUnappliedTestMode] = useState(false);
 
   const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
   const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
-  const currentPresetLabel =
-    PREDICTOR_PRESETS.find((p) => p.id === activePreset)?.label ||
-    customPresets.find((p) => p.id === activePreset)?.label ||
-    '현재 조정 비율';
   const step2RatioInfo = computeStrategyRatios(weights, enabledMap);
   const isKnownPreset =
     PREDICTOR_PRESETS.some((p) => p.id === activePreset) ||
@@ -444,6 +440,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     setModalDraft(null);
   };
 
+  useBackOverlay(customModalSlipIdx !== null && Boolean(modalDraft), closeCustomModal);
+  useBackOverlay(Boolean(numberModalState), () => setNumberModalState(null));
+
   const applyCustomModal = () => {
     if (customModalSlipIdx === null || !modalDraft) return;
     updateSlip(customModalSlipIdx, {
@@ -499,6 +498,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         <button
           type="button"
           className={`wizard-step-chip ${step === 1 ? 'active' : step > 1 ? 'done' : ''}`}
+          disabled={step === 3 && unappliedTestMode}
           onClick={() => onChangeStep(1)}
         >
           1단계 · 불운 역전 마킹
@@ -507,9 +507,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         <button
           type="button"
           className={`wizard-step-chip ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}
+          disabled={step === 3 && unappliedTestMode}
           onClick={() => onChangeStep(2)}
         >
-          2단계 · 전략 선택
+          2단계 · 구매 계획
         </button>
         <ChevronRight size={14} className="muted" />
         <button
@@ -517,30 +518,31 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           className={`wizard-step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}
           onClick={() => onChangeStep(3)}
         >
-          3단계 · 구매 계획
+          3단계 · 전략 선택
         </button>
         <ChevronRight size={14} className="muted" />
         <button
           type="button"
           className={`wizard-step-chip ${step === 4 ? 'active' : ''}`}
+          disabled={step === 3 && unappliedTestMode}
           onClick={() => onChangeStep(4)}
         >
           4단계 · 최종 번호
         </button>
       </div>
 
-      {/* STEP 3: Per-Slip Purchase Plan & Strategy Selection */}
-      {step === 3 && (
+      {/* STEP 2: Purchase Plan (Slips & Group Copies only; strategies/fixed/excluded moved to Step 3) */}
+      {step === 2 && (
         <div className="card">
           <div className="card-header">
             <div>
               <h2 className="card-title">
-                <Wallet size={16} color="#38bdf8" /> 3단계: 로또 용지별 구매 계획 및 전략 선택
+                <Wallet size={16} color="#38bdf8" /> 2단계: 로또 용지별 구매 계획
               </h2>
               <p className="card-subtitle">
-                용지마다 적용할 <strong>전략 프리셋 또는 커스텀 비율</strong>을 선택하고, 아래
-                비어 있는 줄에서 <strong>+ 신규 번호</strong> · <strong>A복사 · B복사</strong>로
-                구매 구성을 완성하세요.
+                용지 장수와 각 용지의 게임 구성(<strong>+ 신규 번호</strong> ·{' '}
+                <strong>A복사 · B복사</strong>)을 설정하세요. 용지별 적용 전략과 고정수·제외수는
+                다음 <strong>3단계</strong>에서 지정합니다.
               </p>
             </div>
             <span className="tag tag-blue">
@@ -620,74 +622,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                         <Trash2 size={13} />
                       </button>
                     </div>
-                  </div>
-
-                  {/* Per-slip strategy selector with hover ratio preview */}
-                  {(() => {
-                    const hasExplicitPreset = Boolean(slip.presetId && slip.presetId !== 'current');
-                    const effectivePresetId = hasExplicitPreset
-                      ? (slip.presetId as string)
-                      : resolvedDefaultSlipPresetId;
-                    const effectiveCustomWeights = hasExplicitPreset
-                      ? slip.customWeights
-                      : (slip.customWeights ?? weights);
-                    const effectiveCustomEnabled = hasExplicitPreset
-                      ? slip.customEnabled
-                      : (slip.customEnabled ?? enabledMap);
-                    return (
-                      <div className="plan-slip-strategy">
-                        <span className="plan-slip-strategy-label">적용 전략</span>
-                        <StrategyDropdown
-                          value={effectivePresetId}
-                          onChange={(nextId) => handleSelectSlipStrategy(sIdx, nextId)}
-                          onOpenCustom={() => openSlipCustomModal(sIdx)}
-                          currentWeights={weights}
-                          currentEnabled={enabledMap}
-                          currentPresetLabel={currentPresetLabel}
-                          customPresets={customPresets}
-                          slipCustomWeights={effectiveCustomWeights}
-                          slipCustomEnabled={effectiveCustomEnabled}
-                          includeCurrentOption={false}
-                          ariaLabel={`${sIdx + 1}번째 용지 적용 전략`}
-                          variant="paper"
-                        />
-                      </div>
-                    );
-                  })()}
-
-                  <div className="plan-slip-numbers-bar">
-                    <button
-                      type="button"
-                      className={`plan-slip-num-pill ${
-                        (slip.fixedNumbers?.length ?? 0) > 0 ? 'has-fixed' : ''
-                      }`}
-                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'fixed' })}
-                      title="이 용지에 무조건 포함할 고정수 설정"
-                    >
-                      <Pin size={11} />
-                      <span>
-                        고정수{' '}
-                        {(slip.fixedNumbers?.length ?? 0) > 0
-                          ? slip.fixedNumbers!.join(',')
-                          : '없음'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`plan-slip-num-pill ${
-                        (slip.excludedNumbers?.length ?? 0) > 0 ? 'has-excluded' : ''
-                      }`}
-                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'excluded' })}
-                      title="이 용지에서 완전히 제외할 번호 설정"
-                    >
-                      <Ban size={11} />
-                      <span>
-                        제외수{' '}
-                        {(slip.excludedNumbers?.length ?? 0) > 0
-                          ? slip.excludedNumbers!.join(',')
-                          : '없음'}
-                      </span>
-                    </button>
                   </div>
 
                   {/* Actual OMR-style 5-row preview with inline Add/Copy actions */}
@@ -805,28 +739,28 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </div>
 
           <div className="wizard-footer">
-            <button type="button" className="btn" onClick={() => onChangeStep(2)}>
-              <ArrowLeft size={15} /> 이전 (전략 선택)
+            <button type="button" className="btn" onClick={() => onChangeStep(1)}>
+              <ArrowLeft size={16} /> 이전
             </button>
             <button
               type="button"
               className="btn btn-primary"
-              onClick={goToFinalStep}
+              onClick={() => onChangeStep(3)}
             >
-              다음: 최종 번호 뽑기 <ArrowRight size={15} />
+              다음 <ArrowRight size={16} />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 2: Strategy & Algorithm Weights + Separated Backtest Playground */}
-      {step === 2 && (
+      {/* STEP 3: Strategy & Algorithm Weights + Strategy Application & Backtest */}
+      {step === 3 && (
         <div className="step2-stack">
           <div className="card">
             <div className="card-header">
               <div>
                 <h2 className="card-title">
-                  <Sliders size={16} /> 2단계: 예측 전략 및 알고리즘 선택
+                  <Sliders size={16} /> 3단계: 예측 전략 및 알고리즘 선택
                 </h2>
                 <p className="card-subtitle">
                   어떤 통계 기준으로 다음 번호를 추릴지 선택하세요.
@@ -837,8 +771,8 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             <div className="helper-box">
               예측 정확도를 높이려면 <strong>알고리즘을 2~3개만 선택하는 것을 추천</strong>합니다.
               좌측 <strong>분석 기준 기간</strong>에 따라 추천 결과가 달라질 수 있으므로,{' '}
-              <strong>아래 [과거 회차 모의실험]</strong>에서 적중률을 먼저 테스트해 본 뒤 최적의
-              조합을 찾아보세요.
+              <strong>아래 [전략 적용 및 사전 검증]</strong>에서 용지별 전략을 확인하고 적중률을
+              미리 테스트해 보세요.
             </div>
 
           <div className="stack-sm" style={{ marginBottom: 12 }}>
@@ -1051,23 +985,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               onToggle={() => setShowAdvanced((v) => !v)}
             />
           </div>
-
-            <div className="wizard-footer">
-              <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-                <ArrowLeft size={15} /> 이전 (불운 역전 마킹)
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onChangeStep(3)}
-              >
-                다음: 구매 계획 설정 <ArrowRight size={15} />
-              </button>
-            </div>
           </div>
 
-          <div className="step2-section-divider" role="separator" aria-label="전략 사전 검증 영역">
-            <span className="step2-section-pill">전략 사전 검증 · 과거 회차 모의실험</span>
+          <div className="step2-section-divider" role="separator" aria-label="전략 적용 및 사전 검증 영역">
+            <span className="step2-section-pill">전략 적용 및 사전 검증 (과거 회차 모의실험)</span>
           </div>
 
           <BacktestTab
@@ -1080,9 +1001,42 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             params={params}
             filterConfig={filterConfig}
             personalInput={personalInput}
-            convergedWindow={convergedWindow}
-            onAddCustomPreset={onAddCustomPreset}
+            purchasePlan={purchasePlan}
+            resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
+            unappliedTestMode={unappliedTestMode}
+            onChangeUnappliedTestMode={setUnappliedTestMode}
+            onSelectSlipStrategy={handleSelectSlipStrategy}
+            onOpenSlipCustomModal={openSlipCustomModal}
+            onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
           />
+
+          <div className="wizard-footer">
+            <button
+              type="button"
+              className="btn"
+              disabled={unappliedTestMode}
+              onClick={() => onChangeStep(2)}
+            >
+              <ArrowLeft size={16} /> 이전
+            </button>
+            {unappliedTestMode && (
+              <button
+                type="button"
+                className="btn btn-amber"
+                onClick={() => setUnappliedTestMode(false)}
+              >
+                <Power size={15} style={{ flexShrink: 0 }} /> 구매 계획 테스트 종료
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={unappliedTestMode}
+              onClick={goToFinalStep}
+            >
+              다음 <ArrowRight size={16} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1112,7 +1066,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <p className="card-subtitle">
                 실제 로또 용지처럼 <strong>픽1 용지(최대 5게임)</strong>와{' '}
                 <strong>픽2 용지(최대 5게임)</strong>를 수동 · 반자동 · 자동으로 채우면, 총 최대
-                10게임의 등장 빈도를 분석해 내 직감 알고리즘이 점수를 계산합니다.
+                10게임의 등장 빈도를 분석해 불운 역전 알고리즘이 점수를 계산합니다.
               </p>
             </div>
           </div>
@@ -1139,7 +1093,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               상위 번호로 채워드립니다.
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 5 }}>
-              · 직감 번호를 입력하지 않고 바로 넘어가면 순수 통계 알고리즘만으로 추천합니다.
+              · 마킹 번호를 입력하지 않고 바로 넘어가면 순수 통계 알고리즘만으로 추천합니다.
             </div>
           </div>
 
@@ -1166,7 +1120,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               className={`btn btn-sm ${paintMode === 'A' ? 'btn-amber' : ''}`}
               onClick={() => switchPaintMode('A')}
             >
-              1차 직감 용지 (픽1 · {gamesA.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
+              1차 마킹 용지 (픽1 · {gamesA.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
             </button>
             <button
               type="button"
@@ -1187,7 +1141,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
                         로또 6/45 ·{' '}
-                        {paintMode === 'A' ? '픽1 (1차 직감 게임 입력)' : '픽2 (2차 후보 게임 입력)'}
+                        {paintMode === 'A' ? '픽1 (1차 마킹 게임 입력)' : '픽2 (2차 후보 게임 입력)'}
                       </div>
                       <div style={{ fontSize: 10, opacity: 0.9 }}>
                         직접 6개 찍거나 아래 반자동·자동을 누르세요
@@ -1312,7 +1266,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   style={{ justifyContent: 'space-between', marginBottom: 8 }}
                 >
                   <strong>
-                    {paintMode === 'A' ? '픽1 (1차 직감 용지)' : '픽2 (2차 후보 용지)'} ·{' '}
+                    {paintMode === 'A' ? '픽1 (1차 마킹 용지)' : '픽2 (2차 후보 용지)'} ·{' '}
                     {(paintMode === 'A' ? gamesA : gamesB).length}/{MAX_PERSONAL_GAMES_PER_SLIP}
                     게임
                   </strong>
@@ -1414,7 +1368,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
               <div>
                 <div style={{ fontWeight: 700, marginBottom: 6 }}>
-                  직감 용지 전체 요약 (픽1 {gamesA.length} + 픽2 {gamesB.length} = 총{' '}
+                  불운 역전 용지 전체 요약 (픽1 {gamesA.length} + 픽2 {gamesB.length} = 총{' '}
                   {gamesA.length + gamesB.length}/10게임)
                 </div>
                 <div className="stack-sm" style={{ fontSize: 12 }}>
@@ -1457,7 +1411,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   2·3단계 연계 안내
                 </div>
                 <div className="muted">
-                  2단계에서 고른 전략이나 3단계 용지별 전략에서 <strong>내 직감 번호</strong>가
+                  3단계에서 고른 전략이나 용지별 전략에서 <strong>불운 역전</strong>이
                   포함되어 있으면 위 픽1·픽2 번호가 조합에 반영됩니다. 마킹하지 않고 바로 넘어가면
                   통계 알고리즘만으로 추천합니다.
                 </div>
@@ -1573,7 +1527,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               className="btn btn-primary"
               onClick={() => onChangeStep(2)}
             >
-              다음: 전략 · 알고리즘 선택 <ArrowRight size={15} />
+              다음 <ArrowRight size={16} />
             </button>
           </div>
         </div>
@@ -1748,7 +1702,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 className="btn"
                 onClick={() => onChangeStep(3)}
               >
-                <ArrowLeft size={15} /> 이전 (구매 계획 수정)
+                <ArrowLeft size={16} /> 이전
               </button>
               <div className="row-wrap">
                 <button type="button" className="btn" onClick={copyAllTickets}>
@@ -1763,12 +1717,12 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                       personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
                     flashToast(
                       hasManual
-                        ? `${nextRound}회차 추천 조합이 저장되었고, 내 직감 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
+                        ? `${nextRound}회차 추천 조합이 저장되었고, 불운 역전 마킹 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
                         : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.`,
                     );
                   }}
                 >
-                  <BookmarkPlus size={14} /> 이 번호 저장하기
+                  <BookmarkPlus size={14} /> 구매 번호로 저장
                 </button>
               </div>
             </div>

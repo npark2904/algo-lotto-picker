@@ -61,9 +61,18 @@ import type {
   PredictorWeights,
   UserState,
 } from './types/lotto';
+import {
+  installAppBackGuard,
+  registerBackOverlay,
+  useBackOverlay,
+} from './utils/backNavigation';
 import { DEFAULT_COMBINATION_FILTER } from './utils/combinatorics';
 import { DEFAULT_PERSONAL_INPUT, normalizePersonalInput } from './utils/personalInput';
-import { DEFAULT_PURCHASE_PLAN, normalizePurchasePlan } from './utils/purchasePlan';
+import {
+  DEFAULT_PURCHASE_PLAN,
+  groupTicketsBySlip,
+  normalizePurchasePlan,
+} from './utils/purchasePlan';
 import {
   consumeInstallQueryFlag,
   detectMobileInstallEnv,
@@ -169,6 +178,9 @@ export const App: React.FC = () => {
     DEFAULT_COMBINATION_FILTER,
   );
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const authOverlayUnregRef = useRef<(() => void) | null>(null);
   const [entropyState, setEntropyState] = useState<EntropyPayload>({
     source: 'local-hw',
     nistHex: null,
@@ -414,20 +426,51 @@ export const App: React.FC = () => {
     [clearProtectedState, loadProtectedData],
   );
 
-  const openAuthModal = (tab: AuthPortalTab = 'login') => {
+  useBackOverlay(rightDrawerOpen, () => setRightDrawerOpen(false));
+  useBackOverlay(installGuideOpen, () => setInstallGuideOpen(false));
+
+  useEffect(() => {
+    const cleanup = installAppBackGuard(() => {
+      setExitToastVisible(true);
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+      exitToastTimerRef.current = window.setTimeout(() => {
+        setExitToastVisible(false);
+        exitToastTimerRef.current = null;
+      }, 2000);
+    });
+    return () => {
+      cleanup();
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+        exitToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const openPortalWithBackGuard = (mode: 'auth' | 'account', tab: AuthPortalTab) => {
+    authOverlayUnregRef.current?.();
+    authOverlayUnregRef.current = registerBackOverlay(() => {
+      window.DothomeAuthUI?.closeModal?.();
+    });
     void openAuthPortalModal({
-      mode: 'auth',
+      mode,
       tab,
       onAuthChange: handleAuthStateChanged,
+      onClose: () => {
+        authOverlayUnregRef.current?.();
+        authOverlayUnregRef.current = null;
+      },
     });
   };
 
+  const openAuthModal = (tab: AuthPortalTab = 'login') => {
+    openPortalWithBackGuard('auth', tab);
+  };
+
   const openAccountModal = (tab: AuthPortalTab = 'info') => {
-    void openAuthPortalModal({
-      mode: 'account',
-      tab,
-      onAuthChange: handleAuthStateChanged,
-    });
+    openPortalWithBackGuard('account', tab);
   };
 
   const handleLogout = async () => {
@@ -595,7 +638,7 @@ export const App: React.FC = () => {
             ['gapHazard', '갭'],
             ['emaMomentum', '모멘텀'],
             ['markovSynergy', '연관'],
-            ['personalCondenser', '직감'],
+            ['personalCondenser', '불운역전'],
           ] as const
         )
           .filter(([id]) => slip.customEnabled?.[id] && (slip.customWeights?.[id] ?? 0) > 0)
@@ -788,13 +831,26 @@ export const App: React.FC = () => {
     const presetObj =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset) ||
       userState.customPresets.find((p) => p.id === userState.activePreset);
+    const normalizedPlan = normalizePurchasePlan(userState.purchasePlan);
+    const slipGroups = groupTicketsBySlip(generatedTickets, normalizedPlan);
+    const slipLabels = slipGroups.map(
+      (g) => g.strategyLabel?.trim() || presetObj?.label || '사용자 맞춤 복합',
+    );
+    const uniqueSlipLabels = Array.from(new Set(slipLabels));
+    const resolvedPresetName =
+      uniqueSlipLabels.length <= 1
+        ? (uniqueSlipLabels[0] ?? presetObj?.label ?? '사용자 맞춤 복합')
+        : slipGroups
+            .map((g, i) => `${g.slipNo}번:${slipLabels[i]}`)
+            .join(' · ');
+
     const nextSaved = [
       {
         id: `set-${Date.now()}`,
         createdAt: new Date().toISOString(),
         targetRound: nextRound,
-        presetName: presetObj?.label ?? '사용자 맞춤 복합',
-        purchasePlan: normalizePurchasePlan(userState.purchasePlan),
+        presetName: resolvedPresetName,
+        purchasePlan: normalizedPlan,
         tickets: generatedTickets,
       },
       ...userState.savedTickets,
@@ -861,14 +917,14 @@ export const App: React.FC = () => {
   const getBlockedCopy = (): { title: string; desc: string } => {
     if (topMenu === 'info' && infoSub === 'luck') {
       return {
-        title: '내 직감 적중 통계 (로그인 필요)',
-        desc: '내가 마킹한 1·2차 직감 번호 이력과 회차별 실제 적중률 통계는 개인 계정별로 안전하게 분리 보관됩니다.',
+        title: '불운 역전 적중 통계 (로그인 필요)',
+        desc: '내가 마킹한 1·2차 불운 역전 번호 이력과 회차별 실제 적중률 통계는 개인 계정별로 안전하게 분리 보관됩니다.',
       };
     }
     if (topMenu === 'predict') {
       return {
         title: '번호 뽑기 1~4단계 (로그인 필요)',
-        desc: '내 직감 마킹, 전략·알고리즘 커스텀, 구매 계획, 물리 난수 기반 추천 번호 생성 및 저장 기능은 로그인 후 이용할 수 있습니다.',
+        desc: '불운 역전 마킹, 구매 계획, 전략·알고리즘 커스텀, 물리 난수 기반 추천 번호 생성 및 저장 기능은 로그인 후 이용할 수 있습니다.',
       };
     }
     return {
@@ -1009,7 +1065,7 @@ export const App: React.FC = () => {
                   onClick={() => handleSelectInfoSub('luck')}
                 >
                   <Target size={16} />
-                  <span>내 직감 적중 통계</span>
+                  <span>불운 역전 적중 통계</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
               </div>
@@ -1036,7 +1092,7 @@ export const App: React.FC = () => {
                   onClick={() => handleSelectPredictStep(2)}
                 >
                   <span className="step-badge">2</span>
-                  <span>전략 · 알고리즘 선택</span>
+                  <span>구매 계획</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
@@ -1047,7 +1103,7 @@ export const App: React.FC = () => {
                   onClick={() => handleSelectPredictStep(3)}
                 >
                   <span className="step-badge">3</span>
-                  <span>구매 계획</span>
+                  <span>전략 · 알고리즘 선택</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
@@ -1333,6 +1389,12 @@ export const App: React.FC = () => {
         }}
         onClose={() => setInstallGuideOpen(false)}
       />
+
+      {exitToastVisible && (
+        <div className="app-exit-toast" role="status" aria-live="polite">
+          뒤로가기 버튼을 한 번 더 누르면 종료됩니다.
+        </div>
+      )}
     </div>
   );
 };

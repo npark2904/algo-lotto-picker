@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 import { analyzePersonalLuck } from '../analytics/personalLuck';
 import type { LottoDraw, ManualPickRecord } from '../types/lotto';
+import { useBackOverlay } from '../utils/backNavigation';
 import { LottoBall } from './LottoBall';
 
 interface PersonalLuckTabProps {
@@ -19,6 +20,8 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
 }) => {
   const [confirmDeleteRec, setConfirmDeleteRec] = useState<ManualPickRecord | null>(null);
 
+  useBackOverlay(Boolean(confirmDeleteRec), () => setConfirmDeleteRec(null));
+
   const drawByRound = useMemo(() => {
     const map = new Map<number, LottoDraw>();
     for (const d of allDraws) map.set(d.round, d);
@@ -35,7 +38,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">내 직감 적중 통계 (수동 픽 자동 채점)</h2>
+            <h2 className="card-title">불운 역전 적중 통계 (수동 마킹 자동 채점)</h2>
             <p className="card-subtitle">
               내가 직접 찍었던 번호의 실제 적중률과 강점 구간을 누적 분석합니다.
             </p>
@@ -43,15 +46,15 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
         </div>
 
         <div className="helper-box">
-          번호 뽑기 1단계(내 직감 마킹)에서 입력한 <strong>내 1·2차 직감 번호</strong>가 번호 저장 시
+          번호 뽑기 1단계(불운 역전 마킹)에서 입력한 <strong>내 1·2차 마킹 번호</strong>가 번호 저장 시
           자동으로 기록됩니다. 추첨 후 내가 찍은 번호 중 평균 몇 개가 맞았는지, 어느 번호대를 잘
           맞추는지 자동으로 채점해 분석합니다.
         </div>
 
         {!personalLuck ? (
           <div className="muted" style={{ padding: 14 }}>
-            아직 실제 추첨 결과와 대조 완료된 직감 번호 이력이 없습니다.{' '}
-            <strong>번호 뽑기</strong> 1단계에서 1·2차 직감 번호를 고르고 최종 번호를 저장하면
+            아직 실제 추첨 결과와 대조 완료된 불운 역전 마킹 이력이 없습니다.{' '}
+            <strong>번호 뽑기</strong> 1단계에서 1·2차 불운 역전 번호를 고르고 최종 번호를 저장하면
             이곳에 자동으로 기록되고 추첨 후 채점됩니다.
           </div>
         ) : (
@@ -62,7 +65,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
               <div className="kpi-note">누적 기록 {manualPickHistory.length}건 중</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">1차 직감 픽(A) 평균 적중</div>
+              <div className="kpi-label">1차 마킹 픽(A) 평균 적중</div>
               <div className="kpi-value" style={{ color: '#fbbf24' }}>
                 {personalLuck.avgHitsA}개
               </div>
@@ -96,7 +99,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
               <thead>
                 <tr>
                   <th>대상 회차</th>
-                  <th>1차 직감 픽(A)</th>
+                  <th>1차 마킹 픽(A)</th>
                   <th>2차 후보 픽(B)</th>
                   <th>실제 결과 대조</th>
                   <th>삭제</th>
@@ -199,7 +202,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
                           type="button"
                           className="btn btn-sm"
                           onClick={() => setConfirmDeleteRec(rec)}
-                          aria-label="직감 기록 삭제"
+                          aria-label="마킹 기록 삭제"
                         >
                           <Trash2 size={13} /> 삭제
                         </button>
@@ -218,7 +221,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
           className="strategy-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="직감 기록 삭제 확인"
+          aria-label="마킹 기록 삭제 확인"
           onClick={() => setConfirmDeleteRec(null)}
         >
           <div
@@ -229,7 +232,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
             <div className="strategy-modal-header">
               <div className="row-wrap" style={{ gap: 8 }}>
                 <AlertTriangle size={17} color="#fb7185" />
-                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>직감 기록 삭제 확인</h3>
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>마킹 기록 삭제 확인</h3>
               </div>
               <button
                 type="button"
@@ -242,7 +245,7 @@ export const PersonalLuckTab: React.FC<PersonalLuckTabProps> = ({
             </div>
             <div className="strategy-modal-body" style={{ fontSize: 13 }}>
               <div>
-                <strong>{confirmDeleteRec.targetRound}회차</strong> 내 직감 번호 기록을 정말
+                <strong>{confirmDeleteRec.targetRound}회차</strong> 불운 역전 마킹 기록을 정말
                 삭제하시겠습니까?
               </div>
               <div className="muted" style={{ fontSize: 12 }}>

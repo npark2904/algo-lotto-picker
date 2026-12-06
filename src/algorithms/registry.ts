@@ -125,8 +125,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
   },
   {
     id: 'only-personalCondenser',
-    label: '내 직감 번호 단독',
-    description: '1단계에서 마킹한 내 직감 번호 가중치(100%)만 사용',
+    label: '불운 역전 단독',
+    description: '1단계에서 마킹한 불운 역전 번호 가중치(100%)만 사용',
     category: 'single',
     weights: {
       meanReversion: 0,
@@ -146,7 +146,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
   {
     id: 'balanced',
     label: '균형 복합',
-    description: '평균 수렴(35%) + 오래 안 나온 번호(25%) + 최근 자주 나온 번호(15%) + 연관 번호(15%) + 내 직감(10%)',
+    description: '평균 수렴(35%) + 오래 안 나온 번호(25%) + 최근 자주 나온 번호(15%) + 연관 번호(15%) + 불운 역전(10%)',
     category: 'combo',
     weights: {
       meanReversion: 35,
@@ -184,8 +184,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
   },
   {
     id: 'condenser',
-    label: '내 직감 번호 집중',
-    description: '1·2차 직감 번호를 한 줄당 1~2개씩 나눠 담고 나머지 자리를 통계 상위 번호로 채움',
+    label: '불운 역전 집중',
+    description: '1·2차 불운 역전 마킹 번호를 한 줄당 1~2개씩 나눠 담고 나머지 자리를 통계 상위 번호로 채움',
     weights: {
       meanReversion: 35,
       gapHazard: 20,

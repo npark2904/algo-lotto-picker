@@ -1,25 +1,29 @@
-import { evaluateComposite } from '../algorithms/registry';
-import { generateTickets } from '../algorithms/ticketGenerator';
+import { evaluateComposite, PREDICTOR_PRESETS } from '../algorithms/registry';
+import { generateTickets, type SlipEvaluationInput } from '../algorithms/ticketGenerator';
 import type {
   AlgorithmParams,
   BacktestResult,
   BacktestRoundDetail,
   CombinationFilterConfig,
+  CompositeEvaluation,
+  CustomPreset,
   LottoDraw,
   PersonalCondenserInput,
   PredictorEnabledMap,
   PredictorWeights,
   PurchasePlan,
   SlipGroupKey,
+  SlipPlan,
 } from '../types/lotto';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
+import { normalizePurchasePlan } from '../utils/purchasePlan';
 import { analyzeConvergence } from './convergence';
 
 const GROUP_ROW_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
 
 function buildBacktestPlan(gamesPerRound: number): PurchasePlan {
-  const remainingTarget = Math.max(1, Math.min(25, Math.floor(gamesPerRound)));
+  const remainingTarget = Math.max(1, Math.min(100, Math.floor(gamesPerRound)));
   const slips = [];
   let rem = remainingTarget;
   let idx = 1;
@@ -45,6 +49,8 @@ export interface BacktestOptions {
   params: AlgorithmParams;
   filter: CombinationFilterConfig;
   personalInput?: PersonalCondenserInput;
+  purchasePlan?: PurchasePlan;
+  customPresets?: CustomPreset[];
 }
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
@@ -129,7 +135,10 @@ function initBacktestContext(opts: BacktestOptions) {
   const minHistory = Math.min(60, Math.max(20, Math.floor(sorted.length * 0.25)));
   const maxTestable = Math.max(0, sorted.length - minHistory);
   const testedRounds = Math.min(opts.testRoundCount, maxTestable);
-  const btPlan = buildBacktestPlan(opts.gamesPerRound);
+  const btPlan = opts.purchasePlan
+    ? normalizePurchasePlan(opts.purchasePlan)
+    : buildBacktestPlan(opts.gamesPerRound);
+  const effectiveGamesPerRound = btPlan.slips.reduce((acc, s) => acc + s.rows.length, 0);
   const state: BacktestAccumState = {
     rankCounts: {
       rank1: 0,
@@ -143,7 +152,62 @@ function initBacktestContext(opts: BacktestOptions) {
     totalMatches: 0,
     totalTop15Hits: 0,
   };
-  return { sorted, testedRounds, startIdx: sorted.length - testedRounds, btPlan, state };
+  return {
+    sorted,
+    testedRounds,
+    startIdx: sorted.length - testedRounds,
+    btPlan,
+    effectiveGamesPerRound,
+    state,
+  };
+}
+
+function resolveSlipStrategyForBacktest(
+  slip: SlipPlan,
+  opts: BacktestOptions,
+): {
+  label: string;
+  weights: PredictorWeights;
+  enabled: PredictorEnabledMap;
+  params: AlgorithmParams;
+  filterConfig: CombinationFilterConfig;
+} {
+  const customPresets = opts.customPresets ?? [];
+  const slipParams = slip.customParams ?? opts.params;
+  const slipFilter = slip.customFilterConfig ?? opts.filter;
+
+  if (slip.presetId === 'slip-custom' && slip.customWeights && slip.customEnabled) {
+    return {
+      label: '커스텀 전략',
+      weights: slip.customWeights,
+      enabled: slip.customEnabled,
+      params: slipParams,
+      filterConfig: slipFilter,
+    };
+  }
+
+  const pid = slip.presetId || 'current';
+  if (pid !== 'current') {
+    const found =
+      PREDICTOR_PRESETS.find((p) => p.id === pid) || customPresets.find((p) => p.id === pid);
+    if (found) {
+      return {
+        label: found.label,
+        weights: found.weights,
+        enabled: found.enabled,
+        params: slipParams,
+        filterConfig: slipFilter,
+      };
+    }
+  }
+
+  return {
+    label: '백테스트',
+    weights: opts.weights,
+    enabled: opts.enabledMap,
+    params: slipParams,
+    filterConfig: slipFilter,
+  };
 }
 
 function stepBacktestRound(
@@ -157,58 +221,89 @@ function stepBacktestRound(
   const history = sorted.slice(0, idx); // Strictly causal: zero future leakage
   const filteredHistory = history.slice(-52);
 
-  const usePersonal = Boolean(
-    opts.enabledMap.personalCondenser && (opts.weights.personalCondenser ?? 0) > 0,
+  const slipConfigs = btPlan.slips.map((slip) => resolveSlipStrategyForBacktest(slip, opts));
+  const anyPersonalUsed = slipConfigs.some(
+    (cfg) => Boolean(cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0),
   );
+
   const normalizedPersonal = normalizePersonalInput(opts.personalInput);
   const { uniqueA, uniqueB } = getPersonalNumberFrequencies(normalizedPersonal);
   const hasStep1Picks = uniqueA.length > 0 || uniqueB.length > 0;
-  const roundPersonalInput = usePersonal
+  const roundPersonalInput = anyPersonalUsed
     ? hasStep1Picks
       ? { ...normalizedPersonal, enabled: true }
       : createRoundRandomPersonalInput(target.round, normalizedPersonal.excluded)
     : EMPTY_PERSONAL;
 
-  const needsConvergence = Boolean(
-    (opts.enabledMap.meanReversion && (opts.weights.meanReversion ?? 0) > 0) || usePersonal,
-  );
-  const convergence = needsConvergence
-    ? analyzeConvergence(
-        history,
-        opts.includeBonus,
-        opts.params.tolerancePct,
-        opts.params.convergenceWindowOverride,
-      )
-    : analyzeConvergence([], opts.includeBonus, opts.params.tolerancePct, null);
+  const convergenceCache = new Map<string, ReturnType<typeof analyzeConvergence>>();
+  const evalCache = new Map<string, CompositeEvaluation>();
 
-  const evaluation = evaluateComposite(
-    {
-      allDraws: history,
-      filteredDraws: filteredHistory,
-      includeBonus: opts.includeBonus,
-      convergence,
-      personalInput: roundPersonalInput,
-      personalLuck: null,
-      params: opts.params,
-    },
-    opts.weights,
-    opts.enabledMap,
-    { skipDisabled: true },
-  );
+  const getConvergence = (tol: number, winOverride: number | null | undefined, needed: boolean) => {
+    if (!needed) {
+      return analyzeConvergence([], opts.includeBonus, tol, null);
+    }
+    const cKey = `${tol}:${winOverride ?? 'auto'}`;
+    let cached = convergenceCache.get(cKey);
+    if (!cached) {
+      cached = analyzeConvergence(history, opts.includeBonus, tol, winOverride);
+      convergenceCache.set(cKey, cached);
+    }
+    return cached;
+  };
 
-  const tickets = generateTickets(evaluation, roundPersonalInput, opts.filter, {
+  const slipEvaluations: SlipEvaluationInput[] = slipConfigs.map((cfg) => {
+    const usePersonal = Boolean(
+      cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0,
+    );
+    const needsConv = Boolean(
+      (cfg.enabled.meanReversion && (cfg.weights.meanReversion ?? 0) > 0) || usePersonal,
+    );
+    const evalKey = JSON.stringify({
+      w: cfg.weights,
+      e: cfg.enabled,
+      p: cfg.params,
+    });
+    let evaluation = evalCache.get(evalKey);
+    if (!evaluation) {
+      const conv = getConvergence(
+        cfg.params.tolerancePct,
+        cfg.params.convergenceWindowOverride,
+        needsConv,
+      );
+      evaluation = evaluateComposite(
+        {
+          allDraws: history,
+          filteredDraws: filteredHistory,
+          includeBonus: opts.includeBonus,
+          convergence: conv,
+          personalInput: usePersonal ? roundPersonalInput : EMPTY_PERSONAL,
+          personalLuck: null,
+          params: cfg.params,
+        },
+        cfg.weights,
+        cfg.enabled,
+        { skipDisabled: true },
+      );
+      evalCache.set(evalKey, evaluation);
+    }
+    return {
+      evaluation,
+      strategyLabel: cfg.label,
+      usePersonalPicks: usePersonal,
+      filterConfig: cfg.filterConfig,
+    };
+  });
+
+  const baseEval = slipEvaluations[0].evaluation;
+  const tickets = generateTickets(baseEval, roundPersonalInput, opts.filter, {
     samplingMode: 'top',
     drawsForSynergy: history,
     includeBonus: opts.includeBonus,
     purchasePlan: btPlan,
-    slipEvaluations: btPlan.slips.map(() => ({
-      evaluation,
-      strategyLabel: '백테스트',
-      usePersonalPicks: usePersonal,
-    })),
+    slipEvaluations,
   });
 
-  const top15Numbers = evaluation.topNumbers.slice(0, 15).sort((a, b) => a - b);
+  const top15Numbers = baseEval.topNumbers.slice(0, 15).sort((a, b) => a - b);
   const top15Set = new Set(top15Numbers);
   const top15Hits = target.numbers.filter((n) => top15Set.has(n)).length;
   state.totalTop15Hits += top15Hits;
@@ -252,14 +347,14 @@ function stepBacktestRound(
 }
 
 function finalizeBacktestResult(
-  opts: BacktestOptions,
   testedRounds: number,
+  effectiveGamesPerRound: number,
   state: BacktestAccumState,
 ): BacktestResult {
   if (testedRounds === 0) {
     return {
       testedRounds: 0,
-      gamesPerRound: opts.gamesPerRound,
+      gamesPerRound: effectiveGamesPerRound,
       totalGames: 0,
       avgMatchesPerGame: 0,
       randomExpectedPerGame: 0.8,
@@ -270,14 +365,14 @@ function finalizeBacktestResult(
     };
   }
 
-  const totalGames = testedRounds * opts.gamesPerRound;
+  const totalGames = testedRounds * effectiveGamesPerRound;
   const avgMatchesPerGame = totalGames > 0 ? state.totalMatches / totalGames : 0;
   const randomExpectedPerGame = 6 * (6 / 45); // 0.80
   const liftPct = ((avgMatchesPerGame - randomExpectedPerGame) / randomExpectedPerGame) * 100;
 
   return {
     testedRounds,
-    gamesPerRound: opts.gamesPerRound,
+    gamesPerRound: effectiveGamesPerRound,
     totalGames,
     avgMatchesPerGame: Number(avgMatchesPerGame.toFixed(3)),
     randomExpectedPerGame: Number(randomExpectedPerGame.toFixed(2)),
@@ -293,11 +388,12 @@ function finalizeBacktestResult(
  * When predicting round R_t, only draws strictly prior to R_t (allDraws[0..t-1]) are visible.
  */
 export function runWalkForwardBacktest(opts: BacktestOptions): BacktestResult {
-  const { sorted, testedRounds, startIdx, btPlan, state } = initBacktestContext(opts);
+  const { sorted, testedRounds, startIdx, btPlan, effectiveGamesPerRound, state } =
+    initBacktestContext(opts);
   for (let idx = startIdx; idx < sorted.length; idx += 1) {
     stepBacktestRound(sorted, idx, opts, btPlan, state);
   }
-  return finalizeBacktestResult(opts, testedRounds, state);
+  return finalizeBacktestResult(testedRounds, effectiveGamesPerRound, state);
 }
 
 /**
@@ -308,10 +404,11 @@ export async function runWalkForwardBacktestAsync(
   onProgress?: (done: number, total: number) => void,
   shouldCancel?: () => boolean,
 ): Promise<BacktestResult | null> {
-  const { sorted, testedRounds, startIdx, btPlan, state } = initBacktestContext(opts);
+  const { sorted, testedRounds, startIdx, btPlan, effectiveGamesPerRound, state } =
+    initBacktestContext(opts);
   if (testedRounds === 0) {
     onProgress?.(0, 0);
-    return finalizeBacktestResult(opts, 0, state);
+    return finalizeBacktestResult(0, effectiveGamesPerRound, state);
   }
 
   const CHUNK_SIZE = 4;
@@ -325,5 +422,7 @@ export async function runWalkForwardBacktestAsync(
     }
   }
 
-  return shouldCancel?.() ? null : finalizeBacktestResult(opts, testedRounds, state);
+  return shouldCancel?.()
+    ? null
+    : finalizeBacktestResult(testedRounds, effectiveGamesPerRound, state);
 }

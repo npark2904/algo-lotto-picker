@@ -122,7 +122,7 @@ export const RightMenuDrawer: React.FC<RightMenuDrawerProps> = ({
               </div>
             ) : (
               <p className="muted" style={{ margin: '8px 0 0', fontSize: 12.5, lineHeight: 1.5 }}>
-                로그인하면 내 직감 마킹, 전략 설정, 추천 번호 저장 기능을 이용할 수 있습니다.
+                로그인하면 불운 역전 마킹, 구매 계획, 전략 설정, 추천 번호 저장 기능을 이용할 수 있습니다.
               </p>
             )}
           </section>

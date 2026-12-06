@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import type { LottoDraw, SavedTicketSet } from '../types/lotto';
 import { getBallColorTheme } from '../utils/ballColors';
+import { useBackOverlay } from '../utils/backNavigation';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { groupTicketsBySlip, SLIP_GROUP_KEYS } from '../utils/purchasePlan';
 import { LottoBall } from './LottoBall';
@@ -49,6 +50,8 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedTicketSet | null>(null);
 
+  useBackOverlay(Boolean(confirmDeleteSet), () => setConfirmDeleteSet(null));
+
   const drawByRound = useMemo(() => {
     const map = new Map<number, LottoDraw>();
     for (const d of allDraws) map.set(d.round, d);
@@ -78,7 +81,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">내 저장 번호 &amp; 자동 채점 ({savedTickets.length}세트)</h2>
+            <h2 className="card-title">내 구매 번호 &amp; 자동 채점 ({savedTickets.length}세트)</h2>
             <p className="card-subtitle">
               저장한 추천 번호 세트별로 구분해 보관하며, 추첨 완료 시 용지·그룹별 당첨 결과를
               자동 채점합니다. (제목을 누르면 상세 용지를 접거나 펼칠 수 있습니다)
@@ -99,7 +102,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
         {savedTickets.length === 0 ? (
           <div className="muted" style={{ padding: 24, textAlign: 'center' }}>
             아직 저장된 추천 번호가 없습니다. 상단 <strong>번호 뽑기</strong> 메뉴에서 추천 번호를
-            생성한 뒤 <strong>이 번호 저장하기</strong>를 눌러 보관해 두세요.
+            생성한 뒤 <strong>구매 번호로 저장</strong>을 눌러 보관해 두세요.
           </div>
         ) : (
           <div className="saved-sets-list">
@@ -142,7 +145,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                         용지 {slipGroups.length}장 · {set.tickets.length}게임 (
                         {(set.tickets.length * 1000).toLocaleString()}원)
                       </span>
-                      <span className="tag tag-violet">{set.presetName}</span>
                       <span className="muted" style={{ fontSize: 12 }}>
                         {new Date(set.createdAt).toLocaleString('ko-KR')}
                       </span>
@@ -368,9 +370,8 @@ export const SavedTab: React.FC<SavedTabProps> = ({
             </div>
             <div className="strategy-modal-body" style={{ fontSize: 13 }}>
               <div>
-                <strong>{confirmDeleteSet.targetRound}회차</strong> 저장 세트 (
-                <strong>{confirmDeleteSet.tickets.length}게임</strong> · {confirmDeleteSet.presetName}
-                )를 삭제하시겠습니까?
+                <strong>{confirmDeleteSet.targetRound}회차</strong> 구매 번호 세트 (
+                <strong>{confirmDeleteSet.tickets.length}게임</strong>)를 삭제하시겠습니까?
               </div>
               <div className="muted" style={{ fontSize: 12 }}>
                 삭제한 저장 번호 내역은 다시 복구할 수 없습니다.

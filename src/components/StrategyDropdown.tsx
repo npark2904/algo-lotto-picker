@@ -6,6 +6,7 @@ import type {
   PredictorEnabledMap,
   PredictorWeights,
 } from '../types/lotto';
+import { useBackOverlay } from '../utils/backNavigation';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 
 interface StrategyDropdownProps {
@@ -95,8 +96,8 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
       }
       return {
         id: 'current',
-        title: `2단계 기본 전략 (${currentPresetLabel})`,
-        description: '2단계에서 조정한 비율과 ON/OFF 설정을 그대로 따라갑니다.',
+        title: `3단계 기본 전략 (${currentPresetLabel})`,
+        description: '3단계에서 조정한 비율과 ON/OFF 설정을 그대로 따라갑니다.',
         weights: currentWeights,
         enabled: currentEnabled,
       };
@@ -142,6 +143,8 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
       enabled: currentEnabled,
     };
   };
+
+  useBackOverlay(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -239,11 +242,17 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
       </div>
 
       {open && (
-        <div
-          className={`strategy-dd-popover ${alignRight ? 'align-right' : ''}`}
-          role="listbox"
-          aria-label={ariaLabel}
-        >
+        <>
+          <div
+            className="strategy-dd-backdrop"
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+          />
+          <div
+            className={`strategy-dd-popover ${alignRight ? 'align-right' : ''}`}
+            role="listbox"
+            aria-label={ariaLabel}
+          >
           <div className="strategy-dd-list">
             {includeCurrentOption &&
               renderOption(
@@ -314,7 +323,8 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );
