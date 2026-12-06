@@ -33,6 +33,11 @@ interface BacktestTabProps {
   filterConfig: CombinationFilterConfig;
   personalInput: PersonalCondenserInput;
   convergedWindow: number;
+  onAddCustomPreset: (
+    label: string,
+    weights?: PredictorWeights,
+    enabled?: PredictorEnabledMap,
+  ) => void;
 }
 
 export const BacktestTab: React.FC<BacktestTabProps> = ({
@@ -46,10 +51,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   filterConfig,
   personalInput,
   convergedWindow,
+  onAddCustomPreset,
 }) => {
   const [testRounds, setTestRounds] = useState(30);
   const [gamesPerRound, setGamesPerRound] = useState(5);
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('current');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() => {
+    const isKnown =
+      PREDICTOR_PRESETS.some((p) => p.id === activePreset) ||
+      customPresets.some((cp) => cp.id === activePreset);
+    return isKnown ? activePreset : 'balanced';
+  });
   const [customConfig, setCustomConfig] = useState<StrategyDraftConfig | null>(null);
   const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
   const [result, setResult] = useState<BacktestResult | null>(null);
@@ -101,24 +112,24 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         cfg: customConfig,
       };
     }
-    if (selectedPresetId !== 'current') {
-      const found =
-        PREDICTOR_PRESETS.find((p) => p.id === selectedPresetId) ||
-        customPresets.find((cp) => cp.id === selectedPresetId);
-      if (found) {
-        return {
-          label: found.label,
-          cfg: {
-            weights: { ...found.weights },
-            enabled: { ...found.enabled },
-            params: { ...params },
-            filterConfig: { ...filterConfig },
-          },
-        };
-      }
+    const found =
+      PREDICTOR_PRESETS.find((p) => p.id === selectedPresetId) ||
+      customPresets.find((cp) => cp.id === selectedPresetId) ||
+      PREDICTOR_PRESETS.find((p) => p.id === 'balanced') ||
+      PREDICTOR_PRESETS[0];
+    if (found) {
+      return {
+        label: found.label,
+        cfg: {
+          weights: { ...found.weights },
+          enabled: { ...found.enabled },
+          params: { ...params },
+          filterConfig: { ...filterConfig },
+        },
+      };
     }
     return {
-      label: `2단계 현재 전략 (${currentPresetLabel})`,
+      label: currentPresetLabel,
       cfg: {
         weights: { ...weights },
         enabled: { ...enabledMap },
@@ -226,7 +237,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 customPresets={customPresets}
                 slipCustomWeights={customConfig?.weights}
                 slipCustomEnabled={customConfig?.enabled}
-                currentOptionLabel={`2단계 현재 전략 (${currentPresetLabel})`}
+                includeCurrentOption={false}
                 ariaLabel="백테스트 검증 전략 선택"
                 variant="dark"
               />
@@ -574,6 +585,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           convergedWindow={convergedWindow}
           customPresets={customPresets}
           onChangeDraft={setModalDraft}
+          onSaveAsPreset={(label, w, e) => onAddCustomPreset(label, w, e)}
           onCancel={() => setModalDraft(null)}
           onApply={() => {
             setCustomConfig({

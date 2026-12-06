@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sliders, X } from 'lucide-react';
+import { Plus, Sliders, X } from 'lucide-react';
 import { PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
 import type {
   AlgorithmParams,
@@ -24,6 +24,11 @@ interface StrategyEditorModalProps {
   convergedWindow: number;
   customPresets: CustomPreset[];
   onChangeDraft: React.Dispatch<React.SetStateAction<StrategyDraftConfig | null>>;
+  onSaveAsPreset?: (
+    label: string,
+    weights: PredictorWeights,
+    enabled: PredictorEnabledMap,
+  ) => void;
   onCancel: () => void;
   onApply: () => void;
   applyLabel?: string;
@@ -181,12 +186,24 @@ export const StrategyEditorModal: React.FC<StrategyEditorModalProps> = ({
   convergedWindow,
   customPresets,
   onChangeDraft,
+  onSaveAsPreset,
   onCancel,
   onApply,
   applyLabel = '적용하기',
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [presetToast, setPresetToast] = useState<string | null>(null);
   const ratioInfo = computeStrategyRatios(draft.weights, draft.enabled);
+
+  const handleSavePreset = () => {
+    const trimmed = newPresetName.trim();
+    if (!trimmed || !onSaveAsPreset) return;
+    onSaveAsPreset(trimmed, { ...draft.weights }, { ...draft.enabled });
+    setNewPresetName('');
+    setPresetToast(`'${trimmed}' 프리셋이 저장되었습니다.`);
+    window.setTimeout(() => setPresetToast(null), 2600);
+  };
 
   return (
     <div
@@ -340,6 +357,64 @@ export const StrategyEditorModal: React.FC<StrategyEditorModalProps> = ({
               );
             })}
           </div>
+
+          {onSaveAsPreset && (
+            <div
+              className="row-wrap"
+              style={{
+                padding: '9px 11px',
+                borderRadius: 10,
+                background: 'var(--bg-root)',
+                border: '1px solid var(--border-subtle)',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                조정한 비율을 내 프리셋으로 저장:
+              </span>
+              <div className="row-wrap" style={{ gap: 6 }}>
+                <input
+                  type="text"
+                  className="input-field"
+                  style={{ width: 175, padding: '5px 9px', fontSize: 12 }}
+                  placeholder="프리셋 이름 입력"
+                  value={newPresetName}
+                  onChange={(e) => setNewPresetName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSavePreset();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-emerald"
+                  disabled={!newPresetName.trim()}
+                  onClick={handleSavePreset}
+                >
+                  <Plus size={13} /> 프리셋 저장
+                </button>
+              </div>
+            </div>
+          )}
+
+          {presetToast && (
+            <div
+              style={{
+                padding: '7px 11px',
+                borderRadius: 8,
+                background: 'rgba(16, 185, 129, 0.14)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                color: '#6ee7b7',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {presetToast}
+            </div>
+          )}
 
           <StrategyAdvancedPanel
             params={draft.params}

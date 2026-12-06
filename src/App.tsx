@@ -714,19 +714,24 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleAddCustomPreset = (label: string) => {
+  const handleAddCustomPreset = (
+    label: string,
+    overrideWeights?: PredictorWeights,
+    overrideEnabled?: PredictorEnabledMap,
+  ) => {
     const trimmed = label.trim();
     if (!trimmed) return;
+    const isModalOverride = Boolean(overrideWeights && overrideEnabled);
     const newPreset = {
       id: `custom-${Date.now()}`,
       label: trimmed,
-      weights: { ...userState.weights },
-      enabled: { ...enabledMap },
+      weights: { ...(overrideWeights ?? userState.weights) },
+      enabled: { ...(overrideEnabled ?? enabledMap) },
       createdAt: new Date().toISOString(),
     };
     persistUserState({
       ...userState,
-      activePreset: newPreset.id,
+      activePreset: isModalOverride ? userState.activePreset : newPreset.id,
       customPresets: [...userState.customPresets, newPreset],
     });
   };
@@ -1298,6 +1303,7 @@ export const App: React.FC = () => {
                   filterConfig={filterConfig}
                   personalInput={userState.personalInput}
                   convergedWindow={convergence.convergedWindow}
+                  onAddCustomPreset={handleAddCustomPreset}
                 />
               )}
             </>

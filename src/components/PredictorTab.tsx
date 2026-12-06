@@ -81,7 +81,11 @@ interface PredictorTabProps {
   convergedWindow: number;
   entropyState: EntropyPayload;
   onSelectPreset: (presetId: string) => void;
-  onAddCustomPreset: (label: string) => void;
+  onAddCustomPreset: (
+    label: string,
+    weights?: PredictorWeights,
+    enabled?: PredictorEnabledMap,
+  ) => void;
   onDeleteCustomPreset: (presetId: string) => void;
   onChangeWeight: (id: PredictorId, val: number) => void;
   onTogglePredictor: (id: PredictorId) => void;
@@ -1868,6 +1872,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           convergedWindow={convergedWindow}
           customPresets={customPresets}
           onChangeDraft={setModalDraft}
+          onSaveAsPreset={(label, w, e) => onAddCustomPreset(label, w, e)}
           onCancel={closeCustomModal}
           onApply={applyCustomModal}
         />
