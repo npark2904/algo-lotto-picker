@@ -14,6 +14,7 @@ export interface RegisteredAppSummary {
 export interface AuthMePayload {
   authRequired: boolean;
   authenticated: boolean;
+  isAdmin?: boolean;
   user: AuthUser | null;
   csrfToken: string;
   appName?: string;

@@ -206,6 +206,16 @@ function formatUser(u) {
   };
 }
 
+function isDevAdminEmail(email) {
+  if (!email) return false;
+  const raw = process.env.DEV_ADMIN_EMAILS;
+  const list = (raw !== undefined ? raw : 'npark2904@gmail.com')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(String(email).trim().toLowerCase());
+}
+
 function buildMePayload(store, sess) {
   const userRow = sess.userId ? store.users.find((u) => u.id === sess.userId) || null : null;
   if (sess.userId && !userRow) {
@@ -214,6 +224,7 @@ function buildMePayload(store, sess) {
   const payload = {
     authRequired: true,
     authenticated: userRow !== null,
+    isAdmin: userRow !== null ? isDevAdminEmail(userRow.email) : false,
     user: formatUser(userRow),
     csrfToken: sess.csrfToken,
     appName: '공용 계정 센터 (Dev Mock)',

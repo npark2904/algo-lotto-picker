@@ -129,6 +129,7 @@ export const App: React.FC = () => {
 
   const [authLoading, setAuthLoading] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [registeredApps, setRegisteredApps] = useState<RegisteredAppSummary[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('login');
@@ -232,11 +233,13 @@ export const App: React.FC = () => {
 
         if (meRes.authenticated && meRes.user) {
           setAuthUser(meRes.user);
+          setIsAdmin(Boolean(meRes.isAdmin));
           setRegisteredApps(meRes.registeredApps ?? []);
           setTopMenu('predict');
           await loadProtectedData();
         } else {
           setAuthUser(null);
+          setIsAdmin(false);
           setRegisteredApps([]);
           clearProtectedState();
           setTopMenu('info');
@@ -265,6 +268,7 @@ export const App: React.FC = () => {
 
   const handleAuthSuccess = async (me: AuthMePayload) => {
     setAuthUser(me.user);
+    setIsAdmin(Boolean(me.isAdmin));
     setRegisteredApps(me.registeredApps ?? []);
     setAuthModalOpen(false);
     setSyncNotice(null);
@@ -282,6 +286,7 @@ export const App: React.FC = () => {
       // Clear local session view even if logout request had transient issue
     }
     setAuthUser(null);
+    setIsAdmin(false);
     setRegisteredApps([]);
     setAccountModalOpen(false);
     clearProtectedState();
@@ -292,6 +297,7 @@ export const App: React.FC = () => {
 
   const handleAccountDeleted = (me: AuthMePayload) => {
     setAuthUser(null);
+    setIsAdmin(false);
     setRegisteredApps([]);
     setAccountModalOpen(false);
     clearProtectedState();
@@ -1181,14 +1187,17 @@ export const App: React.FC = () => {
       <AccountModal
         isOpen={accountModalOpen}
         user={authUser}
+        isAdmin={isAdmin}
         registeredApps={registeredApps}
         onClose={() => setAccountModalOpen(false)}
         onUserUpdated={(me) => {
           setAuthUser(me.user);
+          setIsAdmin(Boolean(me.isAdmin));
           setRegisteredApps(me.registeredApps ?? []);
         }}
         onLoggedOut={() => {
           setAuthUser(null);
+          setIsAdmin(false);
           setRegisteredApps([]);
           setAccountModalOpen(false);
           clearProtectedState();

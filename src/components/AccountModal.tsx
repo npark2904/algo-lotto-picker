@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, LogOut, Trash2, UserCheck, X } from 'lucide-react';
+import { AlertTriangle, KeyRound, LogOut, Shield, Trash2, UserCheck, X } from 'lucide-react';
 import {
   changePassword,
   deleteAccount,
@@ -12,6 +12,7 @@ import {
 interface AccountModalProps {
   isOpen: boolean;
   user: AuthUser | null;
+  isAdmin?: boolean;
   registeredApps: RegisteredAppSummary[];
   onClose: () => void;
   onUserUpdated: (me: AuthMePayload) => void;
@@ -22,6 +23,7 @@ interface AccountModalProps {
 export const AccountModal: React.FC<AccountModalProps> = ({
   isOpen,
   user,
+  isAdmin = false,
   registeredApps,
   onClose,
   onUserUpdated,
@@ -308,9 +310,22 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         </div>
 
         <div className="strategy-modal-footer">
-          <button type="button" className="btn btn-sm" onClick={handleLogout} disabled={submitting}>
-            <LogOut size={14} /> 로그아웃
-          </button>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            <button type="button" className="btn btn-sm" onClick={handleLogout} disabled={submitting}>
+              <LogOut size={14} /> 로그아웃
+            </button>
+            {isAdmin && (
+              <a
+                href="/auth/admin.php"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm btn-amber"
+                style={{ textDecoration: 'none' }}
+              >
+                <Shield size={14} /> 관리자 콘솔
+              </a>
+            )}
+          </div>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             닫기
           </button>
