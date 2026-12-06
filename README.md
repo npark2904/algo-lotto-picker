@@ -18,7 +18,6 @@
 | `npm run build:release` | 닷홈 배포용 `release/lotto/` 폴더 클린 빌드 (프론트 + PHP API + 초기 시드) |
 | `npm run deploy:ftp` | `.env` 설정으로 `release/lotto/`를 닷홈 FTP(`/html/lotto/`)에 업로드 |
 | `npm run deploy:ftp -- --dry-run` | 실제 업로드 없이 대상 경로와 파일 목록만 점검 |
-| `npm run sync` | 동행복권 최신 당첨 회차 로컬 시드(`data/lotto_draws.json`) 동기화 |
 
 ---
 

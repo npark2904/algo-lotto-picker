@@ -219,7 +219,6 @@ async function verifyReleaseBuild() {
     'api/lib/EntropyService.php',
     'api/lib/LottoService.php',
     'api/seed/.htaccess',
-    'api/seed/lotto_draws.json',
   ];
 
   // Ensure api/.htaccess and index.html are present (note: frontend .htaccess is optional)

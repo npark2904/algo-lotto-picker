@@ -65,10 +65,17 @@ async function main() {
 
   const seedDestDir = path.join(apiDestDir, 'seed');
   await fs.mkdir(seedDestDir, { recursive: true });
-  await fs.copyFile(DRAWS_SEED_SRC, path.join(seedDestDir, 'lotto_draws.json'));
+  let seedCount = 0;
+  try {
+    await fs.access(DRAWS_SEED_SRC);
+    await fs.copyFile(DRAWS_SEED_SRC, path.join(seedDestDir, 'lotto_draws.json'));
+    seedCount = 1;
+  } catch {
+    // Optional: PHP backend fetches all draws from dhlottery.co.kr if seed is absent
+  }
 
   console.log(
-    `[build:release] 완료: release/lotto/ (프론트 ${frontendCount}개 + PHP API ${apiCount}개 + 초기 시드 1개)`,
+    `[build:release] 완료: release/lotto/ (프론트 ${frontendCount}개 + PHP API ${apiCount}개 + 초기 시드 ${seedCount}개)`,
   );
 }
 
