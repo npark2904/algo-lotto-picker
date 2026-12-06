@@ -7,6 +7,9 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const DRAWS_FILE = path.join(DATA_DIR, 'lotto_draws.json');
 const USER_STATE_FILE = path.join(DATA_DIR, 'user_state.json');
+const DEV_USER_STATES_FILE = path.join(DATA_DIR, 'dev_user_states.json');
+const SYNC_COOLDOWN_MS = 30000;
+let lastSyncAttemptMs = 0;
 
 const DH_HEADERS = {
   'User-Agent':
@@ -158,7 +161,19 @@ export async function readDrawsCache() {
   return await syncDraws();
 }
 
-export async function syncDraws() {
+export async function syncDraws(options = {}) {
+  const bypassCooldown = Boolean(options?.bypassCooldown);
+  if (!bypassCooldown) {
+    const now = Date.now();
+    if (lastSyncAttemptMs > 0 && now - lastSyncAttemptMs < SYNC_COOLDOWN_MS) {
+      const remainSec = Math.max(1, Math.ceil((SYNC_COOLDOWN_MS - (now - lastSyncAttemptMs)) / 1000));
+      const err = new Error(`동기화는 잠시 후(${remainSec}초 뒤) 다시 시도해 주세요.`);
+      err.statusCode = 429;
+      err.retryAfterSec = remainSec;
+      throw err;
+    }
+    lastSyncAttemptMs = now;
+  }
   await ensureDataDir();
   let existing = [];
   let existingSource = null;
@@ -556,4 +571,54 @@ export async function writeUserState(nextState) {
   };
   await fs.writeFile(USER_STATE_FILE, JSON.stringify(merged, null, 2), 'utf8');
   return merged;
+}
+
+function normalizeUserStatePayload(raw) {
+  const defaults = getDefaultUserState();
+  const merged = {
+    ...defaults,
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    weights: { ...defaults.weights, ...(raw?.weights || {}) },
+    personalInput: normalizePersonalInput(raw?.personalInput),
+    purchasePlan: normalizePurchasePlan(raw?.purchasePlan),
+    savedTickets: Array.isArray(raw?.savedTickets) ? raw.savedTickets : [],
+    manualPickHistory: Array.isArray(raw?.manualPickHistory) ? raw.manualPickHistory : [],
+    customPresets: Array.isArray(raw?.customPresets) ? raw.customPresets : [],
+  };
+  return merged;
+}
+
+async function loadDevUserStatesMap() {
+  await ensureDataDir();
+  try {
+    const raw = await fs.readFile(DEV_USER_STATES_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function readUserStateForUser(userId) {
+  const map = await loadDevUserStatesMap();
+  const key = String(userId);
+  return normalizeUserStatePayload(map[key] || null);
+}
+
+export async function writeUserStateForUser(userId, nextState) {
+  const map = await loadDevUserStatesMap();
+  const key = String(userId);
+  const normalized = normalizeUserStatePayload(nextState);
+  map[key] = normalized;
+  await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+  return normalized;
+}
+
+export async function deleteUserStateForUser(userId) {
+  const map = await loadDevUserStatesMap();
+  const key = String(userId);
+  if (Object.prototype.hasOwnProperty.call(map, key)) {
+    delete map[key];
+    await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+  }
 }

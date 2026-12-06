@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
+import { getDevAuthenticatedUser, handleDevAuthRequest } from './authMockService.mjs';
 import { fetchNistPhysicalEntropy } from './entropyService.mjs';
 import {
+  deleteUserStateForUser,
   readDrawsCache,
-  readUserState,
+  readUserStateForUser,
   syncDraws,
-  writeUserState,
+  writeUserStateForUser,
 } from './lottoService.mjs';
 
 function sendJson(res, status, data) {
@@ -33,66 +36,130 @@ function readBody(req) {
   });
 }
 
+function verifyCsrf(expected, provided) {
+  if (typeof expected !== 'string' || typeof provided !== 'string' || !expected || !provided) {
+    return false;
+  }
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 /**
- * Shared Node HTTP / Connect middleware for /api/* routes.
+ * Shared Node Connect middleware for /auth/api.php and /lotto/api/index.php in Vite dev mode.
  * Returns true if the request was handled, false otherwise.
  */
-export async function handleApiRequest(req, res, options = {}) {
-  const urlPath = (req.url || '').split('?')[0];
-  if (!urlPath.startsWith('/api/')) {
+export async function handleApiRequest(req, res) {
+  const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+  const urlPath = urlObj.pathname;
+
+  if (urlPath === '/auth/api.php') {
+    try {
+      await handleDevAuthRequest(req, res, {
+        readBody,
+        onDeleteUserData: async (userId) => {
+          await deleteUserStateForUser(userId);
+        },
+      });
+    } catch (err) {
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : 'Internal auth error',
+      });
+    }
+    return true;
+  }
+
+  if (urlPath !== '/lotto/api/index.php' && urlPath !== '/lotto/api/') {
     return false;
   }
 
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'POST') {
+    sendJson(res, 405, { error: 'GET/POST 메서드만 허용됩니다.' });
+    return true;
+  }
+
+  const action = (urlObj.searchParams.get('action') || '').trim();
+
   try {
-    if (req.method === 'GET' && urlPath === '/api/health') {
+    if (method === 'GET' && (action === 'health' || action === '')) {
       sendJson(res, 200, { ok: true, app: 'LottoPGC' });
       return true;
     }
 
-    if (req.method === 'GET' && urlPath === '/api/entropy') {
-      const entropy = await fetchNistPhysicalEntropy();
-      sendJson(res, 200, entropy);
-      return true;
-    }
-
-    if (req.method === 'GET' && urlPath === '/api/draws') {
+    if (method === 'GET' && action === 'draws') {
       const data = await readDrawsCache();
       sendJson(res, 200, data);
       return true;
     }
 
-    if (req.method === 'POST' && urlPath === '/api/sync') {
+    if (method === 'POST' && action === 'sync') {
       const data = await syncDraws();
       sendJson(res, 200, data);
       return true;
     }
 
-    if (req.method === 'GET' && urlPath === '/api/user-state') {
-      const state = await readUserState();
+    if (method === 'GET' && action === 'entropy') {
+      const auth = await getDevAuthenticatedUser(req);
+      if (!auth) {
+        sendJson(res, 401, {
+          error: '로그인이 필요한 기능입니다.',
+          authRequired: true,
+          authenticated: false,
+        });
+        return true;
+      }
+      const entropy = await fetchNistPhysicalEntropy();
+      sendJson(res, 200, entropy);
+      return true;
+    }
+
+    if (method === 'GET' && action === 'user-state') {
+      const auth = await getDevAuthenticatedUser(req);
+      if (!auth) {
+        sendJson(res, 401, {
+          error: '로그인이 필요한 기능입니다.',
+          authRequired: true,
+          authenticated: false,
+        });
+        return true;
+      }
+      const state = await readUserStateForUser(auth.user.id);
       sendJson(res, 200, state);
       return true;
     }
 
-    if (req.method === 'PUT' && urlPath === '/api/user-state') {
+    if (method === 'POST' && action === 'user-state') {
+      const auth = await getDevAuthenticatedUser(req);
+      if (!auth) {
+        sendJson(res, 401, {
+          error: '로그인이 필요한 기능입니다.',
+          authRequired: true,
+          authenticated: false,
+        });
+        return true;
+      }
+      const csrfProvided = String(req.headers['x-csrf-token'] || '');
+      if (!verifyCsrf(auth.csrfToken, csrfProvided)) {
+        sendJson(res, 403, {
+          error: '보안 토큰(CSRF)이 만료되었거나 올바르지 않습니다. 페이지를 새로고침해 주세요.',
+        });
+        return true;
+      }
       const body = await readBody(req);
-      const saved = await writeUserState(body);
+      const saved = await writeUserStateForUser(auth.user.id, body);
       sendJson(res, 200, saved);
       return true;
     }
 
-    if (req.method === 'POST' && urlPath === '/api/heartbeat') {
-      if (typeof options.onHeartbeat === 'function') {
-        options.onHeartbeat();
-      }
-      sendJson(res, 200, { ok: true });
-      return true;
-    }
-
-    sendJson(res, 404, { error: `Unknown API route: ${urlPath}` });
+    sendJson(res, 404, { error: `Unknown API action: ${action}` });
     return true;
   } catch (err) {
-    sendJson(res, 500, {
+    const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+    sendJson(res, status, {
       error: err instanceof Error ? err.message : 'Internal server error',
+      ...(typeof err?.retryAfterSec === 'number' ? { retryAfterSec: err.retryAfterSec } : {}),
     });
     return true;
   }

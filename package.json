@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "동행복권 로또 당첨 이력 평균 수렴 분석 및 복합 예측 GUI 프로그램",
+  "description": "동행복권 로또 당첨 이력 평균 수렴 분석 및 복합 예측 웹 앱 (Dothome PHP + SQLite + 공용 인증 연동)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "start": "node server/index.mjs --open-app",
+    "build:release": "node scripts/build-release.mjs",
+    "preview": "vite preview",
     "sync": "node scripts/sync-draws.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

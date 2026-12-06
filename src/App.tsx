@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
   BookmarkCheck,
   FlaskConical,
   History,
+  Lock,
+  LogIn,
+  LogOut,
   RefreshCw,
   Sparkles,
   Target,
   TrendingUp,
+  UserCircle2,
 } from 'lucide-react';
 import { evaluateComposite, PREDICTOR_PRESETS } from './algorithms/registry';
 import { generateTickets } from './algorithms/ticketGenerator';
@@ -19,6 +23,9 @@ import {
   getTheoreticalProbability,
 } from './analytics/frequency';
 import { analyzePersonalLuck } from './analytics/personalLuck';
+import { AccountModal } from './components/AccountModal';
+import { AuthGatePanel } from './components/AuthGatePanel';
+import { AuthModal, type AuthModalTab } from './components/AuthModal';
 import { BacktestTab } from './components/BacktestTab';
 import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
@@ -26,11 +33,18 @@ import { PersonalLuckTab } from './components/PersonalLuckTab';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
 import { SavedTab } from './components/SavedTab';
 import {
+  fetchAuthMe,
+  logoutAccount,
+  type AuthMePayload,
+  type AuthUser,
+  type RegisteredAppSummary,
+} from './services/authClient';
+import {
+  AuthRequiredError,
   fetchDraws,
   fetchPhysicalEntropy,
   fetchUserState,
   saveUserState,
-  sendHeartbeat,
   syncDrawsNow,
   type EntropyPayload,
 } from './services/dataClient';
@@ -69,6 +83,13 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   personalCondenser: true,
 };
 
+const DEFAULT_PARAMS: AlgorithmParams = {
+  tolerancePct: 2.5,
+  convergenceWindowOverride: null,
+  emaHalfLife: 10,
+  markovBlend: 0.7,
+};
+
 const PERIOD_OPTIONS: { id: PeriodPreset; label: string }[] = [
   { id: '3m', label: '최근 3개월' },
   { id: '6m', label: '최근 6개월' },
@@ -78,11 +99,41 @@ const PERIOD_OPTIONS: { id: PeriodPreset; label: string }[] = [
   { id: 'custom', label: '직접 지정' },
 ];
 
+function createDefaultUserState(): UserState {
+  return {
+    savedTickets: [],
+    manualPickHistory: [],
+    customPresets: [],
+    activePreset: 'balanced',
+    weights: { ...DEFAULT_WEIGHTS },
+    enabledMap: { ...DEFAULT_ENABLED },
+    params: { ...DEFAULT_PARAMS },
+    filterConfig: { ...DEFAULT_COMBINATION_FILTER },
+    personalInput: DEFAULT_PERSONAL_INPUT,
+    purchasePlan: DEFAULT_PURCHASE_PLAN,
+  };
+}
+
+function isRouteProtected(menu: TopMenu, info: InfoSubMenu): boolean {
+  if (menu === 'predict') return true;
+  if (menu === 'results') return true;
+  if (menu === 'info' && info === 'luck') return true;
+  return false;
+}
+
 export const App: React.FC = () => {
-  const [topMenu, setTopMenu] = useState<TopMenu>('predict');
+  const [topMenu, setTopMenu] = useState<TopMenu>('info');
   const [infoSub, setInfoSub] = useState<InfoSubMenu>('convergence');
   const [predictStep, setPredictStep] = useState<PredictStep>(1);
   const [resultsSub, setResultsSub] = useState<ResultsSubMenu>('saved');
+
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [registeredApps, setRegisteredApps] = useState<RegisteredAppSummary[]>([]);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('login');
+  const [authModalReason, setAuthModalReason] = useState<string | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const [drawsPayload, setDrawsPayload] = useState<DrawsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -92,23 +143,9 @@ export const App: React.FC = () => {
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>({ preset: '1y' });
   const [includeBonus, setIncludeBonus] = useState(false);
 
-  const [userState, setUserState] = useState<UserState>({
-    savedTickets: [],
-    manualPickHistory: [],
-    customPresets: [],
-    activePreset: 'balanced',
-    weights: DEFAULT_WEIGHTS,
-    personalInput: DEFAULT_PERSONAL_INPUT,
-    purchasePlan: DEFAULT_PURCHASE_PLAN,
-  });
-
+  const [userState, setUserState] = useState<UserState>(() => createDefaultUserState());
   const [enabledMap, setEnabledMap] = useState<PredictorEnabledMap>(DEFAULT_ENABLED);
-  const [params, setParams] = useState<AlgorithmParams>({
-    tolerancePct: 2.5,
-    convergenceWindowOverride: null,
-    emaHalfLife: 10,
-    markovBlend: 0.7,
-  });
+  const [params, setParams] = useState<AlgorithmParams>(DEFAULT_PARAMS);
   const [filterConfig, setFilterConfig] = useState<CombinationFilterConfig>(
     DEFAULT_COMBINATION_FILTER,
   );
@@ -121,30 +158,70 @@ export const App: React.FC = () => {
 
   const userStateLoadedRef = useRef(false);
 
+  const applyLoadedUserState = useCallback((stateRes: UserState) => {
+    const normalized: UserState = {
+      ...createDefaultUserState(),
+      ...stateRes,
+      personalInput: normalizePersonalInput(stateRes.personalInput),
+      purchasePlan: normalizePurchasePlan(stateRes.purchasePlan),
+    };
+    setUserState(normalized);
+
+    if (stateRes.enabledMap) {
+      setEnabledMap({ ...DEFAULT_ENABLED, ...stateRes.enabledMap });
+    } else {
+      const restoredPreset =
+        PREDICTOR_PRESETS.find((p) => p.id === stateRes.activePreset) ||
+        stateRes.customPresets?.find((p) => p.id === stateRes.activePreset);
+      if (restoredPreset) {
+        setEnabledMap({ ...restoredPreset.enabled });
+      } else {
+        setEnabledMap({ ...DEFAULT_ENABLED });
+      }
+    }
+
+    if (stateRes.params) {
+      setParams({ ...DEFAULT_PARAMS, ...stateRes.params });
+    } else {
+      setParams({ ...DEFAULT_PARAMS });
+    }
+
+    if (stateRes.filterConfig) {
+      setFilterConfig({ ...DEFAULT_COMBINATION_FILTER, ...stateRes.filterConfig });
+    } else {
+      setFilterConfig({ ...DEFAULT_COMBINATION_FILTER });
+    }
+
+    userStateLoadedRef.current = true;
+  }, []);
+
+  const clearProtectedState = useCallback(() => {
+    userStateLoadedRef.current = false;
+    setUserState(createDefaultUserState());
+    setEnabledMap({ ...DEFAULT_ENABLED });
+    setParams({ ...DEFAULT_PARAMS });
+    setFilterConfig({ ...DEFAULT_COMBINATION_FILTER });
+    setEntropyState({
+      source: 'local-hw',
+      nistHex: null,
+      pulseTime: null,
+    });
+  }, []);
+
+  const loadProtectedData = useCallback(async () => {
+    const [stateRes, entropyRes] = await Promise.all([fetchUserState(), fetchPhysicalEntropy()]);
+    applyLoadedUserState(stateRes);
+    setEntropyState(entropyRes);
+  }, [applyLoadedUserState]);
+
   useEffect(() => {
     let active = true;
     async function init() {
       try {
-        const [drawsRes, stateRes, entropyRes] = await Promise.all([
-          fetchDraws(),
-          fetchUserState(),
-          fetchPhysicalEntropy(),
-        ]);
+        const [drawsRes, meRes] = await Promise.all([fetchDraws(), fetchAuthMe()]);
         if (!active) return;
+
         setDrawsPayload(drawsRes);
-        setUserState({
-          ...stateRes,
-          personalInput: normalizePersonalInput(stateRes.personalInput),
-          purchasePlan: normalizePurchasePlan(stateRes.purchasePlan),
-        });
-        const restoredPreset =
-          PREDICTOR_PRESETS.find((p) => p.id === stateRes.activePreset) ||
-          stateRes.customPresets?.find((p) => p.id === stateRes.activePreset);
-        if (restoredPreset) {
-          setEnabledMap({ ...restoredPreset.enabled });
-        }
-        setEntropyState(entropyRes);
-        userStateLoadedRef.current = true;
         if (drawsRes.draws.length > 0) {
           const latest = drawsRes.draws[drawsRes.draws.length - 1].round;
           setPeriodFilter((prev) => ({
@@ -153,39 +230,125 @@ export const App: React.FC = () => {
             endRound: prev.endRound ?? latest,
           }));
         }
+
+        if (meRes.authenticated && meRes.user) {
+          setAuthUser(meRes.user);
+          setRegisteredApps(meRes.registeredApps ?? []);
+          setTopMenu('predict');
+          await loadProtectedData();
+        } else {
+          setAuthUser(null);
+          setRegisteredApps([]);
+          clearProtectedState();
+          setTopMenu('info');
+          setInfoSub('convergence');
+        }
       } catch (err) {
         if (!active) return;
         setErrorMsg(err instanceof Error ? err.message : '초기 데이터 로드 실패');
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setAuthLoading(false);
+          setLoading(false);
+        }
       }
     }
     init();
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadProtectedData, clearProtectedState]);
 
-  useEffect(() => {
-    sendHeartbeat();
-    const timer = setInterval(() => {
-      sendHeartbeat();
-    }, 3000);
-    const onVis = () => {
-      if (document.visibilityState === 'visible') sendHeartbeat();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
+  const openAuthModal = (tab: AuthModalTab = 'login', reason: string | null = null) => {
+    setAuthModalTab(tab);
+    setAuthModalReason(reason);
+    setAuthModalOpen(true);
+  };
+
+  const handleAuthSuccess = async (me: AuthMePayload) => {
+    setAuthUser(me.user);
+    setRegisteredApps(me.registeredApps ?? []);
+    setAuthModalOpen(false);
+    setAuthModalReason(null);
+    setSyncNotice(null);
+    try {
+      await loadProtectedData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '사용자 데이터 로드 실패');
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutAccount();
+    } catch {
+      // Clear local session view even if logout request had transient issue
+    }
+    setAuthUser(null);
+    setRegisteredApps([]);
+    setAccountModalOpen(false);
+    clearProtectedState();
+    setTopMenu('info');
+    setInfoSub('convergence');
+    setSyncNotice('로그아웃되었습니다.');
+  };
+
+  const handleAccountDeleted = (me: AuthMePayload) => {
+    setAuthUser(null);
+    setRegisteredApps([]);
+    setAccountModalOpen(false);
+    clearProtectedState();
+    setTopMenu('info');
+    setInfoSub('convergence');
+    setSyncNotice(me.message || '계정과 저장된 모든 개인 데이터가 영구 삭제되었습니다.');
+  };
+
+  const handleSelectTopMenu = (menu: TopMenu) => {
+    setTopMenu(menu);
+    if (!authUser && isRouteProtected(menu, infoSub)) {
+      const reason =
+        menu === 'predict'
+          ? '번호 뽑기(1~4단계) 기능은 로그인 후 이용할 수 있습니다.'
+          : '저장된 번호 확인 및 과거 모의실험 기능은 로그인 후 이용할 수 있습니다.';
+      openAuthModal('login', reason);
+    }
+  };
+
+  const handleSelectInfoSub = (sub: InfoSubMenu) => {
+    setInfoSub(sub);
+    if (!authUser && sub === 'luck') {
+      openAuthModal('login', '내 직감 적중 통계는 로그인 후 이용할 수 있습니다.');
+    }
+  };
+
+  const handleSelectPredictStep = (step: PredictStep) => {
+    setPredictStep(step);
+    if (!authUser) {
+      openAuthModal('login', '번호 뽑기(1~4단계) 기능은 로그인 후 이용할 수 있습니다.');
+    }
+  };
+
+  const handleSelectResultsSub = (sub: ResultsSubMenu) => {
+    setResultsSub(sub);
+    if (!authUser) {
+      openAuthModal(
+        'login',
+        sub === 'saved'
+          ? '내 저장 번호 & 채점 기능은 로그인 후 이용할 수 있습니다.'
+          : '과거 모의실험(백테스트) 기능은 로그인 후 이용할 수 있습니다.',
+      );
+    }
+  };
 
   const persistUserState = (next: UserState) => {
     setUserState(next);
-    if (userStateLoadedRef.current) {
-      saveUserState(next).catch(() => {
-        // Ignore transient save error
+    if (authUser && userStateLoadedRef.current) {
+      saveUserState(next).catch((err) => {
+        if (err instanceof AuthRequiredError) {
+          setAuthUser(null);
+          clearProtectedState();
+          openAuthModal('login', '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+        }
       });
     }
   };
@@ -389,6 +552,8 @@ export const App: React.FC = () => {
     personalLuck,
     params,
     evaluation,
+    enabledMap,
+    userState.weights,
   ]);
 
   const generatedTickets = useMemo(() => {
@@ -414,11 +579,13 @@ export const App: React.FC = () => {
       PREDICTOR_PRESETS.find((p) => p.id === presetId) ||
       userState.customPresets.find((p) => p.id === presetId);
     if (!found) return;
-    setEnabledMap({ ...found.enabled });
+    const nextEnabled = { ...found.enabled };
+    setEnabledMap(nextEnabled);
     persistUserState({
       ...userState,
       activePreset: found.id,
       weights: { ...found.weights },
+      enabledMap: nextEnabled,
     });
   };
 
@@ -462,14 +629,40 @@ export const App: React.FC = () => {
   };
 
   const handleTogglePredictor = (id: PredictorId) => {
-    setEnabledMap((prev) => ({ ...prev, [id]: !prev[id] }));
+    const nextEnabled = { ...enabledMap, [id]: !enabledMap[id] };
+    setEnabledMap(nextEnabled);
     persistUserState({
       ...userState,
       activePreset: 'custom',
+      enabledMap: nextEnabled,
     });
   };
 
+  const handleChangeParams = (nextParams: AlgorithmParams) => {
+    setParams(nextParams);
+    if (authUser && userStateLoadedRef.current) {
+      persistUserState({
+        ...userState,
+        params: nextParams,
+      });
+    }
+  };
+
+  const handleChangeFilterConfig = (nextFilter: CombinationFilterConfig) => {
+    setFilterConfig(nextFilter);
+    if (authUser && userStateLoadedRef.current) {
+      persistUserState({
+        ...userState,
+        filterConfig: nextFilter,
+      });
+    }
+  };
+
   const handleSaveTickets = () => {
+    if (!authUser) {
+      openAuthModal('login', '번호를 저장하려면 먼저 로그인해 주세요.');
+      return;
+    }
     const presetObj =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset) ||
       userState.customPresets.find((p) => p.id === userState.activePreset);
@@ -541,6 +734,33 @@ export const App: React.FC = () => {
     });
   };
 
+  const blockedNow = !authUser && isRouteProtected(topMenu, infoSub);
+
+  const getBlockedCopy = (): { title: string; desc: string } => {
+    if (topMenu === 'info' && infoSub === 'luck') {
+      return {
+        title: '내 직감 적중 통계 (로그인 필요)',
+        desc: '내가 마킹한 1·2차 직감 번호 이력과 회차별 실제 적중률 통계는 개인 계정별로 안전하게 분리 보관됩니다.',
+      };
+    }
+    if (topMenu === 'predict') {
+      return {
+        title: '번호 뽑기 1~4단계 (로그인 필요)',
+        desc: '내 직감 마킹, 전략·알고리즘 커스텀, 구매 계획, 물리 난수 기반 추천 번호 생성 및 저장 기능은 로그인 후 이용할 수 있습니다.',
+      };
+    }
+    if (resultsSub === 'saved') {
+      return {
+        title: '저장된 번호 확인 & 자동 채점 (로그인 필요)',
+        desc: '회원별 저장 번호 세트와 추첨 결과 자동 채점 내역을 조회하려면 로그인해 주세요.',
+      };
+    }
+    return {
+      title: '과거 회차 모의실험 · 백테스트 (로그인 필요)',
+      desc: '전략 프리셋별 과거 회차 워킹 포워드 모의실험 기능은 로그인 후 이용할 수 있습니다.',
+    };
+  };
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -571,35 +791,76 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={`top-nav-btn ${topMenu === 'info' ? 'active' : ''}`}
-              onClick={() => setTopMenu('info')}
+              onClick={() => handleSelectTopMenu('info')}
             >
-              <BarChart3 size={16} /> 정보 확인
+              <BarChart3 size={16} /> 정보 분석
             </button>
             <button
               type="button"
               className={`top-nav-btn ${topMenu === 'predict' ? 'active' : ''}`}
-              onClick={() => setTopMenu('predict')}
+              onClick={() => handleSelectTopMenu('predict')}
             >
               <Sparkles size={16} /> 번호 뽑기
+              {!authUser && <Lock size={13} aria-label="로그인 필요" />}
             </button>
             <button
               type="button"
               className={`top-nav-btn ${topMenu === 'results' ? 'active' : ''}`}
-              onClick={() => setTopMenu('results')}
+              onClick={() => handleSelectTopMenu('results')}
             >
-              <BookmarkCheck size={16} /> 결과 ({userState.savedTickets.length})
+              <BookmarkCheck size={16} /> 결과 확인{authUser ? ` (${userState.savedTickets.length})` : ''}
+              {!authUser && <Lock size={13} aria-label="로그인 필요" />}
             </button>
           </nav>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleSyncNow}
-            disabled={syncing}
-          >
-            <RefreshCw size={14} />
-            {syncing ? '동기화 중...' : '최신 회차 동기화'}
-          </button>
+          <div className="header-controls">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSyncNow}
+              disabled={syncing}
+            >
+              <RefreshCw size={14} className={syncing ? 'spin-icon' : ''} />
+              {syncing ? '동기화 중...' : '최신 회차 동기화'}
+            </button>
+
+            {!authLoading && (
+              <>
+                {authUser ? (
+                  <div className="auth-header-actions">
+                    <button
+                      type="button"
+                      id="btn-open-account"
+                      className="btn"
+                      onClick={() => setAccountModalOpen(true)}
+                      title="내 정보 및 보안 설정"
+                    >
+                      <UserCircle2 size={15} />
+                      <span className="auth-email-pill">{authUser.email}</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-header-logout"
+                      className="btn btn-sm"
+                      onClick={handleLogout}
+                      title="로그아웃"
+                    >
+                      <LogOut size={14} /> 로그아웃
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    id="btn-open-login"
+                    className="btn btn-emerald"
+                    onClick={() => openAuthModal('login')}
+                  >
+                    <LogIn size={15} /> 로그인 / 가입
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -608,10 +869,10 @@ export const App: React.FC = () => {
           <div className="sidebar-card">
             <div className="sidebar-section-title">
               {topMenu === 'info'
-                ? '정보 확인 메뉴'
+                ? '정보 분석 메뉴'
                 : topMenu === 'predict'
                   ? '번호 뽑기 단계'
-                  : '결과 · 검증 메뉴'}
+                  : '결과 확인 메뉴'}
             </div>
 
             {topMenu === 'info' && (
@@ -619,15 +880,15 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`sidebar-item ${infoSub === 'convergence' ? 'active' : ''}`}
-                  onClick={() => setInfoSub('convergence')}
+                  onClick={() => handleSelectInfoSub('convergence')}
                 >
                   <TrendingUp size={16} />
-                  <span>확률 · 수렴 주기 분석</span>
+                  <span>수렴 주기 분석</span>
                 </button>
                 <button
                   type="button"
                   className={`sidebar-item ${infoSub === 'history' ? 'active' : ''}`}
-                  onClick={() => setInfoSub('history')}
+                  onClick={() => handleSelectInfoSub('history')}
                 >
                   <History size={16} />
                   <span>당첨 번호 이력</span>
@@ -635,10 +896,11 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`sidebar-item ${infoSub === 'luck' ? 'active' : ''}`}
-                  onClick={() => setInfoSub('luck')}
+                  onClick={() => handleSelectInfoSub('luck')}
                 >
                   <Target size={16} />
                   <span>내 직감 적중 통계</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
               </div>
             )}
@@ -650,38 +912,42 @@ export const App: React.FC = () => {
                   className={`sidebar-item ${
                     predictStep === 1 ? 'active' : predictStep > 1 ? 'done' : ''
                   }`}
-                  onClick={() => setPredictStep(1)}
+                  onClick={() => handleSelectPredictStep(1)}
                 >
                   <span className="step-badge">1</span>
                   <span>내 직감 마킹 (선택)</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
                   type="button"
                   className={`sidebar-item ${
                     predictStep === 2 ? 'active' : predictStep > 2 ? 'done' : ''
                   }`}
-                  onClick={() => setPredictStep(2)}
+                  onClick={() => handleSelectPredictStep(2)}
                 >
                   <span className="step-badge">2</span>
                   <span>전략 · 알고리즘 선택</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
                   type="button"
                   className={`sidebar-item ${
                     predictStep === 3 ? 'active' : predictStep > 3 ? 'done' : ''
                   }`}
-                  onClick={() => setPredictStep(3)}
+                  onClick={() => handleSelectPredictStep(3)}
                 >
                   <span className="step-badge">3</span>
                   <span>구매 계획</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
                   type="button"
                   className={`sidebar-item ${predictStep === 4 ? 'active' : ''}`}
-                  onClick={() => setPredictStep(4)}
+                  onClick={() => handleSelectPredictStep(4)}
                 >
                   <span className="step-badge">4</span>
                   <span>최종 추천 번호</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
               </div>
             )}
@@ -691,18 +957,20 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`sidebar-item ${resultsSub === 'saved' ? 'active' : ''}`}
-                  onClick={() => setResultsSub('saved')}
+                  onClick={() => handleSelectResultsSub('saved')}
                 >
                   <BookmarkCheck size={16} />
-                  <span>내 저장 번호 &amp; 채점</span>
+                  <span>저장된 번호 확인</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
                   type="button"
                   className={`sidebar-item ${resultsSub === 'backtest' ? 'active' : ''}`}
-                  onClick={() => setResultsSub('backtest')}
+                  onClick={() => handleSelectResultsSub('backtest')}
                 >
                   <FlaskConical size={16} />
-                  <span>과거 모의실험 (백테스트)</span>
+                  <span>과거 회차 모의실험</span>
+                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
               </div>
             )}
@@ -814,6 +1082,17 @@ export const App: React.FC = () => {
               <Activity size={24} style={{ marginBottom: 8, color: '#38bdf8' }} />
               <div>동행복권 추첨 이력을 불러오고 수렴 주기를 계산하는 중입니다...</div>
             </div>
+          ) : blockedNow ? (
+            <AuthGatePanel
+              featureTitle={getBlockedCopy().title}
+              featureDescription={getBlockedCopy().desc}
+              onOpenLogin={() => openAuthModal('login', getBlockedCopy().desc)}
+              onOpenRegister={() => openAuthModal('register', getBlockedCopy().desc)}
+              onGoPublicAnalysis={() => {
+                setTopMenu('info');
+                setInfoSub('convergence');
+              }}
+            />
           ) : (
             <>
               {topMenu === 'info' && infoSub === 'history' && (
@@ -827,12 +1106,12 @@ export const App: React.FC = () => {
                   convergence={convergence}
                   tolerancePct={params.tolerancePct}
                   onChangeTolerance={(val) =>
-                    setParams((prev) => ({ ...prev, tolerancePct: val }))
+                    handleChangeParams({ ...params, tolerancePct: val })
                   }
                   includeBonus={includeBonus}
                 />
               )}
-              {topMenu === 'info' && infoSub === 'luck' && (
+              {topMenu === 'info' && infoSub === 'luck' && authUser && (
                 <PersonalLuckTab
                   allDraws={allDraws}
                   manualPickHistory={userState.manualPickHistory}
@@ -845,10 +1124,10 @@ export const App: React.FC = () => {
                 />
               )}
 
-              {topMenu === 'predict' && (
+              {topMenu === 'predict' && authUser && (
                 <PredictorTab
                   step={predictStep}
-                  onChangeStep={setPredictStep}
+                  onChangeStep={handleSelectPredictStep}
                   weights={userState.weights}
                   enabledMap={enabledMap}
                   activePreset={userState.activePreset}
@@ -867,19 +1146,19 @@ export const App: React.FC = () => {
                   onDeleteCustomPreset={handleDeleteCustomPreset}
                   onChangeWeight={handleChangeWeight}
                   onTogglePredictor={handleTogglePredictor}
-                  onChangeParams={setParams}
+                  onChangeParams={handleChangeParams}
                   onChangePersonalInput={(next) =>
                     persistUserState({ ...userState, personalInput: next })
                   }
                   onChangePurchasePlan={(next) =>
                     persistUserState({ ...userState, purchasePlan: next })
                   }
-                  onChangeFilterConfig={setFilterConfig}
+                  onChangeFilterConfig={handleChangeFilterConfig}
                   onSaveTickets={handleSaveTickets}
                 />
               )}
 
-              {topMenu === 'results' && resultsSub === 'saved' && (
+              {topMenu === 'results' && resultsSub === 'saved' && authUser && (
                 <SavedTab
                   allDraws={allDraws}
                   savedTickets={userState.savedTickets}
@@ -891,7 +1170,7 @@ export const App: React.FC = () => {
                   }
                 />
               )}
-              {topMenu === 'results' && resultsSub === 'backtest' && (
+              {topMenu === 'results' && resultsSub === 'backtest' && authUser && (
                 <BacktestTab
                   allDraws={allDraws}
                   includeBonus={includeBonus}
@@ -908,6 +1187,35 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialTab={authModalTab}
+        reasonMessage={authModalReason}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+      />
+
+      <AccountModal
+        isOpen={accountModalOpen}
+        user={authUser}
+        registeredApps={registeredApps}
+        onClose={() => setAccountModalOpen(false)}
+        onUserUpdated={(me) => {
+          setAuthUser(me.user);
+          setRegisteredApps(me.registeredApps ?? []);
+        }}
+        onLoggedOut={() => {
+          setAuthUser(null);
+          setRegisteredApps([]);
+          setAccountModalOpen(false);
+          clearProtectedState();
+          setTopMenu('info');
+          setInfoSub('convergence');
+          setSyncNotice('로그아웃되었습니다.');
+        }}
+        onDeleted={handleAccountDeleted}
+      />
     </div>
   );
 };

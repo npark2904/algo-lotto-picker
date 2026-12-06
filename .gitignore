@@ -1,6 +1,7 @@
 # Dependencies & Build outputs
 node_modules/
 dist/
+release/lotto/
 
 # Environment & Secrets
 .env

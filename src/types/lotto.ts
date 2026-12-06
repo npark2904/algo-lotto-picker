@@ -227,6 +227,9 @@ export interface UserState {
   customPresets: CustomPreset[];
   activePreset: string;
   weights: PredictorWeights;
+  enabledMap?: PredictorEnabledMap;
+  params?: AlgorithmParams;
+  filterConfig?: CombinationFilterConfig;
   personalInput: PersonalCondenserInput;
   purchasePlan: PurchasePlan;
 }
