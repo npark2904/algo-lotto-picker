@@ -6,6 +6,8 @@ interface PwaInstallGuideModalProps {
   isOpen: boolean;
   env: MobileInstallEnv;
   canNativePrompt: boolean;
+  appName?: string;
+  iconSrc?: string;
   onNativeInstall: () => void;
   onOpenExternal: () => void;
   onDismissForever?: () => void;
@@ -16,6 +18,8 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
   isOpen,
   env,
   canNativePrompt,
+  appName = 'LottoPGC',
+  iconSrc = '/lotto/icon-192.png',
   onNativeInstall,
   onOpenExternal,
   onDismissForever,
@@ -37,12 +41,12 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
         <div className="strategy-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <img
-              src="/lotto/icon-192.png"
-              alt="LottoPGC 아이콘"
+              src={iconSrc}
+              alt={`${appName} 아이콘`}
               className="pwa-guide-icon"
             />
             <div>
-              <h3 style={{ margin: 0, fontSize: 16 }}>LottoPGC 홈 화면 추가</h3>
+              <h3 style={{ margin: 0, fontSize: 16 }}>{appName} 홈 화면 추가</h3>
               <div className="muted" style={{ fontSize: 12 }}>
                 앱처럼 바로 실행할 수 있는 바로가기 아이콘을 만듭니다
               </div>
@@ -57,8 +61,8 @@ export const PwaInstallGuideModal: React.FC<PwaInstallGuideModalProps> = ({
           {canNativePrompt ? (
             <div className="stack-sm">
               <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
-                아래 버튼을 누르면 브라우저의 <strong>앱 설치</strong> 창이 열리며 홈 화면에
-                LottoPGC 아이콘이 바로 생성됩니다.
+                아래 버튼을 누르면 브라우저의 <strong>앱 설치</strong> 창이 열리며 홈 화면에{' '}
+                {appName} 아이콘이 바로 생성됩니다.
               </p>
               <button
                 type="button"

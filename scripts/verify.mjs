@@ -11,6 +11,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PHP_DIR = path.join(ROOT_DIR, 'php');
 const RELEASE_LOTTO_DIR = path.join(ROOT_DIR, 'release', 'lotto');
+const RELEASE_P720_DIR = path.join(ROOT_DIR, 'release', '720pgc');
 
 async function walkFiles(dir) {
   const out = [];
@@ -120,7 +121,7 @@ function checkPhp7Compatibility(code, relPath) {
 
 async function verifyPhpFiles() {
   const files = (await walkFiles(PHP_DIR)).filter((f) => f.endsWith('.php'));
-  assert.ok(files.length >= 5, '예상된 PHP 파일 수보다 적습니다.');
+  assert.ok(files.length >= 10, '예상된 PHP 파일 수(lotto + 720pgc)보다 적습니다.');
 
   for (const file of files) {
     const relPath = path.relative(ROOT_DIR, file);
@@ -130,8 +131,9 @@ async function verifyPhpFiles() {
 
     if (file.includes(`${path.sep}api${path.sep}lib${path.sep}`)) {
       assert.ok(
-        code.includes("defined('LOTTO_API_BOOTSTRAPPED')"),
-        `${relPath}: LOTTO_API_BOOTSTRAPPED 직접 실행 차단 가드가 필요합니다.`,
+        code.includes("defined('LOTTO_API_BOOTSTRAPPED')") ||
+          code.includes("defined('P720_API_BOOTSTRAPPED')"),
+        `${relPath}: API_BOOTSTRAPPED 직접 실행 차단 가드가 필요합니다.`,
       );
     }
     if (file.endsWith(`${path.sep}api${path.sep}index.php`)) {
@@ -152,7 +154,7 @@ async function verifyPhpFiles() {
   console.log(`[verify] PHP 정적/7.0+ 호환성 검사 통과 (${files.length}개 파일)`);
 }
 
-async function verifySqliteSchema() {
+async function verifyLottoSqliteSchema() {
   const schemaPath = path.join(PHP_DIR, 'lotto', 'api', 'schema.sql');
   const schemaSql = await fs.readFile(schemaPath, 'utf8');
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lotto-sqlite-test-'));
@@ -168,7 +170,6 @@ async function verifySqliteSchema() {
     "INSERT INTO saved_tickets (user_id, id, sort_order, created_at, target_round, preset_name, tickets_json) VALUES (101, 'set-1', 0, '2026-12-06T00:00:00Z', 1254, 'balanced', '[]');",
     "INSERT INTO saved_tickets (user_id, id, sort_order, created_at, target_round, preset_name, tickets_json) VALUES (202, 'set-1', 0, '2026-12-06T00:00:00Z', 1254, 'balanced', '[]');",
     "INSERT INTO manual_pick_history (user_id, id, sort_order, created_at, target_round, group_a_json, group_b_json) VALUES (101, 'pick-1', 0, '2026-12-06T00:00:00Z', 1254, '[1,2,3,4,5,6]', '[]');",
-    // Simulate dothome-auth account deletion cleanup for user_id = 101
     'DELETE FROM "saved_tickets" WHERE user_id = 101;',
     'DELETE FROM "manual_pick_history" WHERE user_id = 101;',
     'DELETE FROM "user_configs" WHERE user_id = 101;',
@@ -196,64 +197,145 @@ async function verifySqliteSchema() {
     assert.deepEqual(
       lines.slice(-6),
       ['0', '1', '0', '0', '1', '1'],
-      `회원 탈퇴(user_id=101) 일괄 삭제 및 타 사용자/공용 데이터 보존 검증 실패: ${res.stdout}`,
+      `회원 탈퇴(user_id=101) 일괄 삭제 검증 실패: ${res.stdout}`,
     );
-    console.log('[verify] SQLite 스키마 · WAL · 회원 탈퇴 테이블 일괄 삭제 검증 통과');
+    console.log('[verify] Lotto SQLite 스키마 · WAL · 회원 탈퇴 일괄 삭제 검증 통과');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 }
 
-async function verifyReleaseBuild() {
-  await execFileAsync(process.execPath, [path.join(ROOT_DIR, 'scripts', 'build-release.mjs')]);
+async function verifyP720SqliteSchema() {
+  const schemaPath = path.join(PHP_DIR, '720pgc', 'api', 'schema.sql');
+  const schemaSql = await fs.readFile(schemaPath, 'utf8');
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'p720-sqlite-test-'));
+  const dbPath = path.join(tmpDir, 'p720.sqlite');
 
-  const expected = [
-    'index.html',
-    '.htaccess',
-    'api/index.php',
-    'api/.htaccess',
-    'api/schema.sql',
-    'api/lib/.htaccess',
-    'api/lib/LottoDb.php',
-    'api/lib/DhlotteryClient.php',
-    'api/lib/EntropyService.php',
-    'api/lib/LottoService.php',
-    'api/seed/.htaccess',
-  ];
+  const testSql = [
+    'PRAGMA journal_mode = WAL;',
+    schemaSql,
+    "INSERT INTO draws (round, draw_date, win_group, d0, d1, d2, d3, d4, d5, b0, b1, b2, b3, b4, b5) VALUES (344, '2026-12-03', 2, 9, 8, 0, 3, 1, 7, 0, 2, 3, 9, 8, 6);",
+    "INSERT INTO app_meta (meta_key, meta_value, updated_at) VALUES ('draws_source', 'dhlottery', '2026-12-06T00:00:00Z');",
+    "INSERT INTO user_configs (user_id, active_preset, weights_json, custom_presets_json, personal_input_json, purchase_plan_json, updated_at) VALUES (101, 'balanced', '{}', '[]', '{}', '{}', '2026-12-06T00:00:00Z');",
+    "INSERT INTO user_configs (user_id, active_preset, weights_json, custom_presets_json, personal_input_json, purchase_plan_json, updated_at) VALUES (202, 'balanced', '{}', '[]', '{}', '{}', '2026-12-06T00:00:00Z');",
+    "INSERT INTO saved_tickets (user_id, id, sort_order, created_at, target_round, preset_name, tickets_json) VALUES (101, 'p720-set-1', 0, '2026-12-06T00:00:00Z', 345, 'balanced', '[]');",
+    "INSERT INTO saved_tickets (user_id, id, sort_order, created_at, target_round, preset_name, tickets_json) VALUES (202, 'p720-set-1', 0, '2026-12-06T00:00:00Z', 345, 'balanced', '[]');",
+    "INSERT INTO manual_pick_history (user_id, id, sort_order, created_at, target_round, games_a_json, games_b_json) VALUES (101, 'p720-pick-1', 0, '2026-12-06T00:00:00Z', 345, '[]', '[]');",
+    'DELETE FROM "saved_tickets" WHERE user_id = 101;',
+    'DELETE FROM "manual_pick_history" WHERE user_id = 101;',
+    'DELETE FROM "user_configs" WHERE user_id = 101;',
+    'SELECT COUNT(*) FROM saved_tickets WHERE user_id = 101;',
+    'SELECT COUNT(*) FROM saved_tickets WHERE user_id = 202;',
+    'SELECT COUNT(*) FROM manual_pick_history WHERE user_id = 101;',
+    'SELECT COUNT(*) FROM user_configs WHERE user_id = 101;',
+    'SELECT COUNT(*) FROM user_configs WHERE user_id = 202;',
+    'SELECT COUNT(*) FROM draws;',
+  ].join('\n');
 
-  // Ensure api/.htaccess and index.html are present (note: frontend .htaccess is optional)
-  for (const rel of expected) {
-    if (rel === '.htaccess') continue;
-    const full = path.join(RELEASE_LOTTO_DIR, rel);
+  try {
+    const res = spawnSync('sqlite3', [dbPath], { input: testSql, encoding: 'utf8' });
+    if (res.error) throw res.error;
+    if (res.status !== 0) {
+      throw new Error(res.stderr || `sqlite3 exited ${res.status}`);
+    }
+    const lines = (res.stdout || '')
+      .trim()
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    assert.equal(lines[0], 'wal', `p720 WAL 모드 활성화 실패: ${res.stdout}`);
+    assert.deepEqual(
+      lines.slice(-6),
+      ['0', '1', '0', '0', '1', '1'],
+      `p720 회원 탈퇴(user_id=101) 일괄 삭제 검증 실패: ${res.stdout}`,
+    );
+    console.log('[verify] 720PGC SQLite 스키마 · WAL · 회원 탈퇴 일괄 삭제 검증 통과');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyReleasePackage(dir, label, expectedFiles, baseAssetSubstr) {
+  for (const rel of expectedFiles) {
+    const full = path.join(dir, rel);
     const st = await fs.stat(full);
-    assert.ok(st.isFile(), `release/lotto/${rel} 파일이 누락되었습니다.`);
+    assert.ok(st.isFile(), `${label}/${rel} 파일이 누락되었습니다.`);
   }
 
-  const indexHtml = await fs.readFile(path.join(RELEASE_LOTTO_DIR, 'index.html'), 'utf8');
+  const indexHtml = await fs.readFile(path.join(dir, 'index.html'), 'utf8');
   assert.ok(
-    indexHtml.includes('/lotto/assets/'),
-    'release/lotto/index.html에 Vite base "/lotto/" 경로가 반영되어 있어야 합니다.',
+    indexHtml.includes(baseAssetSubstr),
+    `${label}/index.html에 Vite base "${baseAssetSubstr}" 경로가 반영되어 있어야 합니다.`,
   );
 
-  const releaseFiles = await walkFiles(RELEASE_LOTTO_DIR);
+  const releaseFiles = await walkFiles(dir);
   for (const f of releaseFiles) {
     const base = path.basename(f);
-    assert.notEqual(base, 'config.php', 'release/lotto/에 config.php가 포함되면 안 됩니다.');
+    assert.notEqual(base, 'config.php', `${label}/에 config.php가 포함되면 안 됩니다.`);
     assert.equal(
       /\.(sqlite|sqlite3|db|log)$/i.test(base),
       false,
-      `release/lotto/에 DB/로그 파일(${base})이 포함되면 안 됩니다.`,
+      `${label}/에 DB/로그 파일(${base})이 포함되면 안 됩니다.`,
     );
   }
-  console.log(`[verify] release/lotto/ 클린 빌드 검증 통과 (${releaseFiles.length}개 파일)`);
+  console.log(`[verify] ${label}/ 클린 빌드 검증 통과 (${releaseFiles.length}개 파일)`);
+}
+
+async function verifyReleaseBuild() {
+  await execFileAsync(process.execPath, [path.join(ROOT_DIR, 'scripts', 'build-release.mjs')]);
+
+  await verifyReleasePackage(
+    RELEASE_LOTTO_DIR,
+    'release/lotto',
+    [
+      'index.html',
+      'api/index.php',
+      'api/.htaccess',
+      'api/schema.sql',
+      'api/lib/.htaccess',
+      'api/lib/LottoDb.php',
+      'api/lib/DhlotteryClient.php',
+      'api/lib/EntropyService.php',
+      'api/lib/LottoService.php',
+      'api/seed/.htaccess',
+    ],
+    '/lotto/assets/',
+  );
+
+  await verifyReleasePackage(
+    RELEASE_P720_DIR,
+    'release/720pgc',
+    [
+      'index.html',
+      'favicon.svg',
+      'icon-192.png',
+      'icon-512.png',
+      'manifest.webmanifest',
+      'sw.js',
+      'api/index.php',
+      'api/.htaccess',
+      'api/schema.sql',
+      'api/lib/.htaccess',
+      'api/lib/P720Db.php',
+      'api/lib/Pt720Client.php',
+      'api/lib/EntropyService.php',
+      'api/lib/P720Service.php',
+      'api/seed/.htaccess',
+      'api/seed/p720_draws.json',
+    ],
+    '/720pgc/assets/',
+  );
 }
 
 async function verifyNodeMiddlewareSyntax() {
   const mjsFiles = [
     path.join(ROOT_DIR, 'server', 'authMockService.mjs'),
     path.join(ROOT_DIR, 'server', 'lottoService.mjs'),
+    path.join(ROOT_DIR, 'server', 'p720Service.mjs'),
     path.join(ROOT_DIR, 'server', 'entropyService.mjs'),
     path.join(ROOT_DIR, 'server', 'apiMiddleware.mjs'),
+    path.join(ROOT_DIR, 'scripts', 'sync-p720-draws.mjs'),
     path.join(ROOT_DIR, 'scripts', 'build-release.mjs'),
     path.join(ROOT_DIR, 'scripts', 'deploy-ftp.mjs'),
   ];
@@ -266,9 +348,10 @@ async function verifyNodeMiddlewareSyntax() {
 async function main() {
   await verifyPhpFiles();
   await verifyNodeMiddlewareSyntax();
-  await verifySqliteSchema();
+  await verifyLottoSqliteSchema();
+  await verifyP720SqliteSchema();
   await verifyReleaseBuild();
-  console.log('[verify] 모든 PHP · SQLite · 빌드 검증을 통과했습니다.');
+  console.log('[verify] 모든 Lotto + 720PGC PHP · SQLite · 빌드 검증을 통과했습니다.');
 }
 
 main().catch((err) => {

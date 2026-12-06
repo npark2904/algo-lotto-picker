@@ -1,0 +1,111 @@
+name: Weekly 720PGC Draw Auto-Sync
+
+on:
+  schedule:
+    # 매주 목요일 19:10 KST (UTC 10:10)
+    - cron: '10 10 * * 4'
+  workflow_dispatch:
+
+jobs:
+  sync-p720-draws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Sync latest 720PGC draws every 5 minutes until updated
+        env:
+          P720_BASE_URL: ${{ vars.P720_BASE_URL || 'https://pgc.dothome.co.kr/720pgc' }}
+        run: |
+          node -e '
+            const baseUrl = (process.env.P720_BASE_URL || "https://pgc.dothome.co.kr/720pgc").replace(/\/+$/, "");
+            const drawsUrl = `${baseUrl}/api/index.php?action=draws`;
+            const syncUrl = `${baseUrl}/api/index.php?action=sync`;
+            const MAX_ATTEMPTS = 12; // 19:10 ~ 20:05 KST (5분 간격)
+            const INTERVAL_MS = 5 * 60 * 1000;
+
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const getTodayKst = () =>
+              new Intl.DateTimeFormat("sv-SE", {
+                timeZone: "Asia/Seoul",
+                year: "numeric",
+                month: "2-digit",
+                day: "2-digit",
+              }).format(new Date());
+
+            async function fetchJson(url, method = "GET") {
+              const res = await fetch(url, {
+                method,
+                headers: { "Cache-Control": "no-store" },
+              });
+              const text = await res.text();
+              let data = {};
+              try {
+                data = text ? JSON.parse(text) : {};
+              } catch {
+                throw new Error(`Invalid JSON (HTTP ${res.status}): ${text.slice(0, 200)}`);
+              }
+              return { status: res.status, ok: res.ok, data };
+            }
+
+            (async () => {
+              const todayKst = getTodayKst();
+              const initRes = await fetchJson(drawsUrl, "GET");
+              if (!initRes.ok) {
+                throw new Error(`Initial draws fetch failed: HTTP ${initRes.status}`);
+              }
+              const initialRound = Number(initRes.data.latestRound || 0);
+              const initialLastDraw = Array.isArray(initRes.data.draws)
+                ? initRes.data.draws[initRes.data.draws.length - 1]
+                : null;
+              const initialDate = initialLastDraw?.date || "";
+              console.log(`[sync:p720] 시작 상태: latestRound=${initialRound} (${initialDate}), todayKst=${todayKst}`);
+
+              if (initialDate === todayKst && initRes.data.source === "dhlottery") {
+                console.log("[sync:p720] 이미 오늘 회차가 반영되어 있습니다.");
+                return;
+              }
+
+              for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+                try {
+                  const res = await fetchJson(syncUrl, "POST");
+                  if (res.status === 429) {
+                    const waitSec = Number(res.data.retryAfterSec || 35);
+                    console.log(`[sync:p720] 쿨다운 응답(429): ${waitSec}초 후 재시도...`);
+                    await sleep((waitSec + 2) * 1000);
+                    attempt -= 1;
+                    continue;
+                  }
+                  if (!res.ok) {
+                    console.warn(`[sync:p720] 시도 ${attempt}/${MAX_ATTEMPTS} 실패 (HTTP ${res.status}):`, res.data.error || "");
+                  } else {
+                    const latestRound = Number(res.data.latestRound || 0);
+                    const lastDraw = Array.isArray(res.data.draws)
+                      ? res.data.draws[res.data.draws.length - 1]
+                      : null;
+                    const latestDate = lastDraw?.date || "";
+                    const hasWarning = Boolean(res.data.warning);
+
+                    console.log(
+                      `[sync:p720] 시도 ${attempt}/${MAX_ATTEMPTS}: latestRound=${latestRound} (${latestDate}), source=${res.data.source}, warning=${hasWarning}`,
+                    );
+
+                    if (!hasWarning && res.data.source === "dhlottery" && (latestRound > initialRound || latestDate === todayKst)) {
+                      console.log(`[sync:p720] 신규 회차 반영 성공! (${latestRound}회 · ${latestDate})`);
+                      return;
+                    }
+                  }
+                } catch (err) {
+                  console.warn(`[sync:p720] 시도 ${attempt}/${MAX_ATTEMPTS} 네트워크 오류:`, err.message);
+                }
+
+                if (attempt < MAX_ATTEMPTS) {
+                  console.log("[sync:p720] 아직 신규 회차가 반영되지 않아 5분 후 다시 시도합니다...");
+                  await sleep(INTERVAL_MS);
+                }
+              }
+
+              throw new Error(`[sync:p720] ${MAX_ATTEMPTS}회 시도(약 1시간) 동안 신규 회차를 가져오지 못했습니다.`);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '

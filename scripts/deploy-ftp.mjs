@@ -6,11 +6,23 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const ENV_PATH = path.join(ROOT_DIR, '.env');
-const RELEASE_LOTTO_DIR = path.join(ROOT_DIR, 'release', 'lotto');
 
 const SKIP_FILENAMES = new Set(['config.php', '.DS_Store', 'Thumbs.db']);
 const SKIP_EXTS = new Set(['.sqlite', '.sqlite3', '.db', '.log', '.wal', '.shm']);
 const UPLOAD_CONCURRENCY = 3;
+
+const DEPLOY_TARGETS = {
+  lotto: {
+    id: 'lotto',
+    releaseDir: path.join(ROOT_DIR, 'release', 'lotto'),
+    defaultRemoteDir: '/html/lotto',
+  },
+  '720pgc': {
+    id: '720pgc',
+    releaseDir: path.join(ROOT_DIR, 'release', '720pgc'),
+    defaultRemoteDir: '/html/720pgc',
+  },
+};
 
 export function parseDotEnv(content) {
   const result = {};
@@ -41,7 +53,12 @@ export function parseDotEnv(content) {
   return result;
 }
 
-export function resolveFtpTarget(rawUrl, overrideRemoteDir = '') {
+export function resolveFtpTarget(
+  rawUrl,
+  overrideRemoteDir = '',
+  defaultRemoteDir = '/html/lotto',
+  targetId = 'lotto',
+) {
   const trimmed = String(rawUrl ?? '').trim();
   if (!trimmed) {
     throw new Error('.env 파일에 FTPURL이 비어 있습니다.');
@@ -58,11 +75,14 @@ export function resolveFtpTarget(rawUrl, overrideRemoteDir = '') {
   const rawPath = parsed.pathname.replace(/\/+$/, '');
 
   let remoteDir = String(overrideRemoteDir ?? '').trim();
+  if (remoteDir && targetId === '720pgc' && remoteDir.endsWith('/lotto')) {
+    remoteDir = `${remoteDir.slice(0, -'/lotto'.length)}/720pgc`;
+  }
   if (!remoteDir) {
-    if (!rawPath || rawPath === '/') {
-      remoteDir = '/html/lotto';
-    } else if (rawPath === '/html') {
-      remoteDir = '/html/lotto';
+    if (!rawPath || rawPath === '/' || rawPath === '/html') {
+      remoteDir = defaultRemoteDir;
+    } else if (targetId === '720pgc' && rawPath.endsWith('/lotto')) {
+      remoteDir = `${rawPath.slice(0, -'/lotto'.length)}/720pgc`;
     } else {
       remoteDir = rawPath;
     }
@@ -112,7 +132,7 @@ function uploadBatchWithCurl({ items, ftpId, ftpPw, useFtps }) {
       return;
     }
     const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl';
-    const args = ['--silent', '--show-error', '--fail', '--config', '-'];
+    const args = ['--silent', '--show-error', '--fail', '--fail-early', '--config', '-'];
 
     const child = spawn(curlBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
@@ -151,21 +171,75 @@ function uploadBatchWithCurl({ items, ftpId, ftpPw, useFtps }) {
   });
 }
 
+function splitDirPrimers(uploadPlan) {
+  const seenDirs = new Set();
+  const dirPrimers = [];
+  const remaining = [];
+
+  // Create parent directories before nested subdirectories to prevent concurrent MKD races.
+  const ordered = [...uploadPlan].sort((a, b) => {
+    const dirA = path.posix.dirname(a.relPosix);
+    const dirB = path.posix.dirname(b.relPosix);
+    const depthA = dirA === '.' ? 0 : dirA.split('/').length;
+    const depthB = dirB === '.' ? 0 : dirB.split('/').length;
+    if (depthA !== depthB) return depthA - depthB;
+    return a.relPosix.localeCompare(b.relPosix);
+  });
+
+  for (const item of ordered) {
+    const dir = path.posix.dirname(item.relPosix);
+    if (!seenDirs.has(dir)) {
+      seenDirs.add(dir);
+      dirPrimers.push(item);
+    } else {
+      remaining.push(item);
+    }
+  }
+
+  return { dirPrimers, remaining };
+}
+
+async function uploadBucketWithRetry({ bucket, ftpId, ftpPw, useFtps }) {
+  const mapped = bucket.map((item) => ({ localPath: item.full, remoteUrl: item.remoteUrl }));
+  try {
+    await uploadBatchWithCurl({ items: mapped, ftpId, ftpPw, useFtps });
+  } catch (batchErr) {
+    // Fall back to sequential per-file uploads with a single retry so transient FTP limits don't drop files.
+    if (bucket.length <= 1) {
+      throw batchErr;
+    }
+    for (const item of bucket) {
+      const single = [{ localPath: item.full, remoteUrl: item.remoteUrl }];
+      try {
+        await uploadBatchWithCurl({ items: single, ftpId, ftpPw, useFtps });
+      } catch {
+        await uploadBatchWithCurl({ items: single, ftpId, ftpPw, useFtps });
+      }
+    }
+  }
+}
+
 async function uploadPlanInBatches({ uploadPlan, ftpId, ftpPw, useFtps }) {
-  const workerCount = Math.min(UPLOAD_CONCURRENCY, uploadPlan.length);
+  const { dirPrimers, remaining } = splitDirPrimers(uploadPlan);
+
+  if (dirPrimers.length > 0) {
+    await uploadBucketWithRetry({ bucket: dirPrimers, ftpId, ftpPw, useFtps });
+    console.log(`  [디렉터리 초기화] ${dirPrimers.length}개 경로 생성 및 대표 파일 업로드 완료`);
+  }
+
+  if (remaining.length === 0) {
+    return;
+  }
+
+  const workerCount = Math.min(UPLOAD_CONCURRENCY, remaining.length);
   const buckets = Array.from({ length: workerCount }, () => []);
-  uploadPlan.forEach((item, idx) => {
+  remaining.forEach((item, idx) => {
     buckets[idx % workerCount].push(item);
   });
 
   await Promise.all(
     buckets.map(async (bucket, workerIdx) => {
-      await uploadBatchWithCurl({
-        items: bucket.map((item) => ({ localPath: item.full, remoteUrl: item.remoteUrl })),
-        ftpId,
-        ftpPw,
-        useFtps,
-      });
+      await uploadBucketWithRetry({ bucket, ftpId, ftpPw, useFtps });
       console.log(`  [배치 ${workerIdx + 1}/${workerCount}] ${bucket.length}개 파일 업로드 완료`);
     }),
   );
@@ -203,38 +277,37 @@ async function loadEnvConfig() {
   };
 }
 
-async function assertReleaseBuilt() {
+async function assertReleaseBuilt(cfg) {
   try {
-    const idx = await fs.stat(path.join(RELEASE_LOTTO_DIR, 'index.html'));
-    const api = await fs.stat(path.join(RELEASE_LOTTO_DIR, 'api', 'index.php'));
+    const idx = await fs.stat(path.join(cfg.releaseDir, 'index.html'));
+    const api = await fs.stat(path.join(cfg.releaseDir, 'api', 'index.php'));
     if (!idx.isFile() || !api.isFile()) {
       throw new Error('incomplete');
     }
   } catch {
     throw new Error(
-      'release/lotto/ 빌드 결과물이 없습니다. 먼저 `npm.cmd run build:release`를 실행해 주세요.',
+      `release/${cfg.id}/ 빌드 결과물이 없습니다. 먼저 \`npm.cmd run build:release\`를 실행해 주세요.`,
     );
   }
 }
 
-async function main() {
-  const args = new Set(process.argv.slice(2));
-  const dryRun = args.has('--dry-run');
-  const remoteArg = process.argv.find((a) => a.startsWith('--remote-dir='));
-  const cliRemoteDir = remoteArg ? remoteArg.slice('--remote-dir='.length) : '';
+async function deployOneTarget(deployCfg, envCfg, { dryRun, cliRemoteDir }) {
+  await assertReleaseBuilt(deployCfg);
+  const target = resolveFtpTarget(
+    envCfg.ftpUrl,
+    cliRemoteDir || envCfg.ftpRemoteDir,
+    deployCfg.defaultRemoteDir,
+    deployCfg.id,
+  );
+  const useFtps = envCfg.useFtps || target.scheme === 'ftps';
 
-  await assertReleaseBuilt();
-  const cfg = await loadEnvConfig();
-  const target = resolveFtpTarget(cfg.ftpUrl, cliRemoteDir || cfg.ftpRemoteDir);
-  const useFtps = cfg.useFtps || target.scheme === 'ftps';
-
-  const files = await collectFiles(RELEASE_LOTTO_DIR);
+  const files = await collectFiles(deployCfg.releaseDir);
   if (files.length === 0) {
-    throw new Error('release/lotto/ 안에 업로드할 파일이 없습니다.');
+    throw new Error(`release/${deployCfg.id}/ 안에 업로드할 파일이 없습니다.`);
   }
 
   console.log(
-    `[deploy:ftp] 대상: ${target.scheme}://${target.hostPort}${target.remoteDir}/ (총 ${files.length}개 파일${
+    `[deploy:ftp:${deployCfg.id}] 대상: ${target.scheme}://${target.hostPort}${target.remoteDir}/ (총 ${files.length}개 파일${
       dryRun ? ', DRY-RUN' : ''
     })`,
   );
@@ -255,21 +328,42 @@ async function main() {
     }
   } else {
     console.log(
-      `[deploy:ftp] 연결 재사용 + ${Math.min(UPLOAD_CONCURRENCY, uploadPlan.length)}중 병렬 전송 시작...`,
+      `[deploy:ftp:${deployCfg.id}] 연결 재사용 + ${Math.min(UPLOAD_CONCURRENCY, uploadPlan.length)}중 병렬 전송 시작...`,
     );
     await uploadPlanInBatches({
       uploadPlan,
-      ftpId: cfg.ftpId,
-      ftpPw: cfg.ftpPw,
+      ftpId: envCfg.ftpId,
+      ftpPw: envCfg.ftpPw,
       useFtps,
     });
   }
 
   console.log(
     dryRun
-      ? `[deploy:ftp] DRY-RUN 점검 완료 (${files.length}개 파일)`
-      : `[deploy:ftp] FTP 업로드 완료 (${files.length}개 파일 -> ${target.remoteDir}/)`,
+      ? `[deploy:ftp:${deployCfg.id}] DRY-RUN 점검 완료 (${files.length}개 파일)`
+      : `[deploy:ftp:${deployCfg.id}] FTP 업로드 완료 (${files.length}개 파일 -> ${target.remoteDir}/)`,
   );
+}
+
+async function main() {
+  const args = new Set(process.argv.slice(2));
+  const dryRun = args.has('--dry-run');
+  const remoteArg = process.argv.find((a) => a.startsWith('--remote-dir='));
+  const cliRemoteDir = remoteArg ? remoteArg.slice('--remote-dir='.length) : '';
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+  const only = onlyArg ? onlyArg.slice('--only='.length).trim() : '';
+
+  const envCfg = await loadEnvConfig();
+  const targets =
+    only === 'lotto'
+      ? [DEPLOY_TARGETS.lotto]
+      : only === '720pgc'
+        ? [DEPLOY_TARGETS['720pgc']]
+        : [DEPLOY_TARGETS.lotto, DEPLOY_TARGETS['720pgc']];
+
+  for (const t of targets) {
+    await deployOneTarget(t, envCfg, { dryRun, cliRemoteDir });
+  }
 }
 
 const isEntrypoint =

@@ -7,8 +7,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:720pgc": "tsc --noEmit && node -e \"import('node:child_process').then(m => m.execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build'], { stdio: 'inherit', env: { ...process.env, APP_TARGET: '720pgc' } }))\"",
     "build:release": "node scripts/build-release.mjs",
     "deploy:ftp": "node scripts/deploy-ftp.mjs",
+    "sync:p720": "node scripts/sync-p720-draws.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "verify": "node scripts/verify.mjs"

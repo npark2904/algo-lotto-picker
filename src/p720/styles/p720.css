@@ -1,0 +1,276 @@
+@import '../../styles/app.css';
+
+/* 720PGC 전용 티켓 · 슬롯 · 다이얼 스타일 */
+.p720-ticket-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.p720-group-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  flex-shrink: 0;
+}
+
+.p720-group-badge.sm {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.p720-group-badge.set-all {
+  background: linear-gradient(135deg, #10b981, #047857);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.p720-digit-cell {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.p720-digit-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 900;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 6px rgba(0, 0, 0, 0.3);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.p720-digit-tile.sm {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.p720-digit-tile.lg {
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
+  border-radius: 10px;
+}
+
+.p720-digit-tile.matched {
+  outline: 2px solid #34d399;
+  outline-offset: 1px;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.55);
+}
+
+.p720-digit-tile.masked-ring {
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.85), 0 3px 10px rgba(245, 158, 11, 0.35);
+}
+
+.p720-src-badge {
+  position: absolute;
+  top: -6px;
+  right: -5px;
+  padding: 0 4px;
+  height: 14px;
+  line-height: 14px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #090e1a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.p720-src-badge.src-A {
+  background: #fbbf24;
+}
+
+.p720-src-badge.src-B {
+  background: #a78bfa;
+  color: #fff;
+}
+
+.p720-src-badge.src-FIXED {
+  background: #38bdf8;
+}
+
+.p720-pos-sub {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* 7-Slot Dial / Keypad Matrix */
+.p720-dial-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .p720-dial-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.p720-dial-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.p720-dial-head {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.p720-dial-nums {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.p720-dial-nums.group-col {
+  grid-template-columns: 1fr;
+}
+
+.p720-dial-btn {
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.p720-dial-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.p720-dial-btn.selected-A {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+  color: #fde68a;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+
+.p720-dial-btn.selected-B {
+  background: rgba(139, 92, 246, 0.24);
+  border-color: #a78bfa;
+  color: #ede9fe;
+  box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.35);
+}
+
+.p720-dial-btn.selected-EX {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: #fb7185;
+  color: #fecdd3;
+  text-decoration: line-through;
+}
+
+.p720-heatmap-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.p720-heatmap-table th,
+.p720-heatmap-table td {
+  padding: 6px 5px;
+  text-align: center;
+  border: 1px solid var(--border-subtle);
+}
+
+.p720-heatmap-table th {
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.p720-backup-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(9, 14, 26, 0.65);
+  border: 1px dashed rgba(148, 163, 184, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p720-slot-card {
+  border-radius: 12px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p720-saved-ticket-card {
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 6px 8px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.p720-saved-ticket-card.is-purchased {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.p720-purchase-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.7);
+  color: #cbd5e1;
+  transition: all 0.15s ease;
+}
+
+.p720-purchase-toggle:hover {
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #e2e8f0;
+}
+
+.p720-purchase-toggle.is-purchased {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #6ee7b7;
+}

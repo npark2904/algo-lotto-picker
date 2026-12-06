@@ -7,13 +7,30 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const DIST_DIR = path.join(ROOT_DIR, 'dist');
-const PHP_API_DIR = path.join(ROOT_DIR, 'php', 'lotto', 'api');
-const DRAWS_SEED_SRC = path.join(ROOT_DIR, 'data', 'lotto_draws.json');
-const RELEASE_LOTTO_DIR = path.join(ROOT_DIR, 'release', 'lotto');
 
 const FORBIDDEN_FILENAMES = new Set(['config.php', '.DS_Store', 'Thumbs.db']);
 const FORBIDDEN_EXTS = new Set(['.sqlite', '.sqlite3', '.db', '.log', '.wal', '.shm']);
+
+const TARGETS = {
+  lotto: {
+    id: 'lotto',
+    base: '/lotto/',
+    distDir: path.join(ROOT_DIR, 'dist', 'lotto'),
+    phpApiDir: path.join(ROOT_DIR, 'php', 'lotto', 'api'),
+    drawsSeedSrc: path.join(ROOT_DIR, 'data', 'lotto_draws.json'),
+    seedFilename: 'lotto_draws.json',
+    releaseDir: path.join(ROOT_DIR, 'release', 'lotto'),
+  },
+  '720pgc': {
+    id: '720pgc',
+    base: '/720pgc/',
+    distDir: path.join(ROOT_DIR, 'dist', '720pgc'),
+    phpApiDir: path.join(ROOT_DIR, 'php', '720pgc', 'api'),
+    drawsSeedSrc: path.join(ROOT_DIR, 'data', 'p720_draws.json'),
+    seedFilename: 'p720_draws.json',
+    releaseDir: path.join(ROOT_DIR, 'release', '720pgc'),
+  },
+};
 
 function shouldSkip(name) {
   if (FORBIDDEN_FILENAMES.has(name)) return true;
@@ -42,41 +59,58 @@ async function copyTree(src, dest) {
   return count;
 }
 
-async function runFrontendBuild() {
+async function runTypeCheck() {
   const tscBin = path.join(ROOT_DIR, 'node_modules', 'typescript', 'bin', 'tsc');
-  const viteBin = path.join(ROOT_DIR, 'node_modules', 'vite', 'bin', 'vite.js');
-
-  console.log('[build:release] 1/3 TypeScript 타입 검사...');
+  console.log('[build:release] TypeScript 타입 검사...');
   await execFileAsync(process.execPath, [tscBin, '--noEmit'], { cwd: ROOT_DIR });
-
-  console.log('[build:release] 2/3 Vite 프로덕션 빌드 (base=/lotto/)...');
-  await execFileAsync(process.execPath, [viteBin, 'build'], { cwd: ROOT_DIR });
 }
 
-async function main() {
-  await runFrontendBuild();
+async function buildTarget(cfg) {
+  const viteBin = path.join(ROOT_DIR, 'node_modules', 'vite', 'bin', 'vite.js');
+  console.log(`[build:release:${cfg.id}] Vite 프로덕션 빌드 (base=${cfg.base})...`);
+  await execFileAsync(process.execPath, [viteBin, 'build'], {
+    cwd: ROOT_DIR,
+    env: { ...process.env, APP_TARGET: cfg.id },
+  });
 
-  console.log('[build:release] 3/3 release/lotto/ 클린 패키지 조립...');
-  await fs.rm(RELEASE_LOTTO_DIR, { recursive: true, force: true });
+  console.log(`[build:release:${cfg.id}] release/${cfg.id}/ 클린 패키지 조립...`);
+  await fs.rm(cfg.releaseDir, { recursive: true, force: true });
 
-  const frontendCount = await copyTree(DIST_DIR, RELEASE_LOTTO_DIR);
-  const apiDestDir = path.join(RELEASE_LOTTO_DIR, 'api');
-  const apiCount = await copyTree(PHP_API_DIR, apiDestDir);
+  const frontendCount = await copyTree(cfg.distDir, cfg.releaseDir);
+  const apiDestDir = path.join(cfg.releaseDir, 'api');
+  const apiCount = await copyTree(cfg.phpApiDir, apiDestDir);
 
   const seedDestDir = path.join(apiDestDir, 'seed');
   await fs.mkdir(seedDestDir, { recursive: true });
   let seedCount = 0;
   try {
-    await fs.access(DRAWS_SEED_SRC);
-    await fs.copyFile(DRAWS_SEED_SRC, path.join(seedDestDir, 'lotto_draws.json'));
+    await fs.access(cfg.drawsSeedSrc);
+    await fs.copyFile(cfg.drawsSeedSrc, path.join(seedDestDir, cfg.seedFilename));
     seedCount = 1;
   } catch {
-    // Optional: PHP backend fetches all draws from dhlottery.co.kr if seed is absent
+    // Optional seed file
   }
 
   console.log(
-    `[build:release] 완료: release/lotto/ (프론트 ${frontendCount}개 + PHP API ${apiCount}개 + 초기 시드 ${seedCount}개)`,
+    `[build:release:${cfg.id}] 완료: release/${cfg.id}/ (프론트 ${frontendCount}개 + PHP API ${apiCount}개 + 시드 ${seedCount}개)`,
   );
+}
+
+async function main() {
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+  const only = onlyArg ? onlyArg.slice('--only='.length).trim() : '';
+
+  const selected =
+    only === 'lotto'
+      ? [TARGETS.lotto]
+      : only === '720pgc'
+        ? [TARGETS['720pgc']]
+        : [TARGETS.lotto, TARGETS['720pgc']];
+
+  await runTypeCheck();
+  for (const cfg of selected) {
+    await buildTarget(cfg);
+  }
 }
 
 main().catch((err) => {

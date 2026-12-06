@@ -11,6 +11,13 @@ import {
   syncDraws,
   writeUserStateForUser,
 } from './lottoService.mjs';
+import {
+  deleteP720UserStateForUser,
+  readP720DrawsCache,
+  readP720UserStateForUser,
+  syncP720Draws,
+  writeP720UserStateForUser,
+} from './p720Service.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHARED_AUTH_UI_DIR = path.resolve(__dirname, '..', '..', 'dothome-auth', 'src', 'html', 'auth');
@@ -83,7 +90,7 @@ export async function handleApiRequest(req, res) {
       await handleDevAuthRequest(req, res, {
         readBody,
         onDeleteUserData: async (userId) => {
-          await deleteUserStateForUser(userId);
+          await Promise.all([deleteUserStateForUser(userId), deleteP720UserStateForUser(userId)]);
         },
       });
     } catch (err) {
@@ -94,9 +101,17 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  if (urlPath !== '/lotto/api/index.php' && urlPath !== '/lotto/api/') {
+  const isLottoApi = urlPath === '/lotto/api/index.php' || urlPath === '/lotto/api/';
+  const isP720Api = urlPath === '/720pgc/api/index.php' || urlPath === '/720pgc/api/';
+  if (!isLottoApi && !isP720Api) {
     return false;
   }
+
+  const appName = isP720Api ? '720PGC' : 'LottoPGC';
+  const readAppDraws = isP720Api ? readP720DrawsCache : readDrawsCache;
+  const syncAppDraws = isP720Api ? syncP720Draws : syncDraws;
+  const readAppUserState = isP720Api ? readP720UserStateForUser : readUserStateForUser;
+  const writeAppUserState = isP720Api ? writeP720UserStateForUser : writeUserStateForUser;
 
   const method = (req.method || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'POST') {
@@ -108,18 +123,18 @@ export async function handleApiRequest(req, res) {
 
   try {
     if (method === 'GET' && (action === 'health' || action === '')) {
-      sendJson(res, 200, { ok: true, app: 'LottoPGC' });
+      sendJson(res, 200, { ok: true, app: appName });
       return true;
     }
 
     if (method === 'GET' && action === 'draws') {
-      const data = await readDrawsCache();
+      const data = await readAppDraws();
       sendJson(res, 200, data);
       return true;
     }
 
     if (method === 'POST' && action === 'sync') {
-      const data = await syncDraws();
+      const data = await syncAppDraws();
       sendJson(res, 200, data);
       return true;
     }
@@ -149,7 +164,7 @@ export async function handleApiRequest(req, res) {
         });
         return true;
       }
-      const state = await readUserStateForUser(auth.user.id);
+      const state = await readAppUserState(auth.user.id);
       sendJson(res, 200, state);
       return true;
     }
@@ -172,7 +187,7 @@ export async function handleApiRequest(req, res) {
         return true;
       }
       const body = await readBody(req);
-      const saved = await writeUserStateForUser(auth.user.id, body);
+      const saved = await writeAppUserState(auth.user.id, body);
       sendJson(res, 200, saved);
       return true;
     }

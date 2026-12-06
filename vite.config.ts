@@ -1,32 +1,146 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { handleApiRequest } from './server/apiMiddleware.mjs';
 
-function lottoApiPlugin() {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_720_DIR = path.resolve(__dirname, 'public-720pgc');
+
+const MIME_BY_EXT = {
+  '.svg': 'image/svg+xml; charset=utf-8',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.ico': 'image/x-icon',
+};
+
+function dualAppMiddlewarePlugin() {
   return {
-    name: 'lotto-api-middleware',
+    name: 'dual-lotto-p720-middleware',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.method === 'GET' && (req.url === '/' || req.url === '')) {
+        const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+        const pathname = urlObj.pathname;
+
+        if (req.method === 'GET' && (pathname === '/' || pathname === '')) {
           res.statusCode = 302;
           res.setHeader('Location', '/lotto/');
           res.end();
           return;
         }
-        const handled = await handleApiRequest(req, res);
-        if (!handled) {
-          next();
+
+        if (req.method === 'GET' && pathname === '/720pgc') {
+          res.statusCode = 302;
+          res.setHeader('Location', '/720pgc/');
+          res.end();
+          return;
         }
+
+        const handled = await handleApiRequest(req, res);
+        if (handled) return;
+
+        // Serve public-720pgc static files under /720pgc/*
+        if (req.method === 'GET' && pathname.startsWith('/720pgc/')) {
+          const rel = pathname.slice('/720pgc/'.length);
+          if (rel && !rel.includes('..') && !rel.startsWith('src/') && !rel.startsWith('@')) {
+            const candidate = path.join(PUBLIC_720_DIR, rel);
+            try {
+              const stat = await fs.stat(candidate);
+              if (stat.isFile()) {
+                const ext = path.extname(candidate).toLowerCase();
+                const content = await fs.readFile(candidate);
+                res.statusCode = 200;
+                res.setHeader('Content-Type', MIME_BY_EXT[ext] || 'application/octet-stream');
+                res.end(content);
+                return;
+              }
+            } catch {
+              // fall through
+            }
+          }
+        }
+
+        // Serve 720pgc.html for /720pgc/ or /720pgc/index.html in dev mode
+        if (
+          req.method === 'GET' &&
+          (pathname === '/720pgc/' || pathname === '/720pgc/index.html')
+        ) {
+          try {
+            const htmlPath = path.resolve(__dirname, '720pgc.html');
+            const rawHtml = await fs.readFile(htmlPath, 'utf8');
+            const transformed = (await server.transformIndexHtml(req.url || '/720pgc/', rawHtml)).replaceAll(
+              '"/lotto/720pgc/',
+              '"/720pgc/',
+            );
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.end(transformed);
+            return;
+          } catch (err) {
+            next(err);
+            return;
+          }
+        }
+
+        next();
       });
     },
   };
 }
 
-export default defineConfig({
-  base: '/lotto/',
-  plugins: [react(), lottoApiPlugin()],
-  server: {
-    host: '127.0.0.1',
-    port: 5173,
-  },
+function normalize720EntryHtmlPlugin(outDir) {
+  return {
+    name: 'normalize-720pgc-entry-html',
+    async closeBundle() {
+      const srcHtml = path.resolve(__dirname, outDir, '720pgc.html');
+      const destHtml = path.resolve(__dirname, outDir, 'index.html');
+      try {
+        await fs.access(srcHtml);
+        await fs.rename(srcHtml, destHtml);
+      } catch {
+        // ignore if not building 720pgc target
+      }
+    },
+  };
+}
+
+export default defineConfig(() => {
+  const target = process.env.APP_TARGET === '720pgc' ? '720pgc' : 'lotto';
+  const is720 = target === '720pgc';
+  const outDir = is720
+    ? 'dist/720pgc'
+    : process.env.APP_TARGET === 'lotto'
+      ? 'dist/lotto'
+      : 'dist';
+
+  return {
+    base: is720 ? '/720pgc/' : '/lotto/',
+    publicDir: is720 ? 'public-720pgc' : 'public',
+    plugins: [
+      react(),
+      dualAppMiddlewarePlugin(),
+      ...(is720 ? [normalize720EntryHtmlPlugin(outDir)] : []),
+    ],
+    build: {
+      outDir,
+      emptyOutDir: true,
+      rollupOptions: is720
+        ? {
+            input: {
+              index: path.resolve(__dirname, '720pgc.html'),
+            },
+          }
+        : undefined,
+    },
+    optimizeDeps: {
+      entries: ['index.html', '720pgc.html'],
+    },
+    server: {
+      host: '127.0.0.1',
+      port: 5173,
+    },
+  };
 });

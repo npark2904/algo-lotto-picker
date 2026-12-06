@@ -23,6 +23,7 @@ import {
   getTheoreticalProbability,
 } from './analytics/frequency';
 import { analyzePersonalLuck } from './analytics/personalLuck';
+import { AppSwitcher } from './components/AppSwitcher';
 import { AuthGatePanel } from './components/AuthGatePanel';
 import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
@@ -943,7 +944,7 @@ export const App: React.FC = () => {
               <span className="brand-logo-bottom">645</span>
             </div>
             <div>
-              <h1 className="brand-title">LottoPGC</h1>
+              <AppSwitcher currentApp="lotto" />
               <div className="brand-sub">
                 {drawsPayload ? (
                   <span

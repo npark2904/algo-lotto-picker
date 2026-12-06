@@ -2,6 +2,7 @@
 node_modules/
 dist/
 release/lotto/
+release/720pgc/
 
 # Environment & Secrets
 .env
