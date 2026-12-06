@@ -985,4 +985,138 @@ describe('LottoPGC analytics and algorithms', () => {
     expect(asyncRes!.testedRounds).toBe(20);
     expect(progressUpdates[progressUpdates.length - 1]).toBe(20);
   });
+
+  it('tracks exact bestLineIndex matching bestMatches/bestRankLabel and applies Step 1 or fallback random personal picks', () => {
+    const personalOnly = PREDICTOR_PRESETS.find((p) => p.id === 'only-personalCondenser')!;
+    const params = {
+      tolerancePct: 2.5,
+      convergenceWindowOverride: null,
+      emaHalfLife: 10,
+      markovBlend: 0.7,
+    };
+
+    const randomFallbackRes = runWalkForwardBacktest({
+      allDraws: draws.slice(0, 120),
+      testRoundCount: 15,
+      gamesPerRound: 5,
+      includeBonus: false,
+      weights: personalOnly.weights,
+      enabledMap: personalOnly.enabled,
+      params,
+      filter: DEFAULT_COMBINATION_FILTER,
+    });
+
+    for (const detail of randomFallbackRes.details) {
+      const bestLine = detail.generatedLines[detail.bestLineIndex];
+      expect(bestLine).toBeDefined();
+      const actualSet = new Set(detail.actualNumbers);
+      const actualHits = bestLine.filter((n) => actualSet.has(n)).length;
+      expect(actualHits).toBe(detail.bestMatches);
+      expect(detail.top15Numbers).toHaveLength(15);
+      expect(detail.top15Numbers.filter((n) => actualSet.has(n)).length).toBe(detail.top15PoolHits);
+    }
+
+    const step1Personal: PersonalCondenserInput = {
+      ...EMPTY_PERSONAL,
+      enabled: true,
+      groupA: [1, 7, 15, 22, 31, 42],
+      gamesA: [
+        {
+          id: 'step1-g1',
+          numbers: [1, 7, 15, 22, 31, 42],
+          fillType: 'manual',
+        },
+      ],
+    };
+
+    const step1Res = runWalkForwardBacktest({
+      allDraws: draws.slice(0, 120),
+      testRoundCount: 15,
+      gamesPerRound: 5,
+      includeBonus: false,
+      weights: personalOnly.weights,
+      enabledMap: personalOnly.enabled,
+      params,
+      filter: DEFAULT_COMBINATION_FILTER,
+      personalInput: step1Personal,
+    });
+
+    expect(step1Res.details.length).toBe(15);
+    expect(step1Res.details).not.toEqual(randomFallbackRes.details);
+    for (const detail of step1Res.details) {
+      const bestLine = detail.generatedLines[detail.bestLineIndex];
+      expect(bestLine).toBeDefined();
+      const actualSet = new Set(detail.actualNumbers);
+      const actualHits = bestLine.filter((n) => actualSet.has(n)).length;
+      expect(actualHits).toBe(detail.bestMatches);
+    }
+  });
+
+  it('enforces per-slip fixedNumbers (always included) and excludedNumbers independently per slip', () => {
+    const evalRes = evaluateComposite(
+      {
+        allDraws: draws,
+        filteredDraws: draws.slice(-52),
+        includeBonus: false,
+        convergence: analyzeConvergence(draws, false, 2.5, null),
+        personalInput: EMPTY_PERSONAL,
+        personalLuck: null,
+        params: {
+          tolerancePct: 2.5,
+          convergenceWindowOverride: null,
+          emaHalfLife: 10,
+          markovBlend: 0.7,
+        },
+      },
+      DEFAULT_WEIGHTS,
+      { ...ALL_ENABLED, personalCondenser: false },
+    );
+
+    const plan = normalizePurchasePlan({
+      slips: [
+        {
+          id: 'slip-1',
+          rows: ['A', 'B', 'C'],
+          presetId: 'balanced',
+          fixedNumbers: [7, 14, 21],
+          excludedNumbers: [1, 2, 3, 4, 5],
+        },
+        {
+          id: 'slip-2',
+          rows: ['A', 'B'],
+          presetId: 'balanced',
+          fixedNumbers: [1, 45],
+          excludedNumbers: [7, 14],
+        },
+      ],
+    });
+
+    const tickets = generateTickets(evalRes, EMPTY_PERSONAL, DEFAULT_COMBINATION_FILTER, {
+      samplingMode: 'top',
+      purchasePlan: plan,
+      slipEvaluations: [
+        { evaluation: evalRes, strategyLabel: '균형 추천', usePersonalPicks: false },
+        { evaluation: evalRes, strategyLabel: '균형 추천', usePersonalPicks: false },
+      ],
+    });
+
+    expect(tickets).toHaveLength(5);
+    const slip1Tickets = tickets.filter((t) => t.slipIndex === 1);
+    const slip2Tickets = tickets.filter((t) => t.slipIndex === 2);
+
+    for (const t of slip1Tickets) {
+      expect(t.numbers).toContain(7);
+      expect(t.numbers).toContain(14);
+      expect(t.numbers).toContain(21);
+      expect(t.sources[7]).toBe('FIXED');
+      expect([1, 2, 3, 4, 5].some((ex) => t.numbers.includes(ex))).toBe(false);
+    }
+
+    for (const t of slip2Tickets) {
+      expect(t.numbers).toContain(1);
+      expect(t.numbers).toContain(45);
+      expect(t.sources[1]).toBe('FIXED');
+      expect([7, 14].some((ex) => t.numbers.includes(ex))).toBe(false);
+    }
+  });
 });

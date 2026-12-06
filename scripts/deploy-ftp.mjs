@@ -10,6 +10,7 @@ const RELEASE_LOTTO_DIR = path.join(ROOT_DIR, 'release', 'lotto');
 
 const SKIP_FILENAMES = new Set(['config.php', '.DS_Store', 'Thumbs.db']);
 const SKIP_EXTS = new Set(['.sqlite', '.sqlite3', '.db', '.log', '.wal', '.shm']);
+const UPLOAD_CONCURRENCY = 3;
 
 export function parseDotEnv(content) {
   const result = {};
@@ -104,27 +105,14 @@ function escapeCurlConfigStr(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-function uploadFileWithCurl({ localPath, remoteUrl, ftpId, ftpPw, useFtps }) {
+function uploadBatchWithCurl({ items, ftpId, ftpPw, useFtps }) {
   return new Promise((resolve, reject) => {
-    const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl';
-    const args = [
-      '--silent',
-      '--show-error',
-      '--fail',
-      '--ftp-create-dirs',
-      '--connect-timeout',
-      '15',
-      '--max-time',
-      '60',
-      '--upload-file',
-      localPath,
-      '--config',
-      '-',
-    ];
-    if (useFtps) {
-      args.push('--ssl-reqd');
+    if (items.length === 0) {
+      resolve();
+      return;
     }
-    args.push(remoteUrl);
+    const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl';
+    const args = ['--silent', '--show-error', '--fail', '--config', '-'];
 
     const child = spawn(curlBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
@@ -142,10 +130,45 @@ function uploadFileWithCurl({ localPath, remoteUrl, ftpId, ftpPw, useFtps }) {
       }
     });
 
-    const configPayload = `user = "${escapeCurlConfigStr(ftpId)}:${escapeCurlConfigStr(ftpPw)}"\n`;
-    child.stdin.write(configPayload);
+    const userLine = `user = "${escapeCurlConfigStr(ftpId)}:${escapeCurlConfigStr(ftpPw)}"`;
+    const blocks = items.map((item) => {
+      const lines = [
+        userLine,
+        'ftp-create-dirs',
+        'connect-timeout = 15',
+        'max-time = 60',
+      ];
+      if (useFtps) {
+        lines.push('ssl-reqd');
+      }
+      lines.push(`url = "${escapeCurlConfigStr(item.remoteUrl)}"`);
+      lines.push(`upload-file = "${escapeCurlConfigStr(item.localPath)}"`);
+      return lines.join('\n');
+    });
+
+    child.stdin.write(`${blocks.join('\nnext\n')}\n`);
     child.stdin.end();
   });
+}
+
+async function uploadPlanInBatches({ uploadPlan, ftpId, ftpPw, useFtps }) {
+  const workerCount = Math.min(UPLOAD_CONCURRENCY, uploadPlan.length);
+  const buckets = Array.from({ length: workerCount }, () => []);
+  uploadPlan.forEach((item, idx) => {
+    buckets[idx % workerCount].push(item);
+  });
+
+  await Promise.all(
+    buckets.map(async (bucket, workerIdx) => {
+      await uploadBatchWithCurl({
+        items: bucket.map((item) => ({ localPath: item.full, remoteUrl: item.remoteUrl })),
+        ftpId,
+        ftpPw,
+        useFtps,
+      });
+      console.log(`  [배치 ${workerIdx + 1}/${workerCount}] ${bucket.length}개 파일 업로드 완료`);
+    }),
+  );
 }
 
 async function loadEnvConfig() {
@@ -216,25 +239,30 @@ async function main() {
     })`,
   );
 
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i];
+  const uploadPlan = files.map((file) => {
     const encodedRel = file.relPosix.split('/').map(encodeURIComponent).join('/');
-    const remoteUrl = `${target.scheme}://${target.hostPort}${target.remoteDir}/${encodedRel}`;
+    return {
+      full: file.full,
+      relPosix: file.relPosix,
+      remoteUrl: `${target.scheme}://${target.hostPort}${target.remoteDir}/${encodedRel}`,
+    };
+  });
 
-    if (dryRun) {
-      console.log(`  [${i + 1}/${files.length}] (dry-run) ${file.relPosix} -> ${remoteUrl}`);
-      continue;
+  if (dryRun) {
+    for (let i = 0; i < uploadPlan.length; i += 1) {
+      const item = uploadPlan[i];
+      console.log(`  [${i + 1}/${uploadPlan.length}] (dry-run) ${item.relPosix} -> ${item.remoteUrl}`);
     }
-
-    process.stdout.write(`  [${i + 1}/${files.length}] 업로드 중: ${file.relPosix} ... `);
-    await uploadFileWithCurl({
-      localPath: file.full,
-      remoteUrl,
+  } else {
+    console.log(
+      `[deploy:ftp] 연결 재사용 + ${Math.min(UPLOAD_CONCURRENCY, uploadPlan.length)}중 병렬 전송 시작...`,
+    );
+    await uploadPlanInBatches({
+      uploadPlan,
       ftpId: cfg.ftpId,
       ftpPw: cfg.ftpPw,
       useFtps,
     });
-    console.log('완료');
   }
 
   console.log(

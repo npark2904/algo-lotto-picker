@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
   BookmarkPlus,
   ChevronRight,
   Copy,
+  Pin,
   Plus,
   Shield,
   Sliders,
@@ -52,6 +54,7 @@ import {
 import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import { LottoBall } from './LottoBall';
+import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
 import { StrategyDropdown } from './StrategyDropdown';
 import {
   StrategyAdvancedPanel,
@@ -89,9 +92,7 @@ interface PredictorTabProps {
   onSaveTickets: () => void;
 }
 
-type PickPaintMode = 'A' | 'B' | 'EX';
-
-const MAX_EXCLUDED = 20;
+type PickPaintMode = 'A' | 'B';
 
 export const PredictorTab: React.FC<PredictorTabProps> = ({
   step,
@@ -132,6 +133,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const [step2Notice, setStep2Notice] = useState<string | null>(null);
   const [customModalSlipIdx, setCustomModalSlipIdx] = useState<number | null>(null);
   const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
+  const [numberModalState, setNumberModalState] = useState<{
+    slipIdx: number;
+    tab: SlipNumberTab;
+  } | null>(null);
 
   const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
   const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
@@ -140,9 +145,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     customPresets.find((p) => p.id === activePreset)?.label ||
     '현재 조정 비율';
   const step2RatioInfo = computeStrategyRatios(weights, enabledMap);
-  const pinnedSlipsCount = purchasePlan.slips.filter(
-    (s) => s.presetId && s.presetId !== 'current',
-  ).length;
+  const isKnownPreset =
+    PREDICTOR_PRESETS.some((p) => p.id === activePreset) ||
+    customPresets.some((cp) => cp.id === activePreset);
+  const resolvedDefaultSlipPresetId = isKnownPreset ? activePreset : 'slip-custom';
 
   const normalizedPersonal = normalizePersonalInput(personalInput);
   const gamesA = normalizedPersonal.gamesA ?? [];
@@ -196,24 +202,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const toggleNumberInPicker = (num: number) => {
     setStep2Notice(null);
 
-    if (paintMode === 'EX') {
-      const exists = normalizedPersonal.excluded.includes(num);
-      if (!exists && normalizedPersonal.excluded.length >= MAX_EXCLUDED) {
-        flashStep2Notice(`제외수는 최대 ${MAX_EXCLUDED}개까지 선택할 수 있습니다.`);
-        return;
-      }
-      const nextEx = exists
-        ? normalizedPersonal.excluded.filter((n) => n !== num)
-        : [...normalizedPersonal.excluded, num].sort((a, b) => a - b);
-      onChangePersonalInput({ ...normalizedPersonal, excluded: nextEx });
-      return;
-    }
-
-    if (normalizedPersonal.excluded.includes(num)) {
-      flashStep2Notice(`${num}번은 제외수로 지정되어 있어 마킹할 수 없습니다.`);
-      return;
-    }
-
     const exists = draftNumbers.includes(num);
     if (!exists && draftNumbers.length >= 6) {
       flashStep2Notice(
@@ -232,13 +220,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
   const handleDraftAuto = () => {
     setStep2Notice(null);
-    const picked = pickSecureRandomLottoNumbers(
-      6,
-      normalizedPersonal.excluded,
-      entropyState.nistHex,
-    );
+    const picked = pickSecureRandomLottoNumbers(6, [], entropyState.nistHex);
     if (picked.length < 6) {
-      flashStep2Notice('제외수가 너무 많아 6개 번호를 뽑을 수 없습니다.');
+      flashStep2Notice('6개 번호를 뽑을 수 없습니다.');
       return;
     }
     setDraftNumbers(picked);
@@ -259,11 +243,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     const needed = 6 - manualPart.length;
     const autoPart = pickSecureRandomLottoNumbers(
       needed,
-      [...normalizedPersonal.excluded, ...manualPart],
+      manualPart,
       entropyState.nistHex,
     );
     if (autoPart.length < needed) {
-      flashStep2Notice('제외수가 너무 많아 나머지 번호를 채울 수 없습니다.');
+      flashStep2Notice('나머지 번호를 채울 수 없습니다.');
       return;
     }
     setDraftNumbers([...manualPart, ...autoPart].sort((a, b) => a - b));
@@ -271,7 +255,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   };
 
   const handleAddDraftGame = () => {
-    if (paintMode === 'EX') return;
     const targetGames = paintMode === 'A' ? gamesA : gamesB;
     const slipLabel = paintMode === 'A' ? '픽1(1차)' : '픽2(2차)';
     if (targetGames.length >= MAX_PERSONAL_GAMES_PER_SLIP) {
@@ -337,7 +320,13 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     const nextSlip = createSlipPlan(planSlips.length + 1, {
       id: `slip-${Date.now()}-${planSlips.length + 1}`,
       rows: ['A'],
-      presetId: 'current',
+      presetId: resolvedDefaultSlipPresetId,
+      ...(resolvedDefaultSlipPresetId === 'slip-custom'
+        ? {
+            customWeights: { ...weights },
+            customEnabled: { ...enabledMap },
+          }
+        : {}),
     });
     commitSlips([...planSlips, nextSlip]);
   };
@@ -350,6 +339,12 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
       id: `slip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       rows: [...target.rows],
       presetId: target.presetId,
+      customWeights: target.customWeights,
+      customEnabled: target.customEnabled,
+      customParams: target.customParams,
+      customFilterConfig: target.customFilterConfig,
+      fixedNumbers: target.fixedNumbers,
+      excludedNumbers: target.excludedNumbers,
     });
     const next = [...planSlips];
     next.splice(idx + 1, 0, copy);
@@ -496,7 +491,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           className={`wizard-step-chip ${step === 1 ? 'active' : step > 1 ? 'done' : ''}`}
           onClick={() => onChangeStep(1)}
         >
-          1단계 · 내 직감 마킹
+          1단계 · 불운 역전 마킹
         </button>
         <ChevronRight size={14} className="muted" />
         <button
@@ -618,21 +613,71 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   </div>
 
                   {/* Per-slip strategy selector with hover ratio preview */}
-                  <div className="plan-slip-strategy">
-                    <span className="plan-slip-strategy-label">적용 전략</span>
-                    <StrategyDropdown
-                      value={slip.presetId || 'current'}
-                      onChange={(nextId) => handleSelectSlipStrategy(sIdx, nextId)}
-                      onOpenCustom={() => openSlipCustomModal(sIdx)}
-                      currentWeights={weights}
-                      currentEnabled={enabledMap}
-                      currentPresetLabel={currentPresetLabel}
-                      customPresets={customPresets}
-                      slipCustomWeights={slip.customWeights}
-                      slipCustomEnabled={slip.customEnabled}
-                      ariaLabel={`${sIdx + 1}번째 용지 적용 전략`}
-                      variant="paper"
-                    />
+                  {(() => {
+                    const hasExplicitPreset = Boolean(slip.presetId && slip.presetId !== 'current');
+                    const effectivePresetId = hasExplicitPreset
+                      ? (slip.presetId as string)
+                      : resolvedDefaultSlipPresetId;
+                    const effectiveCustomWeights = hasExplicitPreset
+                      ? slip.customWeights
+                      : (slip.customWeights ?? weights);
+                    const effectiveCustomEnabled = hasExplicitPreset
+                      ? slip.customEnabled
+                      : (slip.customEnabled ?? enabledMap);
+                    return (
+                      <div className="plan-slip-strategy">
+                        <span className="plan-slip-strategy-label">적용 전략</span>
+                        <StrategyDropdown
+                          value={effectivePresetId}
+                          onChange={(nextId) => handleSelectSlipStrategy(sIdx, nextId)}
+                          onOpenCustom={() => openSlipCustomModal(sIdx)}
+                          currentWeights={weights}
+                          currentEnabled={enabledMap}
+                          currentPresetLabel={currentPresetLabel}
+                          customPresets={customPresets}
+                          slipCustomWeights={effectiveCustomWeights}
+                          slipCustomEnabled={effectiveCustomEnabled}
+                          includeCurrentOption={false}
+                          ariaLabel={`${sIdx + 1}번째 용지 적용 전략`}
+                          variant="paper"
+                        />
+                      </div>
+                    );
+                  })()}
+
+                  <div className="plan-slip-numbers-bar">
+                    <button
+                      type="button"
+                      className={`plan-slip-num-pill ${
+                        (slip.fixedNumbers?.length ?? 0) > 0 ? 'has-fixed' : ''
+                      }`}
+                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'fixed' })}
+                      title="이 용지에 무조건 포함할 고정수 설정"
+                    >
+                      <Pin size={11} />
+                      <span>
+                        고정수{' '}
+                        {(slip.fixedNumbers?.length ?? 0) > 0
+                          ? slip.fixedNumbers!.join(',')
+                          : '없음'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`plan-slip-num-pill ${
+                        (slip.excludedNumbers?.length ?? 0) > 0 ? 'has-excluded' : ''
+                      }`}
+                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'excluded' })}
+                      title="이 용지에서 완전히 제외할 번호 설정"
+                    >
+                      <Ban size={11} />
+                      <span>
+                        제외수{' '}
+                        {(slip.excludedNumbers?.length ?? 0) > 0
+                          ? slip.excludedNumbers!.join(',')
+                          : '없음'}
+                      </span>
+                    </button>
                   </div>
 
                   {/* Actual OMR-style 5-row preview with inline Add/Copy actions */}
@@ -773,44 +818,17 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 <Sliders size={16} /> 2단계: 예측 전략 및 알고리즘 선택
               </h2>
               <p className="card-subtitle">
-                어떤 통계 기준으로 다음 번호를 추릴지 선택하세요. 처음이라면 기본 프리셋 그대로
-                다음 단계로 넘어가셔도 됩니다.
+                어떤 통계 기준으로 다음 번호를 추릴지 선택하세요.
               </p>
             </div>
           </div>
 
           <div className="helper-box">
-            기본적으로 <strong>단일 알고리즘(100%) 프리셋</strong> 또는{' '}
-            <strong>복합 추천 프리셋</strong>을 선택할 수 있습니다. 아래 슬라이더로 직접
-            조절하거나 나만의 프리셋으로 저장해 두고 3단계 용지별로 적용할 수도 있습니다.
+            예측 정확도를 높이려면 <strong>알고리즘을 2~3개만 선택하는 것을 추천</strong>합니다.
+            좌측 <strong>분석 기준 기간</strong>에 따라 추천 결과가 달라질 수 있으므로,{' '}
+            <strong>[결과 확인 → 과거 회차 모의실험]</strong>에서 적중률을 먼저 테스트해 보는 것을
+            권장합니다.
           </div>
-
-          {pinnedSlipsCount > 0 && (
-            <div
-              className="row-wrap"
-              style={{
-                marginBottom: 12,
-                padding: '9px 12px',
-                borderRadius: 9,
-                background: 'rgba(245, 158, 11, 0.12)',
-                border: '1px solid rgba(245, 158, 11, 0.35)',
-                justifyContent: 'space-between',
-                fontSize: 12,
-              }}
-            >
-              <span style={{ color: '#fde68a' }}>
-                현재 3단계 구매 계획에서 <strong>{pinnedSlipsCount}개 용지</strong>가 개별 프리셋
-                또는 커스텀 전략으로 고정되어 있어 2단계 비율 조정과 별개로 동작합니다.
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => commitSlips(planSlips.map((s) => ({ ...s, presetId: 'current' })))}
-              >
-                모든 용지를 2단계 기본 전략으로 통일
-              </button>
-            </div>
-          )}
 
           <div className="stack-sm" style={{ marginBottom: 12 }}>
             <div className="row-wrap" style={{ gap: 6 }}>
@@ -916,23 +934,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               }}
             >
               {step1Toast}
-            </div>
-          )}
-
-          {step2RatioInfo.rawSum > 0 && step2RatioInfo.rawSum !== 100 && (
-            <div
-              style={{
-                marginBottom: 12,
-                padding: '8px 12px',
-                borderRadius: 8,
-                background: 'rgba(59, 130, 246, 0.1)',
-                border: '1px solid rgba(59, 130, 246, 0.28)',
-                fontSize: 12,
-                color: '#bfdbfe',
-              }}
-            >
-              켜진(ON) 알고리즘 합계 <strong>{step2RatioInfo.rawSum}%</strong> → 종합 점수 계산 시{' '}
-              <strong>100% 기준으로 자동 비례 환산</strong>됩니다. ({step2RatioInfo.summaryText})
             </div>
           )}
 
@@ -1042,7 +1043,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
           <div className="wizard-footer">
             <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-              <ArrowLeft size={15} /> 이전 (내 직감 마킹)
+              <ArrowLeft size={15} /> 이전 (불운 역전 마킹)
             </button>
             <button
               type="button"
@@ -1061,7 +1062,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           <div className="card-header">
             <div>
               <h2 className="card-title">
-                <Target size={16} color="#fbbf24" /> 1단계: 내 직감 용지 입력 (픽1·픽2 최대 10게임)
+                <Target size={16} color="#fbbf24" /> 1단계: 불운 역전 마킹 (픽1·픽2 최대 10게임)
                 <span
                   className={`tag ${
                     entropyState.source === 'nist-hybrid' ? 'tag-emerald' : 'tag-blue'
@@ -1086,11 +1087,30 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             </div>
           </div>
 
-          <div className="helper-box">
-            각 게임마다 번호 6개를 직접 찍거나 하단의 <strong>반자동 · 자동</strong> 버튼(보안·물리
-            난수 적용)으로 채운 뒤 <strong>용지에 게임 추가</strong>를 누르세요. 추가된 게임은{' '}
-            <strong>복사</strong> 버튼으로 그대로 복제할 수 있습니다. (입력하지 않고 넘어가면
-            통계만으로 추천합니다.)
+          <div
+            style={{
+              marginBottom: 14,
+              padding: '13px 15px',
+              borderRadius: 11,
+              background:
+                'linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(59, 130, 246, 0.12))',
+              border: '1px solid rgba(245, 158, 11, 0.42)',
+              fontSize: 13,
+              lineHeight: 1.6,
+            }}
+          >
+            <div style={{ fontWeight: 800, color: '#fde68a', marginBottom: 4, fontSize: 13.5 }}>
+              &ldquo;한 장 사면 1~2개, 또 한 장 사도 1~2개… 왜 내 번호는 한 줄에 안 모일까?&rdquo;
+            </div>
+            <div style={{ color: '#e2e8f0' }}>
+              이 단계는 그 <strong>불운한 적중 패턴을 역이용하는 기묘한 전략</strong>을 위한
+              곳입니다. 1차(픽1)와 2차(픽2) 용지에 평소처럼 번호를 찍어두면, 각 용지에서{' '}
+              <strong>딱 1~2개씩만 맞는다 가정하고 한 줄로 합쳐</strong> 나머지 자리를 통계
+              상위 번호로 채워드립니다.
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 5 }}>
+              · 직감 번호를 입력하지 않고 바로 넘어가면 순수 통계 알고리즘만으로 추천합니다.
+            </div>
           </div>
 
           {step2Notice && (
@@ -1125,54 +1145,26 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             >
               2차 후보 용지 (픽2 · {gamesB.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
             </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${paintMode === 'EX' ? 'tag-rose' : ''}`}
-              style={
-                paintMode === 'EX'
-                  ? { borderColor: '#f43f5e', background: 'rgba(244,63,94,0.22)' }
-                  : undefined
-              }
-              onClick={() => switchPaintMode('EX')}
-            >
-              제외수 ({normalizedPersonal.excluded.length}/{MAX_EXCLUDED})
-            </button>
           </div>
 
           <div className="grid-2" style={{ alignItems: 'start' }}>
             {/* Left: Single-game OMR marking sheet with Auto / Semi-Auto / Clear */}
             <div>
               <div className="lotto-slip">
-                <div
-                  className={`lotto-slip-header ${
-                    paintMode === 'B' ? 'mode-b' : paintMode === 'EX' ? 'mode-ex' : ''
-                  }`}
-                >
+                <div className={`lotto-slip-header ${paintMode === 'B' ? 'mode-b' : ''}`}>
                   <div className="row-wrap" style={{ gap: 9 }}>
-                    <span className="lotto-slip-badge">
-                      {paintMode === 'A' ? '1' : paintMode === 'B' ? '2' : 'X'}
-                    </span>
+                    <span className="lotto-slip-badge">{paintMode === 'A' ? '1' : '2'}</span>
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
                         로또 6/45 ·{' '}
-                        {paintMode === 'A'
-                          ? '픽1 (1차 직감 게임 입력)'
-                          : paintMode === 'B'
-                            ? '픽2 (2차 후보 게임 입력)'
-                            : '제외수 마킹'}
+                        {paintMode === 'A' ? '픽1 (1차 직감 게임 입력)' : '픽2 (2차 후보 게임 입력)'}
                       </div>
                       <div style={{ fontSize: 10, opacity: 0.9 }}>
-                        {paintMode === 'EX'
-                          ? '추천에서 완전히 뺄 번호를 표시하세요'
-                          : '직접 6개 찍거나 아래 반자동·자동을 누르세요'}
+                        직접 6개 찍거나 아래 반자동·자동을 누르세요
                       </div>
                     </div>
                   </div>
-                  <strong style={{ fontSize: 14 }}>
-                    {paintMode === 'EX'
-                      ? `${normalizedPersonal.excluded.length}/${MAX_EXCLUDED}`
-                      : `${draftNumbers.length}/6`}
-                  </strong>
+                  <strong style={{ fontSize: 14 }}>{draftNumbers.length}/6</strong>
                 </div>
 
                 <div className="lotto-slip-body">
@@ -1184,21 +1176,14 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
                   <div className="omr-grid">
                     {Array.from({ length: 45 }, (_, i) => i + 1).map((num) => {
-                      const isExcluded = normalizedPersonal.excluded.includes(num);
-                      const isMarked =
-                        paintMode === 'EX' ? isExcluded : draftNumbers.includes(num);
-                      const isAutoMarked =
-                        paintMode !== 'EX' && isMarked && draftAutoNumbers.includes(num);
+                      const isMarked = draftNumbers.includes(num);
+                      const isAutoMarked = isMarked && draftAutoNumbers.includes(num);
 
                       const cellClass = isMarked
-                        ? paintMode === 'EX'
-                          ? 'omr-cell marked-ex'
-                          : isAutoMarked
-                            ? 'omr-cell marked-auto'
-                            : 'omr-cell marked'
-                        : paintMode !== 'EX' && isExcluded
-                          ? 'omr-cell disabled-ex'
-                          : 'omr-cell';
+                        ? isAutoMarked
+                          ? 'omr-cell marked-auto'
+                          : 'omr-cell marked'
+                        : 'omr-cell';
 
                       return (
                         <button
@@ -1208,11 +1193,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                           onClick={() => toggleNumberInPicker(num)}
                           aria-pressed={isMarked}
                           title={
-                            paintMode !== 'EX' && isExcluded
-                              ? '제외수로 지정된 번호'
-                              : isAutoMarked
-                                ? '보안·물리 난수로 자동 채워진 번호'
-                                : undefined
+                            isAutoMarked
+                              ? '보안·물리 난수로 자동 채워진 번호'
+                              : undefined
                           }
                         >
                           {num}
@@ -1222,78 +1205,63 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   </div>
                 </div>
 
-                {paintMode !== 'EX' ? (
-                  <div className="lotto-slip-footer" style={{ flexDirection: 'column', gap: 8 }}>
-                    <div
-                      className="row-wrap"
-                      style={{ width: '100%', justifyContent: 'space-between' }}
-                    >
-                      <div className="row-wrap" style={{ gap: 5 }}>
-                        <button
-                          type="button"
-                          className="omr-action-btn"
-                          onClick={handleDraftAuto}
-                          title="보안·물리 난수로 6개 번호를 모두 자동 추첨합니다"
-                        >
-                          자동 (6개 랜덤)
-                        </button>
-                        <button
-                          type="button"
-                          className="omr-action-btn"
-                          onClick={handleDraftSemiAuto}
-                          title="직접 찍은 번호는 유지하고 빈 자리를 보안·물리 난수로 채웁니다"
-                        >
-                          반자동 (나머지 랜덤)
-                        </button>
-                      </div>
+                <div className="lotto-slip-footer" style={{ flexDirection: 'column', gap: 8 }}>
+                  <div
+                    className="row-wrap"
+                    style={{ width: '100%', justifyContent: 'space-between' }}
+                  >
+                    <div className="row-wrap" style={{ gap: 5 }}>
                       <button
                         type="button"
-                        className="slip-clear-btn"
-                        onClick={() => {
-                          setDraftNumbers([]);
-                          setDraftAutoNumbers([]);
-                        }}
+                        className="omr-action-btn"
+                        onClick={handleDraftAuto}
+                        title="보안·물리 난수로 6개 번호를 모두 자동 추첨합니다"
                       >
-                        비우기
+                        자동 (6개 랜덤)
+                      </button>
+                      <button
+                        type="button"
+                        className="omr-action-btn"
+                        onClick={handleDraftSemiAuto}
+                        title="직접 찍은 번호는 유지하고 빈 자리를 보안·물리 난수로 채웁니다"
+                      >
+                        반자동 (나머지 랜덤)
                       </button>
                     </div>
-
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ width: '100%' }}
-                      disabled={
-                        draftNumbers.length !== 6 ||
-                        (paintMode === 'A' ? gamesA.length : gamesB.length) >=
-                          MAX_PERSONAL_GAMES_PER_SLIP
-                      }
-                      onClick={handleAddDraftGame}
-                    >
-                      <Plus size={14} />
-                      {(paintMode === 'A' ? gamesA.length : gamesB.length) >=
-                      MAX_PERSONAL_GAMES_PER_SLIP
-                        ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지가 5게임으로 가득 찼습니다`
-                        : draftNumbers.length === 6
-                          ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지에 게임 추가 (${
-                              (paintMode === 'A' ? gamesA.length : gamesB.length) + 1
-                            }/5)`
-                          : `6개 마킹 시 ${paintMode === 'A' ? '픽1' : '픽2'} 용지에 추가 (${draftNumbers.length}/6)`}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="lotto-slip-footer">
-                    <span>OMR 7×7 제외수 용지</span>
                     <button
                       type="button"
                       className="slip-clear-btn"
-                      onClick={() =>
-                        onChangePersonalInput({ ...normalizedPersonal, excluded: [] })
-                      }
+                      onClick={() => {
+                        setDraftNumbers([]);
+                        setDraftAutoNumbers([]);
+                      }}
                     >
-                      제외수 비우기
+                      비우기
                     </button>
                   </div>
-                )}
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ width: '100%' }}
+                    disabled={
+                      draftNumbers.length !== 6 ||
+                      (paintMode === 'A' ? gamesA.length : gamesB.length) >=
+                        MAX_PERSONAL_GAMES_PER_SLIP
+                    }
+                    onClick={handleAddDraftGame}
+                  >
+                    <Plus size={14} />
+                    {(paintMode === 'A' ? gamesA.length : gamesB.length) >=
+                    MAX_PERSONAL_GAMES_PER_SLIP
+                      ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지가 5게임으로 가득 찼습니다`
+                      : draftNumbers.length === 6
+                        ? `${paintMode === 'A' ? '픽1' : '픽2'} 용지에 게임 추가 (${
+                            (paintMode === 'A' ? gamesA.length : gamesB.length) + 1
+                          }/5)`
+                        : `6개 마킹 시 ${paintMode === 'A' ? '픽1' : '픽2'} 용지에 추가 (${draftNumbers.length}/6)`}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1308,121 +1276,109 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 fontSize: 13,
               }}
             >
-              {paintMode !== 'EX' ? (
-                <div>
-                  <div
-                    className="row-wrap"
-                    style={{ justifyContent: 'space-between', marginBottom: 8 }}
+              <div>
+                <div
+                  className="row-wrap"
+                  style={{ justifyContent: 'space-between', marginBottom: 8 }}
+                >
+                  <strong>
+                    {paintMode === 'A' ? '픽1 (1차 직감 용지)' : '픽2 (2차 후보 용지)'} ·{' '}
+                    {(paintMode === 'A' ? gamesA : gamesB).length}/{MAX_PERSONAL_GAMES_PER_SLIP}
+                    게임
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={(paintMode === 'A' ? gamesA : gamesB).length === 0}
+                    onClick={() => updateGamesForSlip(paintMode, [])}
                   >
-                    <strong>
-                      {paintMode === 'A' ? '픽1 (1차 직감 용지)' : '픽2 (2차 후보 용지)'} ·{' '}
-                      {(paintMode === 'A' ? gamesA : gamesB).length}/{MAX_PERSONAL_GAMES_PER_SLIP}
-                      게임
-                    </strong>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={(paintMode === 'A' ? gamesA : gamesB).length === 0}
-                      onClick={() => updateGamesForSlip(paintMode, [])}
-                    >
-                      이 용지 비우기
-                    </button>
-                  </div>
+                    이 용지 비우기
+                  </button>
+                </div>
 
-                  <div className="stack-sm">
-                    {ROW_LETTERS.map((letter, idx) => {
-                      const activeList = paintMode === 'A' ? gamesA : gamesB;
-                      const game = activeList[idx];
-                      if (!game) {
-                        return (
-                          <div key={letter} className="pick-slip-row empty">
-                            <span className="row-letter-chip">{letter}</span>
-                            <span className="muted" style={{ fontSize: 12 }}>
-                              비어 있음 — 좌측 용지에서 6개 선택 후 추가
-                            </span>
-                          </div>
-                        );
-                      }
-
-                      const fillLabel =
-                        game.fillType === 'auto'
-                          ? '자동'
-                          : game.fillType === 'semi'
-                            ? '반자동'
-                            : '수동';
-                      const fillTagClass =
-                        game.fillType === 'auto'
-                          ? 'tag-blue'
-                          : game.fillType === 'semi'
-                            ? 'tag-emerald'
-                            : 'tag-amber';
-                      const autoNumSet = new Set(game.autoNumbers ?? []);
-
+                <div className="stack-sm">
+                  {ROW_LETTERS.map((letter, idx) => {
+                    const activeList = paintMode === 'A' ? gamesA : gamesB;
+                    const game = activeList[idx];
+                    if (!game) {
                       return (
-                        <div key={game.id} className="pick-slip-row filled">
-                          <div className="row-wrap" style={{ gap: 6 }}>
-                            <span className="row-letter-chip">{letter}</span>
-                            <span
-                              className={`tag ${fillTagClass}`}
-                              style={{ fontSize: 10, padding: '1px 6px' }}
-                            >
-                              {fillLabel}
-                            </span>
-                            <div className="balls-row" style={{ gap: 4 }}>
-                              {game.numbers.map((n) => (
-                                <LottoBall
-                                  key={n}
-                                  num={n}
-                                  size="sm"
-                                  highlight={autoNumSet.has(n)}
-                                  title={
-                                    autoNumSet.has(n)
-                                      ? `${n}번 (보안·물리 난수 자동 채움)`
-                                      : `${n}번 (수동 선택)`
-                                  }
-                                />
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="row-wrap" style={{ gap: 4 }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ padding: '4px 7px', fontSize: 11 }}
-                              disabled={activeList.length >= MAX_PERSONAL_GAMES_PER_SLIP}
-                              onClick={() => handleDuplicatePickGame(paintMode, idx)}
-                              title="이 게임을 그대로 복사해서 다음 줄에 추가"
-                            >
-                              <Copy size={12} /> 복사
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ padding: '4px 7px', fontSize: 11 }}
-                              onClick={() => handleRemovePickGame(paintMode, idx)}
-                              title="이 게임 삭제"
-                              aria-label={`${letter}줄 삭제`}
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
+                        <div key={letter} className="pick-slip-row empty">
+                          <span className="row-letter-chip">{letter}</span>
+                          <span className="muted" style={{ fontSize: 12 }}>
+                            비어 있음 — 좌측 용지에서 6개 선택 후 추가
+                          </span>
                         </div>
                       );
-                    })}
-                  </div>
+                    }
+
+                    const fillLabel =
+                      game.fillType === 'auto'
+                        ? '자동'
+                        : game.fillType === 'semi'
+                          ? '반자동'
+                          : '수동';
+                    const fillTagClass =
+                      game.fillType === 'auto'
+                        ? 'tag-blue'
+                        : game.fillType === 'semi'
+                          ? 'tag-emerald'
+                          : 'tag-amber';
+                    const autoNumSet = new Set(game.autoNumbers ?? []);
+
+                    return (
+                      <div key={game.id} className="pick-slip-row filled">
+                        <div className="row-wrap" style={{ gap: 6 }}>
+                          <span className="row-letter-chip">{letter}</span>
+                          <span
+                            className={`tag ${fillTagClass}`}
+                            style={{ fontSize: 10, padding: '1px 6px' }}
+                          >
+                            {fillLabel}
+                          </span>
+                          <div className="balls-row" style={{ gap: 4 }}>
+                            {game.numbers.map((n) => (
+                              <LottoBall
+                                key={n}
+                                num={n}
+                                size="sm"
+                                highlight={autoNumSet.has(n)}
+                                title={
+                                  autoNumSet.has(n)
+                                    ? `${n}번 (보안·물리 난수 자동 채움)`
+                                    : `${n}번 (수동 선택)`
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="row-wrap" style={{ gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '4px 7px', fontSize: 11 }}
+                            disabled={activeList.length >= MAX_PERSONAL_GAMES_PER_SLIP}
+                            onClick={() => handleDuplicatePickGame(paintMode, idx)}
+                            title="이 게임을 그대로 복사해서 다음 줄에 추가"
+                          >
+                            <Copy size={12} /> 복사
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '4px 7px', fontSize: 11 }}
+                            onClick={() => handleRemovePickGame(paintMode, idx)}
+                            title="이 게임 삭제"
+                            aria-label={`${letter}줄 삭제`}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : (
-                <div>
-                  <div style={{ fontWeight: 700, marginBottom: 6 }}>현재 지정된 제외수</div>
-                  <div style={{ fontSize: 12 }}>
-                    <span className="tag tag-rose">제외수</span>{' '}
-                    {normalizedPersonal.excluded.length > 0
-                      ? normalizedPersonal.excluded.join(', ')
-                      : '선택 없음'}
-                  </div>
-                </div>
-              )}
+              </div>
 
               <hr style={{ borderColor: 'var(--border-subtle)', width: '100%', margin: 0 }} />
 
@@ -1456,12 +1412,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                           .join(', ')
                       : '선택 없음'}
                   </div>
-                  <div>
-                    <span className="tag tag-rose">제외수</span>{' '}
-                    {normalizedPersonal.excluded.length > 0
-                      ? normalizedPersonal.excluded.join(', ')
-                      : '선택 없음'}
-                  </div>
                 </div>
               </div>
 
@@ -1484,7 +1434,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </div>
 
               <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
-                <span>한 조합에 반영할 픽1(1차) 개수</span>
+                <span>픽1(1차)에서 몇 개가 맞는다고 가정할까요?</span>
                 <div className="row-wrap">
                   <input
                     type="number"
@@ -1523,7 +1473,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </div>
 
               <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
-                <span>한 조합에 반영할 픽2(2차) 개수</span>
+                <span>픽2(2차)에서 몇 개가 맞는다고 가정할까요?</span>
                 <div className="row-wrap">
                   <input
                     type="number"
@@ -1721,7 +1671,13 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                                       key={num}
                                       num={num}
                                       size="sm"
-                                      source={t.mode === 'condensed' ? t.sources[num] : undefined}
+                                      source={
+                                        t.mode === 'condensed'
+                                          ? t.sources[num]
+                                          : t.sources[num] === 'FIXED'
+                                            ? 'FIXED'
+                                            : undefined
+                                      }
                                     />
                                   ))}
                                 </div>
@@ -1914,6 +1870,24 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           onChangeDraft={setModalDraft}
           onCancel={closeCustomModal}
           onApply={applyCustomModal}
+        />
+      )}
+
+      {numberModalState && planSlips[numberModalState.slipIdx] && (
+        <SlipNumberModal
+          isOpen
+          slipIndex={numberModalState.slipIdx}
+          initialTab={numberModalState.tab}
+          fixedNumbers={planSlips[numberModalState.slipIdx].fixedNumbers ?? []}
+          excludedNumbers={planSlips[numberModalState.slipIdx].excludedNumbers ?? []}
+          onCancel={() => setNumberModalState(null)}
+          onApply={(fixedNumbers, excludedNumbers) => {
+            updateSlip(numberModalState.slipIdx, {
+              fixedNumbers,
+              excludedNumbers,
+            });
+            setNumberModalState(null);
+          }}
         />
       )}
     </div>

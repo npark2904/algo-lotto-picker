@@ -13,6 +13,7 @@ import type {
   SlipGroupKey,
 } from '../types/lotto';
 import { evaluateMatchRank } from '../utils/combinatorics';
+import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
 import { analyzeConvergence } from './convergence';
 
 const GROUP_ROW_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
@@ -43,6 +44,7 @@ export interface BacktestOptions {
   enabledMap: PredictorEnabledMap;
   params: AlgorithmParams;
   filter: CombinationFilterConfig;
+  personalInput?: PersonalCondenserInput;
 }
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
@@ -57,6 +59,56 @@ const EMPTY_PERSONAL: PersonalCondenserInput = {
   condensedLines: 0,
   hedgeLines: 5,
 };
+
+function createSeededRand(seedInit: number): () => number {
+  let s = seedInit >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createRoundRandomPersonalInput(
+  round: number,
+  excluded: number[],
+): PersonalCondenserInput {
+  const excludedSet = new Set(excluded);
+  const pool: number[] = [];
+  for (let n = 1; n <= 45; n += 1) {
+    if (!excludedSet.has(n)) pool.push(n);
+  }
+  const rand = createSeededRand(Math.imul(round, 2654435761) ^ 0x9e3779b9);
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const picked = pool.slice(0, Math.min(6, pool.length)).sort((a, b) => a - b);
+  return {
+    ...EMPTY_PERSONAL,
+    enabled: true,
+    groupA: picked,
+    gamesA: [
+      {
+        id: `bt-rand-${round}`,
+        numbers: picked,
+        fillType: 'auto',
+        autoNumbers: picked,
+      },
+    ],
+    excluded: [...excluded],
+  };
+}
+
+function rankQuality(res: ReturnType<typeof evaluateMatchRank>): number {
+  if (res.rank === 1) return 100;
+  if (res.rank === 2) return 90;
+  if (res.rank === 3) return 80;
+  if (res.rank === 4) return 70;
+  if (res.rank === 5) return 60;
+  return res.matchCount * 10 + (res.bonusMatch ? 1 : 0);
+}
 
 interface BacktestAccumState {
   rankCounts: {
@@ -105,8 +157,20 @@ function stepBacktestRound(
   const history = sorted.slice(0, idx); // Strictly causal: zero future leakage
   const filteredHistory = history.slice(-52);
 
+  const usePersonal = Boolean(
+    opts.enabledMap.personalCondenser && (opts.weights.personalCondenser ?? 0) > 0,
+  );
+  const normalizedPersonal = normalizePersonalInput(opts.personalInput);
+  const { uniqueA, uniqueB } = getPersonalNumberFrequencies(normalizedPersonal);
+  const hasStep1Picks = uniqueA.length > 0 || uniqueB.length > 0;
+  const roundPersonalInput = usePersonal
+    ? hasStep1Picks
+      ? { ...normalizedPersonal, enabled: true }
+      : createRoundRandomPersonalInput(target.round, normalizedPersonal.excluded)
+    : EMPTY_PERSONAL;
+
   const needsConvergence = Boolean(
-    opts.enabledMap.meanReversion && (opts.weights.meanReversion ?? 0) > 0,
+    (opts.enabledMap.meanReversion && (opts.weights.meanReversion ?? 0) > 0) || usePersonal,
   );
   const convergence = needsConvergence
     ? analyzeConvergence(
@@ -123,7 +187,7 @@ function stepBacktestRound(
       filteredDraws: filteredHistory,
       includeBonus: opts.includeBonus,
       convergence,
-      personalInput: EMPTY_PERSONAL,
+      personalInput: roundPersonalInput,
       personalLuck: null,
       params: opts.params,
     },
@@ -132,7 +196,7 @@ function stepBacktestRound(
     { skipDisabled: true },
   );
 
-  const tickets = generateTickets(evaluation, EMPTY_PERSONAL, opts.filter, {
+  const tickets = generateTickets(evaluation, roundPersonalInput, opts.filter, {
     samplingMode: 'top',
     drawsForSynergy: history,
     includeBonus: opts.includeBonus,
@@ -140,18 +204,21 @@ function stepBacktestRound(
     slipEvaluations: btPlan.slips.map(() => ({
       evaluation,
       strategyLabel: '백테스트',
-      usePersonalPicks: false,
+      usePersonalPicks: usePersonal,
     })),
   });
 
-  const top15Set = new Set(evaluation.topNumbers.slice(0, 15));
+  const top15Numbers = evaluation.topNumbers.slice(0, 15).sort((a, b) => a - b);
+  const top15Set = new Set(top15Numbers);
   const top15Hits = target.numbers.filter((n) => top15Set.has(n)).length;
   state.totalTop15Hits += top15Hits;
 
-  let bestMatches = -1;
+  let bestMatches = 0;
   let bestRankLabel = '0개 일치';
+  let bestQuality = -1;
+  let bestLineIndex = 0;
 
-  for (const t of tickets) {
+  tickets.forEach((t, lineIdx) => {
     const res = evaluateMatchRank(t.numbers, target.numbers, target.bonus);
     state.totalMatches += res.matchCount;
     if (res.rank === 1) state.rankCounts.rank1 += 1;
@@ -161,20 +228,25 @@ function stepBacktestRound(
     else if (res.rank === 5) state.rankCounts.rank5 += 1;
     else state.rankCounts.miss += 1;
 
-    if (res.matchCount > bestMatches) {
+    const quality = rankQuality(res);
+    if (quality > bestQuality) {
+      bestQuality = quality;
       bestMatches = res.matchCount;
       bestRankLabel = res.label;
+      bestLineIndex = lineIdx;
     }
-  }
+  });
 
   state.details.push({
     round: target.round,
     date: target.date,
     actualNumbers: target.numbers,
     actualBonus: target.bonus,
-    bestMatches: Math.max(0, bestMatches),
+    bestMatches,
     bestRankLabel,
+    bestLineIndex,
     top15PoolHits: top15Hits,
+    top15Numbers,
     generatedLines: tickets.map((t) => t.numbers),
   });
 }

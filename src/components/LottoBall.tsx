@@ -38,7 +38,7 @@ export const LottoBall: React.FC<LottoBallProps> = ({
       {num}
       {source && (
         <span className={`ball-badge src-${source}`}>
-          {source === 'STAT' ? '통' : source}
+          {source === 'FIXED' ? '고' : source === 'STAT' ? '통' : source}
         </span>
       )}
     </span>

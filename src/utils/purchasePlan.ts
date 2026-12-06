@@ -12,6 +12,8 @@ import type {
 
 export const MAX_SLIPS = 20;
 export const MAX_GAMES_PER_SLIP = 5;
+export const MAX_FIXED_PER_SLIP = 5;
+export const MAX_EXCLUDED_PER_SLIP = 20;
 export const SLIP_GROUP_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
 export const ROW_LETTERS = SLIP_GROUP_KEYS;
 
@@ -104,6 +106,22 @@ interface LegacySlipShape {
   customEnabled?: Partial<PredictorEnabledMap>;
   customParams?: Partial<AlgorithmParams>;
   customFilterConfig?: Partial<CombinationFilterConfig>;
+  fixedNumbers?: unknown[];
+  excludedNumbers?: unknown[];
+}
+
+function sanitizeNumberList(raw: unknown, maxCount: number, forbidden?: Set<number>): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<number>();
+  for (const item of raw) {
+    const n = Math.floor(Number(item));
+    if (!Number.isFinite(n) || n < 1 || n > 45) continue;
+    if (forbidden?.has(n)) continue;
+    seen.add(n);
+    if (seen.size >= maxCount) break;
+  }
+  if (seen.size === 0) return undefined;
+  return Array.from(seen).sort((a, b) => a - b);
 }
 
 const PREDICTOR_IDS: readonly PredictorId[] = [
@@ -230,6 +248,14 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
         }
       : undefined;
 
+  const fixedNumbers = sanitizeNumberList(overrides.fixedNumbers, MAX_FIXED_PER_SLIP);
+  const fixedSet = new Set(fixedNumbers ?? []);
+  const excludedNumbers = sanitizeNumberList(
+    overrides.excludedNumbers,
+    MAX_EXCLUDED_PER_SLIP,
+    fixedSet,
+  );
+
   return {
     id,
     rows,
@@ -238,6 +264,8 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
     ...(customEnabled ? { customEnabled } : {}),
     ...(customParams ? { customParams } : {}),
     ...(customFilterConfig ? { customFilterConfig } : {}),
+    ...(fixedNumbers ? { fixedNumbers } : {}),
+    ...(excludedNumbers ? { excludedNumbers } : {}),
   };
 }
 
@@ -268,6 +296,8 @@ export function normalizePurchasePlan(raw: unknown): PurchasePlan {
           customEnabled: s.customEnabled,
           customParams: s.customParams,
           customFilterConfig: s.customFilterConfig,
+          fixedNumbers: s.fixedNumbers,
+          excludedNumbers: s.excludedNumbers,
         });
       });
       return { slips: normalizedSlips };

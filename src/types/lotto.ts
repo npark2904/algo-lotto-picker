@@ -154,7 +154,7 @@ export interface LottoPredictor {
   evaluate(ctx: PredictorContext): PredictorResult;
 }
 
-export type TicketNumberSource = 'A' | 'B' | 'STAT';
+export type TicketNumberSource = 'A' | 'B' | 'STAT' | 'FIXED';
 
 export type SlipGroupKey = 'A' | 'B' | 'C' | 'D' | 'E';
 
@@ -166,6 +166,8 @@ export interface SlipPlan {
   customEnabled?: PredictorEnabledMap;
   customParams?: AlgorithmParams;
   customFilterConfig?: CombinationFilterConfig;
+  fixedNumbers?: number[];
+  excludedNumbers?: number[];
 }
 
 export interface PurchasePlan {
@@ -248,7 +250,9 @@ export interface BacktestRoundDetail {
   actualBonus: number;
   bestMatches: number;
   bestRankLabel: string;
+  bestLineIndex: number;
   top15PoolHits: number;
+  top15Numbers: number[];
   generatedLines: number[][];
 }
 

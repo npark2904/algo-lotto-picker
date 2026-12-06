@@ -284,11 +284,24 @@ function searchTopCombosWithFilter(
   activeFilter: CombinationFilterConfig,
   takenKeys: Set<string>,
   personalQuota: PersonalQuota | null,
+  fixedNumbers: number[] = [],
 ): TopComboResult[] {
-  if (count <= 0 || sortedPool.length < 6) return [];
+  const fixedList = fixedNumbers.slice(0, 6);
+  if (count <= 0) return [];
+  if (fixedList.length >= 6) {
+    const combo = [...fixedList].sort((a, b) => a - b);
+    const key = combo.join(',');
+    if (takenKeys.has(key)) return [];
+    const scoreSum = combo.reduce((acc, num) => acc + (compositeScores[num] ?? 50), 0);
+    return [{ numbers: combo, scoreSum }];
+  }
 
-  const n = sortedPool.length;
-  const scores = sortedPool.map((num) => compositeScores[num] ?? 50);
+  const fixedSet = new Set(fixedList);
+  const searchPool = fixedSet.size > 0 ? sortedPool.filter((num) => !fixedSet.has(num)) : sortedPool;
+  if (searchPool.length + fixedList.length < 6) return [];
+
+  const n = searchPool.length;
+  const scores = searchPool.map((num) => compositeScores[num] ?? 50);
   const prefixScore = new Float64Array(n + 1);
   for (let i = 0; i < n; i += 1) {
     prefixScore[i + 1] = prefixScore[i] + scores[i];
@@ -312,8 +325,8 @@ function searchTopCombosWithFilter(
   const suffixB = new Int32Array(n + 1);
   if (personalQuota) {
     for (let i = 0; i < n; i += 1) {
-      if (personalQuota.setA.has(sortedPool[i])) isA[i] = 1;
-      if (personalQuota.setB.has(sortedPool[i])) isB[i] = 1;
+      if (personalQuota.setA.has(searchPool[i])) isA[i] = 1;
+      if (personalQuota.setB.has(searchPool[i])) isB[i] = 1;
     }
     for (let i = n - 1; i >= 0; i -= 1) {
       suffixA[i] = suffixA[i + 1] + isA[i];
@@ -323,7 +336,7 @@ function searchTopCombosWithFilter(
 
   const results: TopComboResult[] = [];
   const seenLocal = new Set<string>();
-  const picked: number[] = [];
+  const picked: number[] = [...fixedList];
   const MAX_NODES = 20000;
   let nodes = 0;
 
@@ -392,7 +405,7 @@ function searchTopCombosWithFilter(
         suffixUniformScore[idx] === 1
       ) {
         // Remaining numbers all tie in score and are ordered ascending -> lower bound on sorted 6-tuple
-        const boundCombo = [...picked, ...sortedPool.slice(idx, idx + needed)].sort(
+        const boundCombo = [...picked, ...searchPool.slice(idx, idx + needed)].sort(
           (a, b) => a - b,
         );
         let canBeat = false;
@@ -411,7 +424,7 @@ function searchTopCombosWithFilter(
       if (cntB > personalQuota.maxB || cntB + suffixB[idx] < personalQuota.minB) return;
     }
 
-    const numVal = sortedPool[idx];
+    const numVal = searchPool[idx];
     picked.push(numVal);
     dfs(
       idx + 1,
@@ -425,7 +438,12 @@ function searchTopCombosWithFilter(
     dfs(idx + 1, curSum, curNumSum, cntA, cntB);
   };
 
-  dfs(0, 0, 0, 0, 0);
+  const startSum = fixedList.reduce((acc, num) => acc + (compositeScores[num] ?? 50), 0);
+  const startNumSum = fixedList.reduce((acc, num) => acc + num, 0);
+  const startCntA = personalQuota ? fixedList.filter((num) => personalQuota.setA.has(num)).length : 0;
+  const startCntB = personalQuota ? fixedList.filter((num) => personalQuota.setB.has(num)).length : 0;
+
+  dfs(0, startSum, startNumSum, startCntA, startCntB);
   return results;
 }
 
@@ -436,6 +454,7 @@ function findTopCombinationsDeterministic(
   filter: CombinationFilterConfig,
   usedKeys: Set<string>,
   personalQuota: PersonalQuota | null,
+  fixedNumbers: number[] = [],
 ): TopComboResult[] {
   if (count <= 0) return [];
 
@@ -458,6 +477,7 @@ function findTopCombinationsDeterministic(
       activeFilter,
       takenKeys,
       personalQuota,
+      fixedNumbers,
     );
     for (const item of found) {
       const key = item.numbers.join(',');
@@ -479,6 +499,7 @@ function findTopCombinationsDeterministic(
       { ...filter, enabled: false },
       takenKeys,
       null,
+      fixedNumbers,
     );
     for (const item of fallbackFound) {
       const key = item.numbers.join(',');
@@ -535,12 +556,6 @@ export function generateTickets(
       return { evaluation, strategyLabel: '기본 전략', usePersonalPicks: true };
     };
 
-    const fullPoolBase = Array.from({ length: 45 }, (_, i) => i + 1).filter(
-      (n) => !excludedSet.has(n),
-    );
-    const effectivePool =
-      fullPoolBase.length >= 6 ? fullPoolBase : Array.from({ length: 45 }, (_, i) => i + 1);
-
     const usedKeys = new Set<string>();
     const arranged: GeneratedTicket[] = [];
 
@@ -549,6 +564,17 @@ export function generateTickets(
       const slipEval = getSlipEval(s);
       const scores = slipEval.evaluation.compositeScores;
       const usePersonal = hasCondenserPicks && (slipEval.usePersonalPicks ?? true);
+
+      const slipFixed = (slip.fixedNumbers ?? []).filter((n) => n >= 1 && n <= 45).slice(0, 6);
+      const slipFixedSet = new Set(slipFixed);
+      const slipExcludedSet = new Set(
+        [...excludedSet, ...(slip.excludedNumbers ?? [])].filter((n) => !slipFixedSet.has(n)),
+      );
+      const slipBasePool = Array.from({ length: 45 }, (_, i) => i + 1).filter(
+        (n) => !slipExcludedSet.has(n),
+      );
+      const effectivePool =
+        slipBasePool.length >= 6 ? slipBasePool : Array.from({ length: 45 }, (_, i) => i + 1);
 
       const sortedPool = [...effectivePool].sort((a, b) => {
         const diff = (scores[b] ?? 50) - (scores[a] ?? 50);
@@ -587,6 +613,7 @@ export function generateTickets(
         slipFilter,
         usedKeys,
         personalQuota,
+        slipFixed,
       );
 
       const comboByGroup = new Map<SlipGroupKey, TopComboResult>();
@@ -601,10 +628,14 @@ export function generateTickets(
       const buildTicketBase = (item: TopComboResult) => {
         const combo = item.numbers;
         const sources: Record<number, TicketNumberSource> = {};
+        let cntFixed = 0;
         let cntA = 0;
         let cntB = 0;
         for (const num of combo) {
-          if (usePersonal && setA.has(num)) {
+          if (slipFixedSet.has(num)) {
+            sources[num] = 'FIXED';
+            cntFixed += 1;
+          } else if (usePersonal && setA.has(num)) {
             sources[num] = 'A';
             cntA += 1;
           } else if (usePersonal && setB.has(num)) {
@@ -617,6 +648,15 @@ export function generateTickets(
         const metrics = computeTicketMetrics(combo);
         const avgScore = item.scoreSum / 6;
         const isCondensed = usePersonal && (cntA > 0 || cntB > 0);
+        const summaryParts: string[] = [];
+        if (cntFixed > 0) summaryParts.push(`고정 ${cntFixed}개`);
+        if (isCondensed) {
+          summaryParts.push(`1차 ${cntA}개`, `2차 ${cntB}개`);
+        }
+        const statCnt = 6 - cntFixed - cntA - cntB;
+        if (summaryParts.length > 0 && statCnt > 0) {
+          summaryParts.push(`통계 ${statCnt}개`);
+        }
         return {
           mode: (isCondensed ? 'condensed' : 'ensemble') as 'condensed' | 'ensemble',
           numbers: combo,
@@ -628,9 +668,10 @@ export function generateTickets(
           maxConsecutive: metrics.maxConsecutive,
           compositeScore: Number(avgScore.toFixed(2)),
           strategyLabel: slipEval.strategyLabel,
-          summary: isCondensed
-            ? `최고점 조합 · 1차 ${cntA}개 + 2차 ${cntB}개 + 통계 ${6 - cntA - cntB}개`
-            : '선택 전략 최고점 조합',
+          summary:
+            summaryParts.length > 0
+              ? `최고점 조합 · ${summaryParts.join(' + ')}`
+              : '선택 전략 최고점 조합',
         };
       };
 

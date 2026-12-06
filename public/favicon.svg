@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="lpgc-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5b400" />
+      <stop offset="55%" stop-color="#e5484d" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#090e1a" />
+  <rect x="14" y="14" width="100" height="100" rx="26" fill="url(#lpgc-grad)" stroke="rgba(255,255,255,0.28)" stroke-width="2" />
+  <text
+    x="64"
+    y="52"
+    text-anchor="middle"
+    font-family="Pretendard, 'Segoe UI', Arial, sans-serif"
+    font-size="22"
+    font-weight="800"
+    letter-spacing="1.5"
+    fill="rgba(255,255,255,0.94)"
+  >PGC</text>
+  <text
+    x="64"
+    y="90"
+    text-anchor="middle"
+    font-family="Pretendard, 'Segoe UI', Arial, sans-serif"
+    font-size="36"
+    font-weight="900"
+    fill="#ffffff"
+  >645</text>
+</svg>

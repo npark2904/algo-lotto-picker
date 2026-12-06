@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getDevAuthenticatedUser, handleDevAuthRequest } from './authMockService.mjs';
 import { fetchNistPhysicalEntropy } from './entropyService.mjs';
 import {
@@ -8,6 +11,13 @@ import {
   syncDraws,
   writeUserStateForUser,
 } from './lottoService.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SHARED_AUTH_UI_DIR = path.resolve(__dirname, '..', '..', 'dothome-auth', 'src', 'html', 'auth');
+const SHARED_AUTH_STATIC_FILES = {
+  '/auth/auth-ui.js': { file: 'auth-ui.js', contentType: 'application/javascript; charset=utf-8' },
+  '/auth/auth-ui.css': { file: 'auth-ui.css', contentType: 'text/css; charset=utf-8' },
+};
 
 function sendJson(res, status, data) {
   res.statusCode = status;
@@ -53,6 +63,20 @@ function verifyCsrf(expected, provided) {
 export async function handleApiRequest(req, res) {
   const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
   const urlPath = urlObj.pathname;
+
+  if ((req.method || 'GET').toUpperCase() === 'GET' && SHARED_AUTH_STATIC_FILES[urlPath]) {
+    const entry = SHARED_AUTH_STATIC_FILES[urlPath];
+    try {
+      const content = await fs.readFile(path.join(SHARED_AUTH_UI_DIR, entry.file), 'utf8');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', entry.contentType);
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(content);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   if (urlPath === '/auth/api.php') {
     try {

@@ -50,8 +50,11 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
   ariaLabel,
   variant = 'paper',
 }) => {
+  const fallbackId = includeCurrentOption ? 'current' : 'balanced';
   const [open, setOpen] = useState(false);
-  const [hoveredId, setHoveredId] = useState<string>(value || 'current');
+  const [hoveredId, setHoveredId] = useState<string>(
+    value && (includeCurrentOption || value !== 'current') ? value : fallbackId,
+  );
   const [alignRight, setAlignRight] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -60,6 +63,10 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
 
   const resolveOptionDisplayLabel = (id: string): string => {
     if (id === 'current') {
+      if (!includeCurrentOption) {
+        const balanced = PREDICTOR_PRESETS.find((p) => p.id === 'balanced') ?? PREDICTOR_PRESETS[0];
+        if (balanced) return balanced.label;
+      }
       return currentOptionLabel ?? `2단계 기본 전략 (${currentPresetLabel})`;
     }
     if (id === 'slip-custom') {
@@ -74,6 +81,18 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
 
   const resolvePreviewTarget = (id: string): PreviewTarget => {
     if (id === 'current') {
+      if (!includeCurrentOption) {
+        const balanced = PREDICTOR_PRESETS.find((p) => p.id === 'balanced') ?? PREDICTOR_PRESETS[0];
+        if (balanced) {
+          return {
+            id: balanced.id,
+            title: balanced.label,
+            description: balanced.description,
+            weights: balanced.weights,
+            enabled: balanced.enabled,
+          };
+        }
+      }
       return {
         id: 'current',
         title: `2단계 기본 전략 (${currentPresetLabel})`,
@@ -144,7 +163,9 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
 
   const handleToggleOpen = () => {
     if (!open) {
-      setHoveredId(value || 'current');
+      setHoveredId(
+        value && (includeCurrentOption || value !== 'current') ? value : fallbackId,
+      );
       if (rootRef.current && typeof window !== 'undefined') {
         const rect = rootRef.current.getBoundingClientRect();
         // Popover is up to ~480px wide; flip left-aligned -> right-aligned near right viewport edge

@@ -3,16 +3,17 @@ import {
   Activity,
   BarChart3,
   BookmarkCheck,
+  Download,
   FlaskConical,
   History,
   Lock,
   LogIn,
-  LogOut,
-  RefreshCw,
+  Menu,
   Sparkles,
   Target,
   TrendingUp,
   UserCircle2,
+  X,
 } from 'lucide-react';
 import { evaluateComposite, PREDICTOR_PRESETS } from './algorithms/registry';
 import { generateTickets } from './algorithms/ticketGenerator';
@@ -23,21 +24,24 @@ import {
   getTheoreticalProbability,
 } from './analytics/frequency';
 import { analyzePersonalLuck } from './analytics/personalLuck';
-import { AccountModal } from './components/AccountModal';
 import { AuthGatePanel } from './components/AuthGatePanel';
-import { AuthModal, type AuthModalTab } from './components/AuthModal';
 import { BacktestTab } from './components/BacktestTab';
 import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
+import { PwaInstallGuideModal } from './components/PwaInstallGuideModal';
+import { RightMenuDrawer } from './components/RightMenuDrawer';
 import { SavedTab } from './components/SavedTab';
 import {
   fetchAuthMe,
   logoutAccount,
+  openAuthPortalModal,
+  preloadAuthPortalAssets,
+  syncCsrfToken,
   type AuthMePayload,
+  type AuthPortalTab,
   type AuthUser,
-  type RegisteredAppSummary,
 } from './services/authClient';
 import {
   AuthRequiredError,
@@ -62,6 +66,13 @@ import type {
 import { DEFAULT_COMBINATION_FILTER } from './utils/combinatorics';
 import { DEFAULT_PERSONAL_INPUT, normalizePersonalInput } from './utils/personalInput';
 import { DEFAULT_PURCHASE_PLAN, normalizePurchasePlan } from './utils/purchasePlan';
+import {
+  consumeInstallQueryFlag,
+  detectMobileInstallEnv,
+  openInExternalBrowser,
+  type BeforeInstallPromptEvent,
+  type MobileInstallEnv,
+} from './utils/pwaInstall';
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
@@ -130,10 +141,22 @@ export const App: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [registeredApps, setRegisteredApps] = useState<RegisteredAppSummary[]>([]);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('login');
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+
+  const [installEnv, setInstallEnv] = useState<MobileInstallEnv>(() => detectMobileInstallEnv());
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(() => {
+    try {
+      return (
+        window.localStorage.getItem('lpgc_pwa_dismissed') === '1' ||
+        window.localStorage.getItem('lpgc_pwa_installed') === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
 
   const [drawsPayload, setDrawsPayload] = useState<DrawsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -216,6 +239,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let active = true;
+    preloadAuthPortalAssets();
     async function init() {
       try {
         const [drawsRes, meRes] = await Promise.all([fetchDraws(), fetchAuthMe()]);
@@ -232,15 +256,14 @@ export const App: React.FC = () => {
         }
 
         if (meRes.authenticated && meRes.user) {
+          syncCsrfToken(meRes.csrfToken);
           setAuthUser(meRes.user);
           setIsAdmin(Boolean(meRes.isAdmin));
-          setRegisteredApps(meRes.registeredApps ?? []);
           setTopMenu('predict');
           await loadProtectedData();
         } else {
           setAuthUser(null);
           setIsAdmin(false);
-          setRegisteredApps([]);
           clearProtectedState();
           setTopMenu('info');
           setInfoSub('convergence');
@@ -261,22 +284,154 @@ export const App: React.FC = () => {
     };
   }, [loadProtectedData, clearProtectedState]);
 
-  const openAuthModal = (tab: AuthModalTab = 'login') => {
-    setAuthModalTab(tab);
-    setAuthModalOpen(true);
+  useEffect(() => {
+    const env = detectMobileInstallEnv();
+    setInstallEnv(env);
+
+    const cameFromInstallJump = consumeInstallQueryFlag();
+    if (cameFromInstallJump && env.isMobile && !env.isStandalone) {
+      setInstallGuideOpen(true);
+    }
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setInstallGuideOpen(false);
+      setInstallBannerDismissed(true);
+      try {
+        window.localStorage.setItem('lpgc_pwa_installed', '1');
+      } catch {
+        // Ignore storage restriction
+      }
+      setInstallEnv((prev) => ({ ...prev, isStandalone: true }));
+    };
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const triggerNativeInstallPrompt = useCallback(async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+        setInstallGuideOpen(false);
+        setInstallBannerDismissed(true);
+        try {
+          window.localStorage.setItem('lpgc_pwa_installed', '1');
+        } catch {
+          // Ignore storage restriction
+        }
+      }
+    } catch {
+      // Ignore user-cancelled or transient prompt errors
+    }
+  }, [deferredInstallPrompt]);
+
+  const handleInstallShortcutClick = useCallback(() => {
+    if (deferredInstallPrompt) {
+      void triggerNativeInstallPrompt();
+      return;
+    }
+    if (installEnv.inAppKind === 'kakaotalk' || (installEnv.isAndroid && installEnv.inAppKind !== 'none')) {
+      const jumped = openInExternalBrowser(installEnv);
+      if (jumped) {
+        window.setTimeout(() => {
+          if (!document.hidden) {
+            setInstallGuideOpen(true);
+          }
+        }, 1200);
+        return;
+      }
+    }
+    setInstallGuideOpen(true);
+  }, [deferredInstallPrompt, installEnv, triggerNativeInstallPrompt]);
+
+  const dismissInstallBanner = () => {
+    setInstallBannerDismissed(true);
+    try {
+      window.localStorage.setItem('lpgc_pwa_dismissed', '1');
+    } catch {
+      // Ignore storage restriction
+    }
   };
 
-  const handleAuthSuccess = async (me: AuthMePayload) => {
-    setAuthUser(me.user);
-    setIsAdmin(Boolean(me.isAdmin));
-    setRegisteredApps(me.registeredApps ?? []);
-    setAuthModalOpen(false);
-    setSyncNotice(null);
-    try {
-      await loadProtectedData();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '사용자 데이터 로드 실패');
-    }
+  const showMobileInstallUi = installEnv.isMobile && !installEnv.isStandalone;
+
+  const handleAuthSuccess = useCallback(
+    async (me: AuthMePayload) => {
+      syncCsrfToken(me.csrfToken);
+      setAuthUser(me.user);
+      setIsAdmin(Boolean(me.isAdmin));
+      setSyncNotice(null);
+      try {
+        await loadProtectedData();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : '사용자 데이터 로드 실패');
+      }
+    },
+    [loadProtectedData],
+  );
+
+  const handleAuthStateChanged = useCallback(
+    async (me: AuthMePayload) => {
+      syncCsrfToken(me.csrfToken);
+      if (me.authenticated && me.user) {
+        setAuthUser(me.user);
+        setIsAdmin(Boolean(me.isAdmin));
+        if (me.message) {
+          setSyncNotice(me.message);
+        } else {
+          setSyncNotice(null);
+        }
+        if (!userStateLoadedRef.current) {
+          try {
+            await loadProtectedData();
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : '사용자 데이터 로드 실패');
+          }
+        }
+      } else {
+        setAuthUser(null);
+        setIsAdmin(false);
+        setRightDrawerOpen(false);
+        clearProtectedState();
+        setTopMenu('info');
+        setInfoSub('convergence');
+        setSyncNotice(
+          me.message ||
+            (me.deleted
+              ? '계정과 저장된 모든 개인 데이터가 영구 삭제되었습니다.'
+              : '로그아웃되었습니다.'),
+        );
+      }
+    },
+    [clearProtectedState, loadProtectedData],
+  );
+
+  const openAuthModal = (tab: AuthPortalTab = 'login') => {
+    void openAuthPortalModal({
+      mode: 'auth',
+      tab,
+      onAuthChange: handleAuthStateChanged,
+    });
+  };
+
+  const openAccountModal = (tab: AuthPortalTab = 'info') => {
+    void openAuthPortalModal({
+      mode: 'account',
+      tab,
+      onAuthChange: handleAuthStateChanged,
+    });
   };
 
   const handleLogout = async () => {
@@ -287,23 +442,11 @@ export const App: React.FC = () => {
     }
     setAuthUser(null);
     setIsAdmin(false);
-    setRegisteredApps([]);
-    setAccountModalOpen(false);
+    setRightDrawerOpen(false);
     clearProtectedState();
     setTopMenu('info');
     setInfoSub('convergence');
     setSyncNotice('로그아웃되었습니다.');
-  };
-
-  const handleAccountDeleted = (me: AuthMePayload) => {
-    setAuthUser(null);
-    setIsAdmin(false);
-    setRegisteredApps([]);
-    setAccountModalOpen(false);
-    clearProtectedState();
-    setTopMenu('info');
-    setInfoSub('convergence');
-    setSyncNotice(me.message || '계정과 저장된 모든 개인 데이터가 영구 삭제되었습니다.');
   };
 
   const handleSelectTopMenu = (menu: TopMenu) => {
@@ -596,7 +739,7 @@ export const App: React.FC = () => {
       customPresets: userState.customPresets.filter((p) => p.id !== presetId),
       purchasePlan: {
         slips: normalizedPlan.slips.map((slip) =>
-          slip.presetId === presetId ? { ...slip, presetId: 'current' } : slip,
+          slip.presetId === presetId ? { ...slip, presetId: 'balanced' } : slip,
         ),
       },
     });
@@ -748,7 +891,10 @@ export const App: React.FC = () => {
       <header className="app-header">
         <div className="header-row">
           <div className="brand-area">
-            <div className="brand-logo">645</div>
+            <div className="brand-logo" aria-label="PGC 645">
+              <span className="brand-logo-top">PGC</span>
+              <span className="brand-logo-bottom">645</span>
+            </div>
             <div>
               <h1 className="brand-title">LottoPGC</h1>
               <div className="brand-sub">
@@ -796,62 +942,43 @@ export const App: React.FC = () => {
           </nav>
 
           <div className="header-controls">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSyncNow}
-              disabled={syncing}
-            >
-              <RefreshCw size={14} className={syncing ? 'spin-icon' : ''} />
-              {syncing ? '동기화 중...' : '최신 회차 동기화'}
-            </button>
-
             {!authLoading && (
               <>
                 {authUser ? (
-                  <div className="auth-header-actions">
-                    <button
-                      type="button"
-                      id="btn-open-account"
-                      className="btn"
-                      onClick={() => setAccountModalOpen(true)}
-                      title="내 정보 및 보안 설정"
-                    >
-                      <UserCircle2 size={15} />
-                      <span className="auth-email-pill">{authUser.email}</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="btn-header-logout"
-                      className="btn btn-sm"
-                      onClick={handleLogout}
-                      title="로그아웃"
-                    >
-                      <LogOut size={14} /> 로그아웃
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    id="btn-open-account"
+                    className="btn header-icon-btn"
+                    onClick={() => openAccountModal('info')}
+                    title={`내 정보 (${authUser.email})`}
+                    aria-label="내 정보"
+                  >
+                    <UserCircle2 size={19} />
+                  </button>
                 ) : (
-                  <div className="auth-header-actions">
-                    <button
-                      type="button"
-                      id="btn-open-login"
-                      className="btn"
-                      onClick={() => openAuthModal('login')}
-                    >
-                      <LogIn size={15} /> 로그인
-                    </button>
-                    <button
-                      type="button"
-                      id="btn-open-register"
-                      className="btn btn-emerald"
-                      onClick={() => openAuthModal('register')}
-                    >
-                      회원가입
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    id="btn-open-login"
+                    className="btn btn-emerald btn-sm"
+                    onClick={() => openAuthModal('login')}
+                  >
+                    <LogIn size={15} /> 로그인
+                  </button>
                 )}
               </>
             )}
+
+            <button
+              type="button"
+              id="btn-right-menu"
+              className="btn header-icon-btn"
+              onClick={() => setRightDrawerOpen(true)}
+              aria-label="메뉴 열기"
+              aria-expanded={rightDrawerOpen}
+              title="메뉴"
+            >
+              <Menu size={19} />
+            </button>
           </div>
         </div>
       </header>
@@ -907,7 +1034,7 @@ export const App: React.FC = () => {
                   onClick={() => handleSelectPredictStep(1)}
                 >
                   <span className="step-badge">1</span>
-                  <span>내 직감 마킹 (선택)</span>
+                  <span>불운 역전 마킹 (선택)</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
@@ -1169,6 +1296,7 @@ export const App: React.FC = () => {
                   customPresets={userState.customPresets}
                   params={params}
                   filterConfig={filterConfig}
+                  personalInput={userState.personalInput}
                   convergedWindow={convergence.convergedWindow}
                 />
               )}
@@ -1177,35 +1305,63 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      <AuthModal
-        isOpen={authModalOpen}
-        initialTab={authModalTab}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthSuccess={handleAuthSuccess}
-      />
-
-      <AccountModal
-        isOpen={accountModalOpen}
+      <RightMenuDrawer
+        isOpen={rightDrawerOpen}
         user={authUser}
         isAdmin={isAdmin}
-        registeredApps={registeredApps}
-        onClose={() => setAccountModalOpen(false)}
-        onUserUpdated={(me) => {
-          setAuthUser(me.user);
-          setIsAdmin(Boolean(me.isAdmin));
-          setRegisteredApps(me.registeredApps ?? []);
+        syncing={syncing}
+        showInstallShortcut={showMobileInstallUi}
+        onClose={() => setRightDrawerOpen(false)}
+        onOpenMyInfo={() => openAccountModal('info')}
+        onOpenAuth={(tab) => openAuthModal(tab)}
+        onLogout={() => void handleLogout()}
+        onSyncNow={() => void handleSyncNow()}
+        onInstallShortcut={handleInstallShortcutClick}
+      />
+
+      {showMobileInstallUi && !installBannerDismissed && (
+        <div className="pwa-install-banner" role="region" aria-label="홈 화면 바로가기 설치">
+          <div className="pwa-install-banner-info">
+            <img src="/lotto/icon-192.png" alt="" className="pwa-install-banner-icon" />
+            <div style={{ minWidth: 0 }}>
+              <div className="pwa-install-banner-title">LottoPGC 바로가기</div>
+              <div className="pwa-install-banner-sub">홈 화면에 아이콘을 추가해 앱처럼 실행</div>
+            </div>
+          </div>
+          <div className="row-wrap" style={{ gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              id="btn-mobile-install-banner"
+              className="btn btn-sm btn-primary"
+              onClick={handleInstallShortcutClick}
+            >
+              <Download size={13} /> 설치하기
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={dismissInstallBanner}
+              aria-label="설치 배너 닫기"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <PwaInstallGuideModal
+        isOpen={installGuideOpen}
+        env={installEnv}
+        canNativePrompt={Boolean(deferredInstallPrompt)}
+        onNativeInstall={() => void triggerNativeInstallPrompt()}
+        onOpenExternal={() => {
+          openInExternalBrowser(installEnv);
         }}
-        onLoggedOut={() => {
-          setAuthUser(null);
-          setIsAdmin(false);
-          setRegisteredApps([]);
-          setAccountModalOpen(false);
-          clearProtectedState();
-          setTopMenu('info');
-          setInfoSub('convergence');
-          setSyncNotice('로그아웃되었습니다.');
+        onDismissForever={() => {
+          dismissInstallBanner();
+          setInstallGuideOpen(false);
         }}
-        onDeleted={handleAccountDeleted}
+        onClose={() => setInstallGuideOpen(false)}
       />
     </div>
   );

@@ -5,12 +5,15 @@ import { runWalkForwardBacktestAsync } from '../analytics/backtest';
 import type {
   AlgorithmParams,
   BacktestResult,
+  BacktestRoundDetail,
   CombinationFilterConfig,
   CustomPreset,
   LottoDraw,
+  PersonalCondenserInput,
   PredictorEnabledMap,
   PredictorWeights,
 } from '../types/lotto';
+import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import { LottoBall } from './LottoBall';
 import { StrategyDropdown } from './StrategyDropdown';
@@ -28,6 +31,7 @@ interface BacktestTabProps {
   customPresets: CustomPreset[];
   params: AlgorithmParams;
   filterConfig: CombinationFilterConfig;
+  personalInput: PersonalCondenserInput;
   convergedWindow: number;
 }
 
@@ -40,6 +44,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   customPresets,
   params,
   filterConfig,
+  personalInput,
   convergedWindow,
 }) => {
   const [testRounds, setTestRounds] = useState(30);
@@ -50,6 +55,11 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [hoveredTop15, setHoveredTop15] = useState<{
+    row: BacktestRoundDetail;
+    top: number;
+    left: number;
+  } | null>(null);
   const runIdRef = useRef(0);
 
   useEffect(() => {
@@ -57,6 +67,17 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
       runIdRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    if (!hoveredTop15) return;
+    const clearHover = () => setHoveredTop15(null);
+    window.addEventListener('scroll', clearHover, true);
+    window.addEventListener('resize', clearHover);
+    return () => {
+      window.removeEventListener('scroll', clearHover, true);
+      window.removeEventListener('resize', clearHover);
+    };
+  }, [hoveredTop15]);
 
   const [lastRunMeta, setLastRunMeta] = useState<{
     strategyLabel: string;
@@ -113,10 +134,9 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     activeInfo.cfg.enabled.personalCondenser &&
       (activeInfo.cfg.weights.personalCondenser ?? 0) > 0,
   );
-  const onlyPersonalActive =
-    personalIncluded &&
-    ratioInfo.activeItems.length === 1 &&
-    ratioInfo.activeItems[0].id === 'personalCondenser';
+  const normalizedPersonal = normalizePersonalInput(personalInput);
+  const { uniqueA, uniqueB } = getPersonalNumberFrequencies(normalizedPersonal);
+  const hasStep1PersonalPicks = uniqueA.length > 0 || uniqueB.length > 0;
 
   const openCustomModal = () => {
     setModalDraft({
@@ -154,6 +174,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           enabledMap: cfg.enabled,
           params: cfg.params,
           filter: cfg.filterConfig,
+          personalInput,
         },
         (done, total) => {
           if (runIdRef.current === myRunId) {
@@ -278,23 +299,20 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             </div>
           </div>
 
-          <div
-            style={{
-              fontSize: 11.5,
-              color: onlyPersonalActive
-                ? '#fde68a'
-                : personalIncluded
-                  ? '#fcd34d'
-                  : 'var(--text-secondary)',
-              lineHeight: 1.5,
-              paddingTop: 4,
-              borderTop: '1px solid var(--border-subtle)',
-            }}
-          >
-            {onlyPersonalActive
-              ? '※ 내 직감 번호 단독 전략은 과거 회차별 마킹 기록이 없어 백테스트 시 모든 번호가 기본 점수(50점)로만 계산됩니다. 내가 찍은 번호의 과거 적중률은 [정보 → 내 직감 적중 통계] 메뉴에서 확인하세요.'
-              : '※ 안내: 선택한 전략에 [내 직감 번호]가 포함된 경우, 과거 회차에는 직감 마킹 이력이 없으므로 백테스트에서는 이를 제외한 나머지 통계 알고리즘 기준으로 점수가 산정됩니다. (직감 번호 적중률은 [정보 → 내 직감 적중 통계] 참고)'}
-          </div>
+          {personalIncluded && !hasStep1PersonalPicks && (
+            <div
+              style={{
+                fontSize: 11.5,
+                color: '#fde68a',
+                lineHeight: 1.5,
+                paddingTop: 6,
+                borderTop: '1px solid var(--border-subtle)',
+              }}
+            >
+              ※ 번호 뽑기 1단계에서 선택한 직감 번호가 없어, 백테스트 시 회차별 랜덤 직감 번호를
+              기준으로 모의실험을 진행합니다.
+            </div>
+          )}
         </div>
 
         {running && (
@@ -381,7 +399,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 </div>
               </div>
               <div className="kpi-card">
-                <div className="kpi-label">추천 상위 15개 중 실제 적중</div>
+                <div className="kpi-label">추천 후보 15개 중 실제 포함</div>
                 <div className="kpi-value">{result.avgTop15PoolHits.toFixed(2)}개</div>
                 <div className="kpi-note">무작위 기대치 2.00개 (6 × 15/45)</div>
               </div>
@@ -409,20 +427,40 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               </div>
             </div>
 
-            <div className="data-table-wrap" style={{ maxHeight: 400, overflowY: 'auto' }}>
+            <div
+              className="data-table-wrap"
+              style={{ maxHeight: 400, overflowY: 'auto' }}
+              onScroll={() => setHoveredTop15(null)}
+            >
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>회차</th>
                     <th>실제 당첨 번호</th>
-                    <th>상위 15개 중 적중</th>
+                    <th>후보 15개 포함</th>
                     <th>최고 적중 성적</th>
-                    <th>최고점 1번 조합 미리보기</th>
+                    <th>최고 적중 조합 미리보기</th>
                   </tr>
                 </thead>
                 <tbody>
                   {result.details.map((row) => {
                     const actualSet = new Set(row.actualNumbers);
+                    const bestIdx = row.bestLineIndex ?? 0;
+                    const bestLine = row.generatedLines[bestIdx] ?? row.generatedLines[0] ?? [];
+                    const showPopover = (el: HTMLElement) => {
+                      const rect = el.getBoundingClientRect();
+                      const popWidth = 324;
+                      const popHeight = 178;
+                      const left = Math.min(
+                        Math.max(12, rect.left - 80),
+                        window.innerWidth - popWidth - 12,
+                      );
+                      const top =
+                        rect.bottom + 8 + popHeight > window.innerHeight
+                          ? Math.max(12, rect.top - popHeight - 8)
+                          : rect.bottom + 8;
+                      setHoveredTop15({ row, top, left });
+                    };
                     return (
                       <tr key={row.round}>
                         <td>
@@ -438,7 +476,18 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                             ))}
                           </div>
                         </td>
-                        <td>{row.top15PoolHits} / 6</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="bt-top15-trigger"
+                            onMouseEnter={(e) => showPopover(e.currentTarget)}
+                            onMouseLeave={() => setHoveredTop15(null)}
+                            onFocus={(e) => showPopover(e.currentTarget)}
+                            onBlur={() => setHoveredTop15(null)}
+                          >
+                            {row.top15PoolHits} / 6
+                          </button>
+                        </td>
                         <td>
                           <span
                             className={`tag ${
@@ -450,7 +499,15 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                         </td>
                         <td>
                           <div className="balls-row" style={{ gap: 6 }}>
-                            {row.generatedLines[0]?.map((n) => {
+                            {row.generatedLines.length > 1 && (
+                              <span
+                                className="muted"
+                                style={{ fontSize: 11, fontWeight: 700, minWidth: 24 }}
+                              >
+                                #{bestIdx + 1}
+                              </span>
+                            )}
+                            {bestLine.map((n) => {
                               const isHit = actualSet.has(n);
                               const isBonus = n === row.actualBonus;
                               return (
@@ -475,6 +532,39 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           </div>
         )}
       </div>
+
+      {hoveredTop15 && (
+        <div
+          className="bt-top15-popover"
+          role="tooltip"
+          style={{ top: hoveredTop15.top, left: hoveredTop15.left }}
+        >
+          <div className="bt-top15-popover-head">
+            <strong>
+              {hoveredTop15.row.round}회 추천 후보 15개 ({hoveredTop15.row.top15PoolHits} / 6개 포함)
+            </strong>
+          </div>
+          <p className="bt-top15-popover-desc">
+            알고리즘 점수 상위 15개 번호 중 실제 당첨번호가 몇 개 포함되었는지 보여줍니다.
+          </p>
+          <div className="bt-top15-popover-balls">
+            {hoveredTop15.row.top15Numbers.map((n) => {
+              const isHit = hoveredTop15.row.actualNumbers.includes(n);
+              const isBonus = n === hoveredTop15.row.actualBonus;
+              return (
+                <LottoBall
+                  key={n}
+                  num={n}
+                  size="sm"
+                  highlight={isHit}
+                  bonusHighlight={isBonus}
+                  dimmed={!isHit && !isBonus}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {modalDraft && (
         <StrategyEditorModal

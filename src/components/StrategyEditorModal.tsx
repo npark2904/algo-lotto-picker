@@ -265,22 +265,6 @@ export const StrategyEditorModal: React.FC<StrategyEditorModalProps> = ({
             ))}
           </div>
 
-          {ratioInfo.rawSum > 0 && ratioInfo.rawSum !== 100 && (
-            <div
-              style={{
-                padding: '7px 10px',
-                borderRadius: 8,
-                background: 'rgba(59, 130, 246, 0.1)',
-                border: '1px solid rgba(59, 130, 246, 0.25)',
-                fontSize: 12,
-                color: '#bfdbfe',
-              }}
-            >
-              켜진(ON) 알고리즘 합계 <strong>{ratioInfo.rawSum}%</strong> → 점수 합산 시{' '}
-              <strong>100% 기준으로 자동 비례 환산</strong>됩니다. ({ratioInfo.summaryText})
-            </div>
-          )}
-
           <div className="grid-2">
             {PREDICTOR_LIST.map((pred) => {
               const isOn = draft.enabled[pred.id];
