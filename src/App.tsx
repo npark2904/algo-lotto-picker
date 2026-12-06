@@ -132,7 +132,6 @@ export const App: React.FC = () => {
   const [registeredApps, setRegisteredApps] = useState<RegisteredAppSummary[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('login');
-  const [authModalReason, setAuthModalReason] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const [drawsPayload, setDrawsPayload] = useState<DrawsPayload | null>(null);
@@ -259,9 +258,8 @@ export const App: React.FC = () => {
     };
   }, [loadProtectedData, clearProtectedState]);
 
-  const openAuthModal = (tab: AuthModalTab = 'login', reason: string | null = null) => {
+  const openAuthModal = (tab: AuthModalTab = 'login') => {
     setAuthModalTab(tab);
-    setAuthModalReason(reason);
     setAuthModalOpen(true);
   };
 
@@ -269,7 +267,6 @@ export const App: React.FC = () => {
     setAuthUser(me.user);
     setRegisteredApps(me.registeredApps ?? []);
     setAuthModalOpen(false);
-    setAuthModalReason(null);
     setSyncNotice(null);
     try {
       await loadProtectedData();
@@ -305,39 +302,18 @@ export const App: React.FC = () => {
 
   const handleSelectTopMenu = (menu: TopMenu) => {
     setTopMenu(menu);
-    if (!authUser && isRouteProtected(menu, infoSub)) {
-      const reason =
-        menu === 'predict'
-          ? '번호 뽑기(1~4단계) 기능은 로그인 후 이용할 수 있습니다.'
-          : '저장된 번호 확인 및 과거 모의실험 기능은 로그인 후 이용할 수 있습니다.';
-      openAuthModal('login', reason);
-    }
   };
 
   const handleSelectInfoSub = (sub: InfoSubMenu) => {
     setInfoSub(sub);
-    if (!authUser && sub === 'luck') {
-      openAuthModal('login', '내 직감 적중 통계는 로그인 후 이용할 수 있습니다.');
-    }
   };
 
   const handleSelectPredictStep = (step: PredictStep) => {
     setPredictStep(step);
-    if (!authUser) {
-      openAuthModal('login', '번호 뽑기(1~4단계) 기능은 로그인 후 이용할 수 있습니다.');
-    }
   };
 
   const handleSelectResultsSub = (sub: ResultsSubMenu) => {
     setResultsSub(sub);
-    if (!authUser) {
-      openAuthModal(
-        'login',
-        sub === 'saved'
-          ? '내 저장 번호 & 채점 기능은 로그인 후 이용할 수 있습니다.'
-          : '과거 모의실험(백테스트) 기능은 로그인 후 이용할 수 있습니다.',
-      );
-    }
   };
 
   const persistUserState = (next: UserState) => {
@@ -347,7 +323,7 @@ export const App: React.FC = () => {
         if (err instanceof AuthRequiredError) {
           setAuthUser(null);
           clearProtectedState();
-          openAuthModal('login', '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+          setSyncNotice('로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
         }
       });
     }
@@ -660,7 +636,7 @@ export const App: React.FC = () => {
 
   const handleSaveTickets = () => {
     if (!authUser) {
-      openAuthModal('login', '번호를 저장하려면 먼저 로그인해 주세요.');
+      openAuthModal('login');
       return;
     }
     const presetObj =
@@ -849,14 +825,24 @@ export const App: React.FC = () => {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    id="btn-open-login"
-                    className="btn btn-emerald"
-                    onClick={() => openAuthModal('login')}
-                  >
-                    <LogIn size={15} /> 로그인 / 가입
-                  </button>
+                  <div className="auth-header-actions">
+                    <button
+                      type="button"
+                      id="btn-open-login"
+                      className="btn"
+                      onClick={() => openAuthModal('login')}
+                    >
+                      <LogIn size={15} /> 로그인
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-open-register"
+                      className="btn btn-emerald"
+                      onClick={() => openAuthModal('register')}
+                    >
+                      회원가입
+                    </button>
+                  </div>
                 )}
               </>
             )}
@@ -1086,12 +1072,9 @@ export const App: React.FC = () => {
             <AuthGatePanel
               featureTitle={getBlockedCopy().title}
               featureDescription={getBlockedCopy().desc}
-              onOpenLogin={() => openAuthModal('login', getBlockedCopy().desc)}
-              onOpenRegister={() => openAuthModal('register', getBlockedCopy().desc)}
-              onGoPublicAnalysis={() => {
-                setTopMenu('info');
-                setInfoSub('convergence');
-              }}
+              onAuthSuccess={handleAuthSuccess}
+              onOpenRegister={() => openAuthModal('register')}
+              onOpenReset={() => openAuthModal('reset')}
             />
           ) : (
             <>
@@ -1191,7 +1174,6 @@ export const App: React.FC = () => {
       <AuthModal
         isOpen={authModalOpen}
         initialTab={authModalTab}
-        reasonMessage={authModalReason}
         onClose={() => setAuthModalOpen(false)}
         onAuthSuccess={handleAuthSuccess}
       />

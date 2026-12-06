@@ -131,9 +131,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   };
 
   return (
-    <div className="strategy-modal-backdrop" role="dialog" aria-modal="true" aria-label="내 계정 정보">
-      <div className="strategy-modal auth-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="strategy-modal-head">
+    <div
+      className="strategy-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="내 계정 정보"
+      onClick={onClose}
+    >
+      <div className="strategy-modal-card auth-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="strategy-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <UserCheck size={18} style={{ color: '#34d399' }} />
             <div>

@@ -99,10 +99,15 @@ export function registerAccount(
   });
 }
 
-export function loginAccount(email: string, password: string): Promise<AuthMePayload> {
+export function loginAccount(
+  email: string,
+  password: string,
+  rememberMe = true,
+): Promise<AuthMePayload> {
   return callAuthApi<AuthMePayload>('login', 'POST', {
     email,
     password,
+    rememberMe,
   });
 }
 

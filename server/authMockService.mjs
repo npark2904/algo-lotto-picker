@@ -174,7 +174,7 @@ function ensureSession(req, res, store) {
   return { sid, sess };
 }
 
-function rotateSession(res, store, oldSid, userId) {
+function rotateSession(res, store, oldSid, userId, persistent = true) {
   if (oldSid && store.sessions[oldSid]) {
     delete store.sessions[oldSid];
   }
@@ -185,13 +185,13 @@ function rotateSession(res, store, oldSid, userId) {
     csrfToken: crypto.randomBytes(24).toString('hex'),
     createdAt: now,
     expiresAt: now + SESSION_TTL_MS,
+    persistent,
   };
   store.sessions[newSid] = sess;
+  const maxAgePart = persistent ? `; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}` : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(newSid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(
-      SESSION_TTL_MS / 1000,
-    )}`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(newSid)}; Path=/; HttpOnly; SameSite=Lax${maxAgePart}`,
   );
   return { sid: newSid, sess };
 }
@@ -377,7 +377,8 @@ export async function handleDevAuthRequest(req, res, options = {}) {
 
     delete store.attempts[attemptKey];
     user.lastLoginAt = nowUtcIso();
-    const rotated = rotateSession(res, store, sid, user.id);
+    const persistent = body.rememberMe !== false;
+    const rotated = rotateSession(res, store, sid, user.id, persistent);
     const payload = buildMePayload(store, rotated.sess);
     await saveStore(store);
     sendJson(200, payload);

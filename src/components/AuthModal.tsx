@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, LogIn, ShieldAlert, UserPlus, X } from 'lucide-react';
+import { ShieldAlert, X } from 'lucide-react';
 import {
   confirmPasswordReset,
   loginAccount,
@@ -13,7 +13,6 @@ export type AuthModalTab = 'login' | 'register' | 'reset';
 interface AuthModalProps {
   isOpen: boolean;
   initialTab?: AuthModalTab;
-  reasonMessage?: string | null;
   onClose: () => void;
   onAuthSuccess: (me: AuthMePayload) => void;
 }
@@ -21,7 +20,6 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   initialTab = 'login',
-  reasonMessage,
   onClose,
   onAuthSuccess,
 }) => {
@@ -31,6 +29,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
 
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
@@ -55,13 +54,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBanner(null);
   };
 
+  const titleText =
+    tab === 'register' ? '간편 회원가입' : tab === 'reset' ? '비밀번호 찾기' : '로그인';
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setBanner(null);
     setSubmitting(true);
     try {
-      const me = await loginAccount(loginEmail, loginPassword);
+      const me = await loginAccount(loginEmail, loginPassword, rememberMe);
       setLoginPassword('');
       onAuthSuccess(me);
     } catch (err) {
@@ -147,58 +149,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="strategy-modal-backdrop" role="dialog" aria-modal="true" aria-label="계정 로그인 및 가입">
-      <div className="strategy-modal auth-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="strategy-modal-head">
-          <div>
-            <h3 style={{ margin: 0, fontSize: 16 }}>공용 계정 센터</h3>
-            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-              이메일 계정으로 내 저장 번호·직감 통계·맞춤 전략을 안전하게 분리 보관합니다.
-            </div>
-          </div>
+    <div
+      className="strategy-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={titleText}
+      onClick={onClose}
+    >
+      <div className="strategy-modal-card auth-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="strategy-modal-header">
+          <h3 style={{ margin: 0, fontSize: 16 }}>{titleText}</h3>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="닫기">
             <X size={15} />
           </button>
         </div>
 
         <div className="strategy-modal-body">
-          {reasonMessage && (
-            <div className="auth-reason-box">
-              <AlertTriangle size={15} />
-              <span>{reasonMessage}</span>
-            </div>
-          )}
-
-          <div className="auth-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'login'}
-              className={`auth-tab-btn ${tab === 'login' ? 'active' : ''}`}
-              onClick={() => switchTab('login')}
-            >
-              <LogIn size={14} /> 로그인
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'register'}
-              className={`auth-tab-btn ${tab === 'register' ? 'active' : ''}`}
-              onClick={() => switchTab('register')}
-            >
-              <UserPlus size={14} /> 간편 가입
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'reset'}
-              className={`auth-tab-btn ${tab === 'reset' ? 'active' : ''}`}
-              onClick={() => switchTab('reset')}
-            >
-              <KeyRound size={14} /> 비밀번호 찾기
-            </button>
-          </div>
-
           {banner && (
             <div className={banner.type === 'ok' ? 'auth-alert-ok' : 'auth-alert-err'}>
               {banner.text}
@@ -233,9 +199,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onChange={(e) => setLoginPassword(e.target.value)}
                 />
               </label>
+              <label className="auth-remember-row">
+                <input
+                  id="auth-login-remember"
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                />
+                <span>자동 로그인 (로그인 상태 유지)</span>
+              </label>
               <button type="submit" className="btn btn-primary" disabled={submitting}>
                 {submitting ? '로그인 중...' : '로그인'}
               </button>
+              <div className="auth-modal-links">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  onClick={() => switchTab('register')}
+                >
+                  간편 회원가입
+                </button>
+                <span className="muted">·</span>
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  onClick={() => switchTab('reset')}
+                >
+                  비밀번호 찾기
+                </button>
+              </div>
             </form>
           )}
 
@@ -243,13 +235,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <form onSubmit={handleRegister} className="auth-form">
               <div className="auth-warning-banner" role="alert">
                 <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                <div>
-                  <strong>다른 사이트 비밀번호 재사용 금지</strong>
-                  <div style={{ fontSize: 12, marginTop: 2 }}>
-                    포털·금융·타 서비스에서 사용 중인 비밀번호를 그대로 쓰지 말고, 이 사이트 전용
-                    새 비밀번호를 입력해 주세요.
-                  </div>
-                </div>
+                <span>다른 사이트에서 사용 중인 비밀번호 재사용을 자제해 주세요.</span>
               </div>
 
               <label className="auth-field">
@@ -266,7 +252,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 />
               </label>
               <label className="auth-field">
-                <span>비밀번호 (최소 8자, 영문 대·소문자 / 숫자 / 특수문자 허용)</span>
+                <span>비밀번호 (8자 이상, 영문 대·소문자/숫자/특수문자 허용)</span>
                 <input
                   id="auth-reg-password"
                   type="password"
@@ -294,8 +280,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 />
               </label>
               <button type="submit" className="btn btn-emerald" disabled={submitting}>
-                {submitting ? '가입 처리 중...' : '간편 가입하고 시작하기'}
+                {submitting ? '가입 처리 중...' : '가입하고 시작하기'}
               </button>
+              <div className="auth-modal-links">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  onClick={() => switchTab('login')}
+                >
+                  이미 계정이 있으신가요? 로그인
+                </button>
+              </div>
             </form>
           )}
 
@@ -367,6 +362,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   {submitting ? '재설정 중...' : '2. 비밀번호 재설정 완료'}
                 </button>
               </form>
+
+              <div className="auth-modal-links">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  onClick={() => switchTab('login')}
+                >
+                  로그인으로 돌아가기
+                </button>
+              </div>
             </div>
           )}
         </div>
