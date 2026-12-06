@@ -256,6 +256,7 @@ async function verifyNodeMiddlewareSyntax() {
     path.join(ROOT_DIR, 'server', 'entropyService.mjs'),
     path.join(ROOT_DIR, 'server', 'apiMiddleware.mjs'),
     path.join(ROOT_DIR, 'scripts', 'build-release.mjs'),
+    path.join(ROOT_DIR, 'scripts', 'deploy-ftp.mjs'),
   ];
   for (const f of mjsFiles) {
     await execFileAsync(process.execPath, ['--check', f]);
