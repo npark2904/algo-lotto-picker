@@ -4,7 +4,6 @@ import {
   BarChart3,
   BookmarkCheck,
   Download,
-  FlaskConical,
   History,
   Lock,
   LogIn,
@@ -25,7 +24,6 @@ import {
 } from './analytics/frequency';
 import { analyzePersonalLuck } from './analytics/personalLuck';
 import { AuthGatePanel } from './components/AuthGatePanel';
-import { BacktestTab } from './components/BacktestTab';
 import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
@@ -76,7 +74,6 @@ import {
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
-type ResultsSubMenu = 'saved' | 'backtest';
 
 const DEFAULT_WEIGHTS: PredictorWeights = {
   meanReversion: 35,
@@ -136,7 +133,6 @@ export const App: React.FC = () => {
   const [topMenu, setTopMenu] = useState<TopMenu>('info');
   const [infoSub, setInfoSub] = useState<InfoSubMenu>('convergence');
   const [predictStep, setPredictStep] = useState<PredictStep>(1);
-  const [resultsSub, setResultsSub] = useState<ResultsSubMenu>('saved');
 
   const [authLoading, setAuthLoading] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -459,10 +455,6 @@ export const App: React.FC = () => {
 
   const handleSelectPredictStep = (step: PredictStep) => {
     setPredictStep(step);
-  };
-
-  const handleSelectResultsSub = (sub: ResultsSubMenu) => {
-    setResultsSub(sub);
   };
 
   const persistUserState = (next: UserState) => {
@@ -879,15 +871,9 @@ export const App: React.FC = () => {
         desc: '내 직감 마킹, 전략·알고리즘 커스텀, 구매 계획, 물리 난수 기반 추천 번호 생성 및 저장 기능은 로그인 후 이용할 수 있습니다.',
       };
     }
-    if (resultsSub === 'saved') {
-      return {
-        title: '저장된 번호 확인 & 자동 채점 (로그인 필요)',
-        desc: '회원별 저장 번호 세트와 추첨 결과 자동 채점 내역을 조회하려면 로그인해 주세요.',
-      };
-    }
     return {
-      title: '과거 회차 모의실험 · 백테스트 (로그인 필요)',
-      desc: '전략 프리셋별 과거 회차 워킹 포워드 모의실험 기능은 로그인 후 이용할 수 있습니다.',
+      title: '저장된 번호 확인 & 자동 채점 (로그인 필요)',
+      desc: '회원별 저장 번호 세트와 추첨 결과 자동 채점 내역을 조회하려면 로그인해 주세요.',
     };
   };
 
@@ -1080,20 +1066,11 @@ export const App: React.FC = () => {
               <div className="sidebar-menu">
                 <button
                   type="button"
-                  className={`sidebar-item ${resultsSub === 'saved' ? 'active' : ''}`}
-                  onClick={() => handleSelectResultsSub('saved')}
+                  className="sidebar-item active"
+                  onClick={() => handleSelectTopMenu('results')}
                 >
                   <BookmarkCheck size={16} />
                   <span>저장된 번호 확인</span>
-                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-item ${resultsSub === 'backtest' ? 'active' : ''}`}
-                  onClick={() => handleSelectResultsSub('backtest')}
-                >
-                  <FlaskConical size={16} />
-                  <span>과거 회차 모의실험</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
               </div>
@@ -1249,6 +1226,8 @@ export const App: React.FC = () => {
                 <PredictorTab
                   step={predictStep}
                   onChangeStep={handleSelectPredictStep}
+                  allDraws={allDraws}
+                  includeBonus={includeBonus}
                   weights={userState.weights}
                   enabledMap={enabledMap}
                   activePreset={userState.activePreset}
@@ -1279,7 +1258,7 @@ export const App: React.FC = () => {
                 />
               )}
 
-              {topMenu === 'results' && resultsSub === 'saved' && authUser && (
+              {topMenu === 'results' && authUser && (
                 <SavedTab
                   allDraws={allDraws}
                   savedTickets={userState.savedTickets}
@@ -1289,21 +1268,6 @@ export const App: React.FC = () => {
                       savedTickets: userState.savedTickets.filter((s) => s.id !== id),
                     })
                   }
-                />
-              )}
-              {topMenu === 'results' && resultsSub === 'backtest' && authUser && (
-                <BacktestTab
-                  allDraws={allDraws}
-                  includeBonus={includeBonus}
-                  weights={userState.weights}
-                  enabledMap={enabledMap}
-                  activePreset={userState.activePreset}
-                  customPresets={userState.customPresets}
-                  params={params}
-                  filterConfig={filterConfig}
-                  personalInput={userState.personalInput}
-                  convergedWindow={convergence.convergedWindow}
-                  onAddCustomPreset={handleAddCustomPreset}
                 />
               )}
             </>

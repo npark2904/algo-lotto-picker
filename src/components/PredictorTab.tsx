@@ -24,6 +24,7 @@ import type {
   CompositeEvaluation,
   CustomPreset,
   GeneratedTicket,
+  LottoDraw,
   PersonalCondenserInput,
   PersonalPickGame,
   PredictorEnabledMap,
@@ -53,6 +54,7 @@ import {
 } from '../utils/purchasePlan';
 import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { computeStrategyRatios } from '../utils/strategyRatio';
+import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
 import { StrategyDropdown } from './StrategyDropdown';
@@ -67,6 +69,8 @@ export type PredictStep = 1 | 2 | 3 | 4;
 interface PredictorTabProps {
   step: PredictStep;
   onChangeStep: (step: PredictStep) => void;
+  allDraws: LottoDraw[];
+  includeBonus: boolean;
   weights: PredictorWeights;
   enabledMap: PredictorEnabledMap;
   activePreset: string;
@@ -101,6 +105,8 @@ type PickPaintMode = 'A' | 'B';
 export const PredictorTab: React.FC<PredictorTabProps> = ({
   step,
   onChangeStep,
+  allDraws,
+  includeBonus,
   weights,
   enabledMap,
   activePreset,
@@ -813,26 +819,27 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 2: Strategy & Algorithm Weights Only */}
+      {/* STEP 2: Strategy & Algorithm Weights + Separated Backtest Playground */}
       {step === 2 && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">
-                <Sliders size={16} /> 2단계: 예측 전략 및 알고리즘 선택
-              </h2>
-              <p className="card-subtitle">
-                어떤 통계 기준으로 다음 번호를 추릴지 선택하세요.
-              </p>
+        <div className="step2-stack">
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <Sliders size={16} /> 2단계: 예측 전략 및 알고리즘 선택
+                </h2>
+                <p className="card-subtitle">
+                  어떤 통계 기준으로 다음 번호를 추릴지 선택하세요.
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="helper-box">
-            예측 정확도를 높이려면 <strong>알고리즘을 2~3개만 선택하는 것을 추천</strong>합니다.
-            좌측 <strong>분석 기준 기간</strong>에 따라 추천 결과가 달라질 수 있으므로,{' '}
-            <strong>[결과 확인 → 과거 회차 모의실험]</strong>에서 적중률을 먼저 테스트해 보는 것을
-            권장합니다.
-          </div>
+            <div className="helper-box">
+              예측 정확도를 높이려면 <strong>알고리즘을 2~3개만 선택하는 것을 추천</strong>합니다.
+              좌측 <strong>분석 기준 기간</strong>에 따라 추천 결과가 달라질 수 있으므로,{' '}
+              <strong>아래 [과거 회차 모의실험]</strong>에서 적중률을 먼저 테스트해 본 뒤 최적의
+              조합을 찾아보세요.
+            </div>
 
           <div className="stack-sm" style={{ marginBottom: 12 }}>
             <div className="row-wrap" style={{ gap: 6 }}>
@@ -1045,18 +1052,37 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             />
           </div>
 
-          <div className="wizard-footer">
-            <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-              <ArrowLeft size={15} /> 이전 (불운 역전 마킹)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(3)}
-            >
-              다음: 구매 계획 설정 <ArrowRight size={15} />
-            </button>
+            <div className="wizard-footer">
+              <button type="button" className="btn" onClick={() => onChangeStep(1)}>
+                <ArrowLeft size={15} /> 이전 (불운 역전 마킹)
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onChangeStep(3)}
+              >
+                다음: 구매 계획 설정 <ArrowRight size={15} />
+              </button>
+            </div>
           </div>
+
+          <div className="step2-section-divider" role="separator" aria-label="전략 사전 검증 영역">
+            <span className="step2-section-pill">전략 사전 검증 · 과거 회차 모의실험</span>
+          </div>
+
+          <BacktestTab
+            allDraws={allDraws}
+            includeBonus={includeBonus}
+            weights={weights}
+            enabledMap={enabledMap}
+            activePreset={activePreset}
+            customPresets={customPresets}
+            params={params}
+            filterConfig={filterConfig}
+            personalInput={personalInput}
+            convergedWindow={convergedWindow}
+            onAddCustomPreset={onAddCustomPreset}
+          />
         </div>
       )}
 

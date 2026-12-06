@@ -2871,5 +2871,45 @@ select {
   flex-shrink: 0;
 }
 
+/* Step 2 Strategy + Separated Backtest Layout */
+.step2-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.step2-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0;
+}
+
+.step2-section-divider::before,
+.step2-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(148, 163, 184, 0.35),
+    transparent
+  );
+}
+
+.step2-section-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+
 
 
