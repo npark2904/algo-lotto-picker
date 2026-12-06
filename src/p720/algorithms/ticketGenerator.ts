@@ -59,6 +59,7 @@ const STAT_PREDICTOR_IDS: readonly PredictorId[] = [
   'gapHazard',
   'emaMomentum',
   'markovSynergy',
+  'metaAdaptive',
 ] as const;
 
 function createRng(options: GeneratePensionTicketsOptions): () => number {
@@ -385,6 +386,9 @@ function generateSingleSixDigits(params: {
   adjacentMatrix: Float64Array[][] | null;
   filter: PensionFilterConfig;
   usedDigitKeys: Set<string>;
+  usedSuffix1Counts: Int32Array;
+  usedSuffix2Keys: Set<string>;
+  totalCombos: number;
   samplingMode: 'weighted' | 'top';
   rng: () => number;
   comboOffset: number;
@@ -401,6 +405,9 @@ function generateSingleSixDigits(params: {
     adjacentMatrix,
     filter,
     usedDigitKeys,
+    usedSuffix1Counts,
+    usedSuffix2Keys,
+    totalCombos,
     samplingMode,
     rng,
     comboOffset,
@@ -423,6 +430,7 @@ function generateSingleSixDigits(params: {
   const pickDigitAtPos = (
     pos: DigitPos,
     deterministicRankIdx: number,
+    rightDigit: number | null,
   ): { digit: number; source: DigitSource } => {
     const fixed = fixedDigits[pos];
     if (fixed !== null && fixed !== undefined) {
@@ -445,7 +453,11 @@ function generateSingleSixDigits(params: {
               srcTag === 'A'
                 ? (freq.anyDigitFreqA[d] ?? 0) * 14
                 : (freq.anyDigitFreqB[d] ?? 0) * 12;
-            digitScores[d] = (evaluation.compositeScores.digits[pos][d] ?? 50) + fScore;
+            const liftBonus =
+              adjacentMatrix && rightDigit !== null && pos < 5
+                ? (adjacentMatrix[pos][d][rightDigit] - 1) * 10
+                : 0;
+            digitScores[d] = (evaluation.compositeScores.digits[pos][d] ?? 50) + fScore + liftBonus;
           }
           if (samplingMode === 'top') {
             const sorted = [...chosenPool].sort((a, b) => digitScores[b] - digitScores[a]);
@@ -475,7 +487,11 @@ function generateSingleSixDigits(params: {
               srcTag === 'A'
                 ? (freq.freqA[pos][d] ?? 0) * 16
                 : (freq.freqB[pos][d] ?? 0) * 13;
-            digitScores[d] = (evaluation.compositeScores.digits[pos][d] ?? 50) + fScore;
+            const liftBonus =
+              adjacentMatrix && rightDigit !== null && pos < 5
+                ? (adjacentMatrix[pos][d][rightDigit] - 1) * 10
+                : 0;
+            digitScores[d] = (evaluation.compositeScores.digits[pos][d] ?? 50) + fScore + liftBonus;
           }
           if (samplingMode === 'top') {
             const sorted = [...chosenPool].sort((a, b) => digitScores[b] - digitScores[a]);
@@ -493,16 +509,42 @@ function generateSingleSixDigits(params: {
     }
 
     // Mask OFF (unlucky reversal applied) or no personal picks -> pure statistical selection
-    const scores = reversalScoresByPos[pos];
+    // Apply reverse conditional synergy from rightDigit + orthogonal suffix covering across combos
+    const baseScores = reversalScoresByPos[pos];
+    const condScores: Record<number, number> = {};
+    const minSuffix1Count =
+      pos === 5 && totalCombos >= 2
+        ? Math.min(...pool.map((d) => usedSuffix1Counts[d] ?? 0))
+        : 0;
+
+    for (const d of pool) {
+      let s = baseScores[d] ?? 50;
+      if (adjacentMatrix && rightDigit !== null && pos < 5) {
+        s += (adjacentMatrix[pos][d][rightDigit] - 1) * 12;
+      }
+      if (pos === 5 && totalCombos >= 2) {
+        const cnt = usedSuffix1Counts[d] ?? 0;
+        if (cnt > minSuffix1Count) {
+          // Strongly encourage orthogonal coverage of top suffix digits across combos
+          s -= (cnt - minSuffix1Count) * (samplingMode === 'top' ? 60 : 28);
+        }
+      } else if (pos === 4 && rightDigit !== null && totalCombos >= 2) {
+        if (usedSuffix2Keys.has(`${d}${rightDigit}`)) {
+          s -= samplingMode === 'top' ? 35 : 18;
+        }
+      }
+      condScores[d] = Math.max(0.5, s);
+    }
+
     if (samplingMode === 'top') {
-      const sorted = [...pool].sort((a, b) => (scores[b] ?? 50) - (scores[a] ?? 50));
+      const sorted = [...pool].sort((a, b) => (condScores[b] ?? 50) - (condScores[a] ?? 50));
       return {
         digit: sorted[deterministicRankIdx % sorted.length],
         source: 'STAT',
       };
     }
     return {
-      digit: weightedPickOne(pool, scores, rng, 14),
+      digit: weightedPickOne(pool, condScores, rng, 14),
       source: 'STAT',
     };
   };
@@ -518,25 +560,27 @@ function generateSingleSixDigits(params: {
     let bestSources: [DigitSource, DigitSource, DigitSource, DigitSource, DigitSource, DigitSource] | null = null;
     let bestScore = -Infinity;
 
-    const trialCount = samplingMode === 'top' ? 18 : 28;
+    const trialCount = samplingMode === 'top' ? 20 : 28;
     for (let trial = 0; trial < trialCount; trial += 1) {
-      const digitsArr: number[] = [];
-      const sourcesArr: DigitSource[] = [];
+      const digitsArr = new Array<number>(6);
+      const sourcesArr = new Array<DigitSource>(6);
 
-      for (const pos of DIGIT_POSITIONS) {
+      // Suffix-first reverse conditional generation (5 -> 4 -> 3 -> 2 -> 1 -> 0)
+      for (let pos = 5 as number; pos >= 0; pos -= 1) {
+        const rightDigit = pos < 5 ? digitsArr[pos + 1] : null;
         const rankShift =
           samplingMode === 'top'
             ? trial === 0
-              ? comboOffset === 0
-                ? 0
-                : (pos === (comboOffset - 1) % 6 ? 1 : 0)
-              : (trial + pos + comboOffset) % 3 === 0
-                ? Math.min(3, Math.floor((trial + pos) / 3) + 1)
-                : 0
+              ? 0
+              : pos < 5 && (trial + pos + comboOffset) % 3 === 0
+                ? Math.min(3, Math.floor(trial / 4) + 1)
+                : pos === 5 && trial >= 8
+                  ? 1
+                  : 0
             : 0;
-        const picked = pickDigitAtPos(pos, rankShift);
-        digitsArr.push(picked.digit);
-        sourcesArr.push(picked.source);
+        const picked = pickDigitAtPos(pos as DigitPos, rankShift, rightDigit);
+        digitsArr[pos] = picked.digit;
+        sourcesArr[pos] = picked.source;
       }
 
       const cand = digitsArr as SixDigits;
@@ -544,7 +588,15 @@ function generateSingleSixDigits(params: {
       if (usedDigitKeys.has(key)) continue;
       if (!passesPensionFilter(cand, activeFilter)) continue;
 
-      const s = scoreDigitsWithSynergy(cand, evaluation.compositeScores, adjacentMatrix);
+      let s = scoreDigitsWithSynergy(cand, evaluation.compositeScores, adjacentMatrix);
+      if (totalCombos >= 2) {
+        // Bonus for orthogonal suffix diversity in final beam selection
+        const s1Count = usedSuffix1Counts[cand[5]] ?? 0;
+        s -= s1Count * 8;
+        if (usedSuffix2Keys.has(`${cand[4]}${cand[5]}`)) {
+          s -= 4;
+        }
+      }
       if (s > bestScore) {
         bestScore = s;
         bestDigits = cand;
@@ -679,6 +731,8 @@ export function generatePensionTickets(
 
   const tickets: GeneratedPensionTicket[] = [];
   const usedDigitKeys = new Set<string>();
+  const usedSuffix1Counts = new Int32Array(10);
+  const usedSuffix2Keys = new Set<string>();
   let globalComboIdx = 0;
 
   for (let sIdx = 0; sIdx < plan.slots.length; sIdx += 1) {
@@ -731,12 +785,17 @@ export function generatePensionTickets(
         adjacentMatrix,
         filter: activeFilter,
         usedDigitKeys,
+        usedSuffix1Counts,
+        usedSuffix2Keys,
+        totalCombos,
         samplingMode,
         rng,
         comboOffset: globalComboIdx,
       });
 
       usedDigitKeys.add(digits.join(''));
+      usedSuffix1Counts[digits[5]] += 1;
+      usedSuffix2Keys.add(`${digits[4]}${digits[5]}`);
 
       const { group, groups, groupSource } = chooseGroupForTicket(
         slot,

@@ -408,6 +408,7 @@ export function getDefaultP720UserState() {
       gapHazard: 25,
       emaMomentum: 15,
       markovSynergy: 15,
+      metaAdaptive: 0,
       personalCondenser: 10,
     },
     personalInput: normalizeP720PersonalInput(null),

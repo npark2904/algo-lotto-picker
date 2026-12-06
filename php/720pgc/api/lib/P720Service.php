@@ -440,6 +440,7 @@ function p720_default_user_state() {
             'gapHazard' => 25,
             'emaMomentum' => 15,
             'markovSynergy' => 15,
+            'metaAdaptive' => 0,
             'personalCondenser' => 10,
         ],
         'personalInput' => p720_normalize_personal_input(null),

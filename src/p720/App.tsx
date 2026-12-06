@@ -81,6 +81,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   gapHazard: 25,
   emaMomentum: 15,
   markovSynergy: 15,
+  metaAdaptive: 0,
   personalCondenser: 10,
 };
 
@@ -89,6 +90,7 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   gapHazard: true,
   emaMomentum: true,
   markovSynergy: true,
+  metaAdaptive: false,
   personalCondenser: true,
 };
 

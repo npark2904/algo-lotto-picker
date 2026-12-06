@@ -14,6 +14,7 @@ import { emaMomentumPredictor } from './emaMomentum';
 import { gapHazardPredictor } from './gapHazard';
 import { markovSynergyPredictor } from './markovSynergy';
 import { meanReversionPredictor } from './meanReversion';
+import { metaAdaptivePredictor } from './metaAdaptive';
 import { personalCondenserPredictor } from './personalCondenser';
 
 export const PREDICTOR_LIST: PensionPredictor[] = [
@@ -21,6 +22,7 @@ export const PREDICTOR_LIST: PensionPredictor[] = [
   gapHazardPredictor,
   emaMomentumPredictor,
   markovSynergyPredictor,
+  metaAdaptivePredictor,
   personalCondenserPredictor,
 ];
 
@@ -29,6 +31,7 @@ export const PREDICTOR_MAP: Record<PredictorId, PensionPredictor> = {
   gapHazard: gapHazardPredictor,
   emaMomentum: emaMomentumPredictor,
   markovSynergy: markovSynergyPredictor,
+  metaAdaptive: metaAdaptivePredictor,
   personalCondenser: personalCondenserPredictor,
 };
 
@@ -52,6 +55,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 0,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -59,6 +63,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: false,
+      metaAdaptive: false,
       personalCondenser: false,
     },
   },
@@ -72,6 +77,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 100,
       emaMomentum: 0,
       markovSynergy: 0,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -79,6 +85,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: false,
       markovSynergy: false,
+      metaAdaptive: false,
       personalCondenser: false,
     },
   },
@@ -92,6 +99,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 100,
       markovSynergy: 0,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -99,6 +107,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: true,
       markovSynergy: false,
+      metaAdaptive: false,
       personalCondenser: false,
     },
   },
@@ -112,6 +121,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 100,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -119,6 +129,29 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: true,
+      metaAdaptive: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-metaAdaptive',
+    label: 'AI 메타 적응형 단독',
+    description: '자리별 자기교정 메타 학습 + 교차 시차 + 끝자리 패턴 디코더(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      metaAdaptive: 100,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      metaAdaptive: true,
       personalCondenser: false,
     },
   },
@@ -132,6 +165,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 0,
+      metaAdaptive: 0,
       personalCondenser: 100,
     },
     enabled: {
@@ -139,6 +173,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: false,
+      metaAdaptive: false,
       personalCondenser: true,
     },
   },
@@ -152,6 +187,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 25,
       emaMomentum: 15,
       markovSynergy: 15,
+      metaAdaptive: 0,
       personalCondenser: 10,
     },
     enabled: {
@@ -159,7 +195,30 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      metaAdaptive: false,
       personalCondenser: true,
+    },
+  },
+  {
+    id: 'aiHybrid',
+    label: 'AI 메타 · 끝자리 집중',
+    description: 'AI 메타 적응형(45%) + 평균 수렴(20%) + 갭(15%) + 추세(10%) + 연관(10%)',
+    category: 'combo',
+    weights: {
+      meanReversion: 20,
+      gapHazard: 15,
+      emaMomentum: 10,
+      markovSynergy: 10,
+      metaAdaptive: 45,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      metaAdaptive: true,
+      personalCondenser: false,
     },
   },
   {
@@ -172,6 +231,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 25,
       emaMomentum: 5,
       markovSynergy: 10,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -179,6 +239,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      metaAdaptive: false,
       personalCondenser: false,
     },
   },
@@ -192,6 +253,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 20,
       emaMomentum: 10,
       markovSynergy: 10,
+      metaAdaptive: 0,
       personalCondenser: 25,
     },
     enabled: {
@@ -199,6 +261,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      metaAdaptive: false,
       personalCondenser: true,
     },
   },
@@ -212,6 +275,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 20,
       emaMomentum: 35,
       markovSynergy: 15,
+      metaAdaptive: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -219,6 +283,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      metaAdaptive: false,
       personalCondenser: false,
     },
   },

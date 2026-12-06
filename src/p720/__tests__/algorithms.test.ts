@@ -41,6 +41,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   gapHazard: 25,
   emaMomentum: 15,
   markovSynergy: 15,
+  metaAdaptive: 0,
   personalCondenser: 10,
 };
 
@@ -49,6 +50,7 @@ const ALL_ENABLED: PredictorEnabledMap = {
   gapHazard: true,
   emaMomentum: true,
   markovSynergy: true,
+  metaAdaptive: false,
   personalCondenser: true,
 };
 
@@ -222,5 +224,54 @@ describe('720PGC analytics, algorithms, and backtest', () => {
     expect(PREDICTOR_PRESETS.filter((p) => p.category === 'single')).toHaveLength(
       PREDICTOR_LIST.length,
     );
+  });
+
+  it('evaluates metaAdaptive predictor and covers orthogonal suffix digits across multi-combos', () => {
+    const conv = analyzeConvergence(draws, false, 2.5);
+    const aiPreset = PREDICTOR_PRESETS.find((p) => p.id === 'aiHybrid');
+    expect(aiPreset).toBeDefined();
+
+    const evaluation = evaluateComposite(
+      {
+        allDraws: draws,
+        filteredDraws: draws.slice(-52),
+        includeBonus: false,
+        convergence: conv,
+        personalInput: DEFAULT_PERSONAL_INPUT,
+        personalLuck: null,
+        params: {
+          tolerancePct: 2.5,
+          convergenceWindowOverride: null,
+          emaHalfLife: 16,
+          markovBlend: 0.7,
+        },
+      },
+      aiPreset!.weights,
+      aiPreset!.enabled,
+    );
+
+    const metaRes = evaluation.results.metaAdaptive;
+    expect(metaRes).toBeDefined();
+    for (const pos of DIGIT_POSITIONS) {
+      const vals = Object.values(metaRes.scores.digits[pos]);
+      expect(vals).toHaveLength(10);
+      expect(vals.every((v) => Number.isFinite(v) && v >= 0 && v <= 100)).toBe(true);
+    }
+
+    const multiTickets = generatePensionTickets(
+      evaluation,
+      DEFAULT_PERSONAL_INPUT,
+      DEFAULT_PENSION_FILTER,
+      {
+        samplingMode: 'top',
+        drawsForSynergy: draws,
+        purchasePlan: {
+          slots: [{ id: 's1', mode: 'allGroupsSet', count: 5 }],
+        },
+      },
+    );
+    expect(multiTickets).toHaveLength(5);
+    const suffix1Set = new Set(multiTickets.map((t) => t.digits[5]));
+    expect(suffix1Set.size).toBe(5);
   });
 });
