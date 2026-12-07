@@ -169,4 +169,72 @@ describe('Lotto Ratio Optimizer (5% Step)', () => {
       expect(output.message).toContain('줄여주세요');
     }
   });
+
+  it('starts without blocking when maxDurationMs is omitted and returns partial conclusion on mid-search abort', async () => {
+    let abortFlag = false;
+    const output = await optimizeLottoRatiosAsync(
+      {
+        allDraws: draws,
+        testRoundCount: 5,
+        gamesPerRound: 5,
+        includeBonus: false,
+        params: DEFAULT_PARAMS,
+        filter: DEFAULT_COMBINATION_FILTER,
+        selectedPredictorIds: ['meanReversion', 'gapHazard', 'emaMomentum'],
+      },
+      (p) => {
+        if (p.phase === 'search' && (p.evaluatedCount ?? 0) >= 15) {
+          abortFlag = true;
+        }
+      },
+      () => abortFlag,
+    );
+
+    expect(output.status).toBe('completed');
+    if (output.status !== 'completed') return;
+    expect(output.abortedEarly).toBe(true);
+    expect(output.evaluatedCount).toBeGreaterThanOrEqual(1);
+    expect(output.evaluatedCount).toBeLessThan(231);
+    expect(output.topResults.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('switches automatically to zoom_grid when all 6 predictors (including hurstSpectral + personalCondenser) are active', async () => {
+    const output = await optimizeLottoRatiosAsync({
+      allDraws: draws,
+      testRoundCount: 3,
+      gamesPerRound: 5,
+      includeBonus: false,
+      periodPreset: '1y',
+      params: DEFAULT_PARAMS,
+      filter: DEFAULT_COMBINATION_FILTER,
+      personalInput: {
+        enabled: true,
+        groupA: [3, 11, 18, 25, 34, 42],
+        groupB: [5, 14, 29, 38],
+        excluded: [],
+        pickMinA: 1,
+        pickMaxA: 2,
+        pickMinB: 1,
+        pickMaxB: 2,
+        condensedLines: 3,
+        hedgeLines: 2,
+      },
+      selectedPredictorIds: [
+        'meanReversion',
+        'gapHazard',
+        'emaMomentum',
+        'markovSynergy',
+        'hurstSpectral',
+        'personalCondenser',
+      ],
+      skipTimeGuard: true,
+    });
+
+    expect(output.status).toBe('completed');
+    if (output.status !== 'completed') return;
+    expect(output.mode).toBe('zoom_grid');
+    // C(20 + 6 - 1, 5) = 53,130 theoretical 5%-step combinations
+    expect(output.totalTheoreticalCombos).toBe(53130);
+    expect(output.topResults.length).toBeGreaterThanOrEqual(1);
+  });
 });

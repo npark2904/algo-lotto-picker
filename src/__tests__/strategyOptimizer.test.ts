@@ -12,6 +12,7 @@ import {
 } from '../analytics/strategyOptimizer';
 import type { LottoDraw, PredictorEnabledMap, PredictorWeights, PurchasePlan } from '../types/lotto';
 import { DEFAULT_COMBINATION_FILTER } from '../utils/combinatorics';
+import { PauseAwareEtaTracker, formatDurationCompact } from '../utils/optimizerTiming';
 
 const BALANCED = PREDICTOR_PRESETS.find((p) => p.id === 'balanced')!;
 const DEFAULT_WEIGHTS: PredictorWeights = BALANCED.weights;
@@ -20,6 +21,7 @@ const ALL_ENABLED: PredictorEnabledMap = {
   gapHazard: true,
   emaMomentum: true,
   markovSynergy: true,
+  hurstSpectral: false,
   personalCondenser: true,
 };
 
@@ -342,5 +344,58 @@ describe('Lotto Strategy Optimizer', () => {
     expect(stripped.weights.personalCondenser).toBe(0);
     expect(Array.isArray(noticesData)).toBe(true);
     expect(noticesData).toHaveLength(0);
+  });
+
+  it('excludes long sleep gaps in PauseAwareEtaTracker and formats durations cleanly', () => {
+    const tracker = new PauseAwareEtaTracker(2500);
+    // Simulate active work then a 3-minute mobile screen-off pause
+    const base = performance.now();
+    // Force internal lastTickAt alignment by calling startPhase(base)
+    tracker.startPhase(base);
+    tracker.tick(base + 500);
+    tracker.tick(base + 500 + 180_000); // 3 min pause -> ignored
+    tracker.tick(base + 500 + 180_000 + 500); // another 500ms active
+    expect(tracker.getElapsedMs()).toBeCloseTo(1000, -1);
+    const rem = tracker.estimatePhaseRemainingMs(5, 15, 2, 200);
+    expect(rem).toBeCloseTo(2000, -1);
+    expect(formatDurationCompact(45_000)).toBe('45초');
+    expect(formatDurationCompact(125_000)).toBe('2분 5초');
+  });
+
+  it('returns partial conclusion on mid-search abort in strategy optimizer', async () => {
+    const plan: PurchasePlan = {
+      slips: [
+        { id: 's1', rows: ['A'], allowSameNumbersWithOtherSets: false },
+        { id: 's2', rows: ['A'], allowSameNumbersWithOtherSets: false },
+        { id: 's3', rows: ['A'], allowSameNumbersWithOtherSets: false },
+      ],
+    };
+    let abortFlag = false;
+    const output = await optimizeLottoStrategiesAsync(
+      {
+        allDraws: draws,
+        testRoundCount: 5,
+        includeBonus: false,
+        weights: DEFAULT_WEIGHTS,
+        enabledMap: ALL_ENABLED,
+        params: DEFAULT_PARAMS,
+        filter: DEFAULT_COMBINATION_FILTER,
+        purchasePlan: plan,
+        candidatePresetIds: ['balanced', 'convergence', 'hotCold', 'gapOnly'],
+      },
+      (p) => {
+        if (p.phase === 'search' && (p.evaluatedCount ?? 0) >= 8) {
+          abortFlag = true;
+        }
+      },
+      () => abortFlag,
+    );
+
+    expect(output.status).toBe('completed');
+    if (output.status !== 'completed') return;
+    expect(output.abortedEarly).toBe(true);
+    expect(output.evaluatedCount).toBeGreaterThanOrEqual(1);
+    expect(output.evaluatedCount).toBeLessThan(64);
+    expect(output.topResults.length).toBeGreaterThanOrEqual(1);
   });
 });

@@ -71,6 +71,7 @@ export type PredictorId =
   | 'gapHazard'
   | 'emaMomentum'
   | 'markovSynergy'
+  | 'hurstSpectral'
   | 'personalCondenser';
 
 export type PredictorWeights = Record<PredictorId, number>;

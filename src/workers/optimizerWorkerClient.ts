@@ -88,7 +88,7 @@ function runInWorkerOrFallback<T extends TaskName>(
             cleanup();
             resolve({ status: 'aborted' } as TaskResultMap[T]['output']);
           }
-        }, 250);
+        }, 15_000);
       }
     }, 80);
 

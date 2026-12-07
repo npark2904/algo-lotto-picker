@@ -45,12 +45,18 @@ self.onmessage = async (event: MessageEvent<OptimizerWorkerRequest>) => {
 
   aborted = false;
   let lastProgressSentAt = 0;
+  let lastPhase: string | null = null;
 
   const onProgress = (progress: WorkerProgress) => {
     const now = performance.now();
-    if (now - lastProgressSentAt < 45 && progress.percent < 100) {
+    if (
+      progress.phase === lastPhase &&
+      now - lastProgressSentAt < 45 &&
+      progress.percent < 100
+    ) {
       return;
     }
+    lastPhase = progress.phase;
     lastProgressSentAt = now;
     self.postMessage({ type: 'progress', progress });
   };

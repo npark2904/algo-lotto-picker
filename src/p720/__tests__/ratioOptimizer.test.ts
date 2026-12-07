@@ -182,4 +182,33 @@ describe('P720 Ratio Optimizer (5% Step)', () => {
       expect(output.message).toContain('줄여주세요');
     }
   });
+
+  it('returns partial conclusion on mid-search abort when maxDurationMs is omitted', async () => {
+    let abortFlag = false;
+    const output = await optimizeP720RatiosAsync(
+      {
+        allDraws: draws,
+        testRoundCount: 4,
+        combosPerRound: 2,
+        unitMode: 'allGroupsSet',
+        includeBonus: false,
+        params: DEFAULT_PARAMS,
+        filter: DEFAULT_PENSION_FILTER,
+        selectedPredictorIds: ['meanReversion', 'gapHazard', 'emaMomentum'],
+      },
+      (p) => {
+        if (p.phase === 'search' && (p.evaluatedCount ?? 0) >= 10) {
+          abortFlag = true;
+        }
+      },
+      () => abortFlag,
+    );
+
+    expect(output.status).toBe('completed');
+    if (output.status !== 'completed') return;
+    expect(output.abortedEarly).toBe(true);
+    expect(output.evaluatedCount).toBeGreaterThanOrEqual(1);
+    expect(output.evaluatedCount).toBeLessThan(231);
+    expect(output.topResults.length).toBeGreaterThanOrEqual(1);
+  });
 });

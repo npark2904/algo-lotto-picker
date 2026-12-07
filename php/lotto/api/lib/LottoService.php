@@ -580,6 +580,7 @@ function lotto_default_user_state() {
             'gapHazard' => 25,
             'emaMomentum' => 15,
             'markovSynergy' => 15,
+            'hurstSpectral' => 0,
             'personalCondenser' => 10,
         ],
         'personalInput' => lotto_normalize_personal_input(null),

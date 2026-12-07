@@ -9,6 +9,7 @@ import type {
 } from '../types/lotto';
 import { emaMomentumPredictor } from './emaMomentum';
 import { gapHazardPredictor } from './gapHazard';
+import { hurstSpectralPredictor } from './hurstSpectral';
 import { markovSynergyPredictor } from './markovSynergy';
 import { meanReversionPredictor } from './meanReversion';
 import { personalCondenserPredictor } from './personalCondenser';
@@ -22,6 +23,7 @@ export const PREDICTOR_LIST: LottoPredictor[] = [
   gapHazardPredictor,
   emaMomentumPredictor,
   markovSynergyPredictor,
+  hurstSpectralPredictor,
   personalCondenserPredictor,
 ];
 
@@ -30,6 +32,7 @@ export const PREDICTOR_MAP: Record<PredictorId, LottoPredictor> = {
   gapHazard: gapHazardPredictor,
   emaMomentum: emaMomentumPredictor,
   markovSynergy: markovSynergyPredictor,
+  hurstSpectral: hurstSpectralPredictor,
   personalCondenser: personalCondenserPredictor,
 };
 
@@ -53,6 +56,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 0,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -60,6 +64,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: false,
+      hurstSpectral: false,
       personalCondenser: false,
     },
   },
@@ -73,6 +78,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 100,
       emaMomentum: 0,
       markovSynergy: 0,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -80,6 +86,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: false,
       markovSynergy: false,
+      hurstSpectral: false,
       personalCondenser: false,
     },
   },
@@ -93,6 +100,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 100,
       markovSynergy: 0,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -100,6 +108,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: true,
       markovSynergy: false,
+      hurstSpectral: false,
       personalCondenser: false,
     },
   },
@@ -113,6 +122,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 100,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -120,6 +130,29 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: true,
+      hurstSpectral: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-hurstSpectral',
+    label: 'AI 변곡점·공명 단독',
+    description: 'AI 흐름 전환·복합 공명 분석 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      hurstSpectral: 100,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      hurstSpectral: true,
       personalCondenser: false,
     },
   },
@@ -133,6 +166,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 0,
       emaMomentum: 0,
       markovSynergy: 0,
+      hurstSpectral: 0,
       personalCondenser: 100,
     },
     enabled: {
@@ -140,6 +174,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: false,
       emaMomentum: false,
       markovSynergy: false,
+      hurstSpectral: false,
       personalCondenser: true,
     },
   },
@@ -153,6 +188,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 25,
       emaMomentum: 15,
       markovSynergy: 15,
+      hurstSpectral: 0,
       personalCondenser: 10,
     },
     enabled: {
@@ -160,7 +196,30 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      hurstSpectral: false,
       personalCondenser: true,
+    },
+  },
+  {
+    id: 'aiResonance',
+    label: 'AI 공명 · 수렴 복합',
+    description: 'AI 변곡점·공명(50%) + 평균 수렴(25%) + 오래 안 나온 번호(10%) + 연관 번호(10%) + 최근 추세(5%)',
+    category: 'combo',
+    weights: {
+      meanReversion: 25,
+      gapHazard: 10,
+      emaMomentum: 5,
+      markovSynergy: 10,
+      hurstSpectral: 50,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: true,
+      gapHazard: true,
+      emaMomentum: true,
+      markovSynergy: true,
+      hurstSpectral: true,
+      personalCondenser: false,
     },
   },
   {
@@ -172,6 +231,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 25,
       emaMomentum: 5,
       markovSynergy: 10,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -179,6 +239,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      hurstSpectral: false,
       personalCondenser: false,
     },
   },
@@ -191,6 +252,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 20,
       emaMomentum: 10,
       markovSynergy: 10,
+      hurstSpectral: 0,
       personalCondenser: 25,
     },
     enabled: {
@@ -198,6 +260,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      hurstSpectral: false,
       personalCondenser: true,
     },
   },
@@ -210,6 +273,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: 20,
       emaMomentum: 35,
       markovSynergy: 15,
+      hurstSpectral: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -217,6 +281,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       gapHazard: true,
       emaMomentum: true,
       markovSynergy: true,
+      hurstSpectral: false,
       personalCondenser: false,
     },
   },

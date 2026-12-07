@@ -125,6 +125,7 @@ const PREDICTOR_IDS: readonly PredictorId[] = [
   'gapHazard',
   'emaMomentum',
   'markovSynergy',
+  'hurstSpectral',
   'personalCondenser',
 ] as const;
 

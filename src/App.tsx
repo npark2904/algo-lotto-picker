@@ -101,6 +101,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   gapHazard: 25,
   emaMomentum: 15,
   markovSynergy: 15,
+  hurstSpectral: 0,
   personalCondenser: 10,
 };
 
@@ -109,6 +110,7 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   gapHazard: true,
   emaMomentum: true,
   markovSynergy: true,
+  hurstSpectral: false,
   personalCondenser: true,
 };
 
@@ -676,6 +678,7 @@ export const App: React.FC = () => {
             ['gapHazard', '갭'],
             ['emaMomentum', '모멘텀'],
             ['markovSynergy', '연관'],
+            ['hurstSpectral', '변곡공명'],
             ['personalCondenser', '불운역전'],
           ] as const
         )

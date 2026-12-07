@@ -537,6 +537,7 @@ export function getDefaultUserState() {
       gapHazard: 25,
       emaMomentum: 15,
       markovSynergy: 15,
+      hurstSpectral: 0,
       personalCondenser: 10,
     },
     personalInput: normalizePersonalInput(null),

@@ -50,6 +50,7 @@ import {
 import { analyzeConvergence } from './convergence';
 import { filterDrawsByPeriod } from './frequency';
 import { analyzePersonalLuck } from './personalLuck';
+import { PauseAwareEtaTracker } from '../../utils/optimizerTiming';
 
 export type OptimizerPhase = 'benchmark' | 'precompute' | 'search' | 'validate';
 
@@ -59,6 +60,9 @@ export interface P720OptimizerProgress {
   done: number;
   total: number;
   detail: string;
+  elapsedMs?: number;
+  estimatedRemainingMs?: number;
+  evaluatedCount?: number;
 }
 
 export interface P720CandidatePreset {
@@ -128,6 +132,7 @@ export type P720OptimizerOutput =
       totalPermutations: number;
       avgBaseHits: number;
       elapsedMs: number;
+      abortedEarly?: boolean;
       topResults: P720OptimizedComboResult[];
     }
   | {
@@ -141,7 +146,7 @@ export type P720OptimizerOutput =
     };
 
 const EXHAUSTIVE_LIMIT = 25_000;
-const DEFAULT_MAX_DURATION_MS = 60_000;
+const DEFAULT_LOCAL_REFINEMENT_CAP_MS = 45_000;
 const YIELD_SLICE_MS = 10;
 
 function yieldToMain(): Promise<void> {
@@ -262,9 +267,12 @@ export async function optimizeP720StrategiesAsync(
   onProgress?: (p: P720OptimizerProgress) => void,
   shouldAbort?: () => boolean,
 ): Promise<P720OptimizerOutput> {
-  const startTime = performance.now();
+  const eta = new PauseAwareEtaTracker();
   const lastYield = { t: performance.now() };
-  const maxDurationMs = opts.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
+  const explicitMaxDurationMs =
+    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
+      ? opts.maxDurationMs
+      : undefined;
   const normPersonal = normalizePersonalInput(opts.personalInput ?? DEFAULT_PERSONAL_INPUT);
   const hasUserPicks = normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
   let presets = buildP720CandidatePresets(opts.customPresets, opts.candidatePresetIds);
@@ -586,20 +594,21 @@ export async function optimizeP720StrategiesAsync(
     };
   };
 
-  // Phase 1: Micro-benchmark
-  onProgress?.({
-    phase: 'benchmark',
-    percent: 2,
-    done: 0,
-    total: 1,
-    detail: '기기 연산 속도 측정 중...',
-  });
-  const benchT0 = performance.now();
-  precomputeRound(0);
-  const benchPreMs = Math.max(0.5, performance.now() - benchT0);
+  // Phase 1: Micro-benchmark only when an explicit maxDurationMs limit is enforced
+  eta.startPhase();
+  if (explicitMaxDurationMs !== undefined && !opts.skipTimeGuard) {
+    onProgress?.({
+      phase: 'benchmark',
+      percent: 2,
+      done: 0,
+      total: 1,
+      detail: '기기 연산 속도 측정 중...',
+      elapsedMs: eta.getElapsedMs(),
+    });
+    const benchT0 = performance.now();
+    precomputeRound(0);
+    const benchPreMs = Math.max(0.5, performance.now() - benchT0);
 
-  if (!opts.skipTimeGuard) {
-    // Measure 1 candidate simulation on round 0
     const simT0 = performance.now();
     const pr0 = precomputedRounds[0];
     const tmpRng = createSeededRand(12345);
@@ -639,7 +648,7 @@ export async function optimizeP720StrategiesAsync(
     const estValidateMs = Math.min(10, totalPermutations) * (benchPreMs + benchSimOneRoundMs * testedRounds);
     const estimatedTotalMs = estPrecomputeMs + estSearchMs + estValidateMs;
 
-    if (estimatedTotalMs > maxDurationMs) {
+    if (estimatedTotalMs > explicitMaxDurationMs) {
       const estimatedSeconds = Math.ceil(estimatedTotalMs / 1000);
       return {
         status: 'timeout_predicted',
@@ -648,12 +657,24 @@ export async function optimizeP720StrategiesAsync(
         message: `현재 설정 기준 예상 소요 시간이 약 ${estimatedSeconds}초(1분 초과)입니다. 검증 회차, 구매 묶음 수, 또는 탐색에 포함할 프리셋 수를 줄여주세요.`,
       };
     }
+  } else {
+    precomputeRound(0);
   }
 
   // Phase 2: Precompute remaining rounds
+  eta.startPhase();
+  onProgress?.({
+    phase: 'precompute',
+    percent: 5,
+    done: 1,
+    total: testedRounds,
+    detail: `회차별 알고리즘 점수 사전 계산 중 (1/${testedRounds}회차)`,
+    elapsedMs: eta.getElapsedMs(),
+  });
   for (let rIdx = 1; rIdx < testedRounds; rIdx += 1) {
     if (shouldAbort?.()) return { status: 'aborted' };
     precomputeRound(rIdx);
+    eta.tick();
     const pct = 5 + Math.round(((rIdx + 1) / testedRounds) * 30);
     onProgress?.({
       phase: 'precompute',
@@ -661,21 +682,33 @@ export async function optimizeP720StrategiesAsync(
       done: rIdx + 1,
       total: testedRounds,
       detail: `회차별 알고리즘 점수 사전 계산 중 (${rIdx + 1}/${testedRounds}회차)`,
+      elapsedMs: eta.getElapsedMs(),
+      estimatedRemainingMs: eta.estimatePhaseRemainingMs(rIdx, testedRounds - 1, 2, 250),
     });
     await maybeYield(lastYield);
+    eta.tick();
   }
 
   // Phase 3: Search
   const collected: P720RawMetrics[] = [];
   let evaluatedCount = 0;
+  let abortedEarly = false;
 
   if (mode === 'independent') {
+    eta.startPhase();
     const bestPerSlot: number[] = [];
     for (let sIdx = 0; sIdx < S; sIdx += 1) {
+      if (shouldAbort?.()) {
+        abortedEarly = true;
+        break;
+      }
       const sc = slotConstraints[sIdx];
       const slotCands: P720RawMetrics[] = [];
       for (let pIdx = 0; pIdx < P; pIdx += 1) {
-        if (shouldAbort?.()) return { status: 'aborted' };
+        if (shouldAbort?.()) {
+          abortedEarly = true;
+          break;
+        }
         // Evaluate slot sIdx independently
         let rank1 = 0;
         let rank2 = 0;
@@ -779,20 +812,42 @@ export async function optimizeP720StrategiesAsync(
           totalPrize,
         });
         evaluatedCount += 1;
+        eta.tick();
       }
-      const { ranked } = rankP720OptimizerCandidates(slotCands);
-      bestPerSlot.push(ranked[0]?.presetIdxs[0] ?? 0);
+      if (slotCands.length > 0) {
+        const { ranked } = rankP720OptimizerCandidates(slotCands);
+        bestPerSlot.push(ranked[0]?.presetIdxs[0] ?? 0);
+      } else {
+        bestPerSlot.push(0);
+      }
+      onProgress?.({
+        phase: 'search',
+        percent: 35 + Math.round(((sIdx + 1) / S) * 53),
+        done: sIdx + 1,
+        total: S,
+        detail: `묶음별 독립 최적 전략 탐색 중 (${sIdx + 1}/${S}번 묶음)`,
+        elapsedMs: eta.getElapsedMs(),
+        estimatedRemainingMs: eta.estimatePhaseRemainingMs(sIdx + 1, S, 1, 250),
+        evaluatedCount,
+      });
+      if (abortedEarly) break;
     }
+    while (bestPerSlot.length < S) bestPerSlot.push(0);
     collected.push(evaluateSlotSequence(bestPerSlot));
   } else if (mode === 'exhaustive') {
     const cur = new Array<number>(S).fill(0);
     const total = Math.round(totalPermutations);
     let done = false;
+    eta.startPhase();
 
     while (!done) {
-      if (shouldAbort?.()) return { status: 'aborted' };
+      if (shouldAbort?.()) {
+        abortedEarly = true;
+        break;
+      }
       collected.push(evaluateSlotSequence(cur));
       evaluatedCount += 1;
+      eta.tick();
 
       if (performance.now() - lastYield.t >= YIELD_SLICE_MS || evaluatedCount === total) {
         const pct = 35 + Math.round((evaluatedCount / total) * 52);
@@ -802,8 +857,12 @@ export async function optimizeP720StrategiesAsync(
           done: evaluatedCount,
           total,
           detail: `전체 조합 완전 탐색 중 (${evaluatedCount.toLocaleString()}/${total.toLocaleString()})`,
+          elapsedMs: eta.getElapsedMs(),
+          estimatedRemainingMs: eta.estimatePhaseRemainingMs(evaluatedCount, total, 5, 350),
+          evaluatedCount,
         });
         await yieldToMain();
+        eta.tick();
         lastYield.t = performance.now();
       }
 
@@ -820,26 +879,42 @@ export async function optimizeP720StrategiesAsync(
     // Large-scale: Pareto + Preset Quota Beam Search + Multi-start Pair 2-opt & Swap
     const BEAM_WIDTH = 180;
     let beam: { idxs: number[]; metrics: P720RawMetrics }[] = [];
+    eta.startPhase();
 
     for (let p = 0; p < P; p += 1) {
-      if (shouldAbort?.()) return { status: 'aborted' };
+      if (shouldAbort?.()) {
+        abortedEarly = true;
+        break;
+      }
       const prefix = [p];
       beam.push({ idxs: prefix, metrics: evaluateSlotSequence(prefix, 1) });
       evaluatedCount += 1;
+      eta.tick();
     }
 
-    for (let s = 1; s < S; s += 1) {
+    const bestSinglePreset =
+      beam.length > 0
+        ? (rankP720OptimizerCandidates(beam.map((b) => b.metrics)).ranked[0]?.presetIdxs[0] ?? 0)
+        : 0;
+
+    for (let s = 1; s < S && !abortedEarly; s += 1) {
       const expanded: { idxs: number[]; metrics: P720RawMetrics }[] = [];
       for (let b = 0; b < beam.length; b += 1) {
         const baseIdxs = beam[b].idxs;
         for (let p = 0; p < P; p += 1) {
-          if (shouldAbort?.()) return { status: 'aborted' };
+          if (shouldAbort?.()) {
+            abortedEarly = true;
+            break;
+          }
           const nextIdxs = [...baseIdxs, p];
           expanded.push({ idxs: nextIdxs, metrics: evaluateSlotSequence(nextIdxs, s + 1) });
           evaluatedCount += 1;
+          eta.tick();
           await maybeYield(lastYield);
         }
+        if (abortedEarly) break;
       }
+      if (expanded.length === 0) break;
 
       const { ranked } = rankP720OptimizerCandidates(expanded.map((e) => e.metrics));
       const nextBeamMap = new Map<string, { idxs: number[]; metrics: P720RawMetrics }>();
@@ -895,6 +970,7 @@ export async function optimizeP720StrategiesAsync(
       }
 
       beam = Array.from(nextBeamMap.values());
+      eta.tick();
       const pct = 35 + Math.round(((s + 1) / S) * 35);
       onProgress?.({
         phase: 'search',
@@ -902,88 +978,135 @@ export async function optimizeP720StrategiesAsync(
         done: s + 1,
         total: S,
         detail: `파레토·쿼터 빔 서치 진행 중 (${s + 1}/${S}번 묶음)`,
+        elapsedMs: eta.getElapsedMs(),
+        estimatedRemainingMs: eta.estimatePhaseRemainingMs(s, Math.max(1, S - 1), 1, 250),
+        evaluatedCount,
       });
       await yieldToMain();
+      eta.tick();
     }
 
     const seenFull = new Map<string, P720RawMetrics>();
     for (const item of beam) {
-      seenFull.set(item.idxs.join(','), item.metrics);
-    }
-
-    const { ranked: initialRanked } = rankP720OptimizerCandidates(Array.from(seenFull.values()));
-    const seeds: number[][] = initialRanked.slice(0, 4).map((r) => [...r.presetIdxs]);
-    for (let rSeed = 0; rSeed < 3; rSeed += 1) {
-      seeds.push(Array.from({ length: S }, (_, idx) => (rSeed * 5 + idx * 3) % P));
-    }
-
-    const localBudgetMs = Math.max(2000, maxDurationMs - (performance.now() - startTime) - 4000);
-    const localStart = performance.now();
-
-    for (let sIdx = 0; sIdx < seeds.length; sIdx += 1) {
-      if (shouldAbort?.()) return { status: 'aborted' };
-      if (performance.now() - localStart > localBudgetMs) break;
-
-      let curIdxs = [...seeds[sIdx]];
-      if (!seenFull.has(curIdxs.join(','))) {
-        seenFull.set(curIdxs.join(','), evaluateSlotSequence(curIdxs));
-        evaluatedCount += 1;
-      }
-
-      // Swap two slots' strategies
-      for (let i = 0; i < S; i += 1) {
-        for (let j = i + 1; j < S; j += 1) {
-          if (shouldAbort?.()) return { status: 'aborted' };
-          if (curIdxs[i] === curIdxs[j]) continue;
-          if (performance.now() - localStart > localBudgetMs) break;
-          const cand = [...curIdxs];
-          [cand[i], cand[j]] = [cand[j], cand[i]];
-          const key = cand.join(',');
-          if (!seenFull.has(key)) {
-            seenFull.set(key, evaluateSlotSequence(cand));
-            evaluatedCount += 1;
-          }
-          await maybeYield(lastYield);
+      if (item.idxs.length === S) {
+        seenFull.set(item.idxs.join(','), item.metrics);
+      } else if (abortedEarly) {
+        const padded = [...item.idxs];
+        while (padded.length < S) padded.push(bestSinglePreset);
+        const key = padded.join(',');
+        if (!seenFull.has(key) && seenFull.size < 10) {
+          seenFull.set(key, evaluateSlotSequence(padded));
+          evaluatedCount += 1;
         }
       }
+    }
 
-      // Sampled Pair 2-opt
-      for (let i = 0; i < S; i += 1) {
-        const j = (i + 1) % S;
-        if (i === j) continue;
-        const stepP = Math.max(1, Math.floor(P / 4));
-        for (let pi = 0; pi < P; pi += stepP) {
-          for (let pj = 0; pj < P; pj += stepP) {
-            if (shouldAbort?.()) return { status: 'aborted' };
+    if (!abortedEarly) {
+      const { ranked: initialRanked } = rankP720OptimizerCandidates(Array.from(seenFull.values()));
+      const seeds: number[][] = initialRanked.slice(0, 4).map((r) => [...r.presetIdxs]);
+      for (let rSeed = 0; rSeed < 3; rSeed += 1) {
+        seeds.push(Array.from({ length: S }, (_, idx) => (rSeed * 5 + idx * 3) % P));
+      }
+
+      const localBudgetMs =
+        explicitMaxDurationMs !== undefined
+          ? Math.max(2000, explicitMaxDurationMs - eta.getElapsedMs() - 4000)
+          : DEFAULT_LOCAL_REFINEMENT_CAP_MS;
+      const localStart = performance.now();
+      eta.startPhase();
+
+      for (let sIdx = 0; sIdx < seeds.length; sIdx += 1) {
+        if (shouldAbort?.()) {
+          abortedEarly = true;
+          break;
+        }
+        if (performance.now() - localStart > localBudgetMs) break;
+
+        let curIdxs = [...seeds[sIdx]];
+        if (!seenFull.has(curIdxs.join(','))) {
+          seenFull.set(curIdxs.join(','), evaluateSlotSequence(curIdxs));
+          evaluatedCount += 1;
+          eta.tick();
+        }
+
+        // Swap two slots' strategies
+        for (let i = 0; i < S; i += 1) {
+          for (let j = i + 1; j < S; j += 1) {
+            if (shouldAbort?.()) {
+              abortedEarly = true;
+              break;
+            }
+            if (curIdxs[i] === curIdxs[j]) continue;
             if (performance.now() - localStart > localBudgetMs) break;
             const cand = [...curIdxs];
-            cand[i] = pi;
-            cand[j] = pj;
+            [cand[i], cand[j]] = [cand[j], cand[i]];
             const key = cand.join(',');
             if (!seenFull.has(key)) {
               seenFull.set(key, evaluateSlotSequence(cand));
               evaluatedCount += 1;
+              eta.tick();
             }
             await maybeYield(lastYield);
           }
+          if (abortedEarly) break;
         }
-      }
+        if (abortedEarly) break;
 
-      onProgress?.({
-        phase: 'search',
-        percent: 70 + Math.round(((sIdx + 1) / seeds.length) * 18),
-        done: sIdx + 1,
-        total: seeds.length,
-        detail: `다중 시작점 짝 교체 및 순서 최적화 중 (${sIdx + 1}/${seeds.length})`,
-      });
-      await yieldToMain();
+        // Sampled Pair 2-opt
+        for (let i = 0; i < S; i += 1) {
+          const j = (i + 1) % S;
+          if (i === j) continue;
+          const stepP = Math.max(1, Math.floor(P / 4));
+          for (let pi = 0; pi < P; pi += stepP) {
+            for (let pj = 0; pj < P; pj += stepP) {
+              if (shouldAbort?.()) {
+                abortedEarly = true;
+                break;
+              }
+              if (performance.now() - localStart > localBudgetMs) break;
+              const cand = [...curIdxs];
+              cand[i] = pi;
+              cand[j] = pj;
+              const key = cand.join(',');
+              if (!seenFull.has(key)) {
+                seenFull.set(key, evaluateSlotSequence(cand));
+                evaluatedCount += 1;
+                eta.tick();
+              }
+              await maybeYield(lastYield);
+            }
+            if (abortedEarly) break;
+          }
+          if (abortedEarly) break;
+        }
+        if (abortedEarly) break;
+
+        eta.tick();
+        onProgress?.({
+          phase: 'search',
+          percent: 70 + Math.round(((sIdx + 1) / seeds.length) * 18),
+          done: sIdx + 1,
+          total: seeds.length,
+          detail: `다중 시작점 짝 교체 및 순서 최적화 중 (${sIdx + 1}/${seeds.length})`,
+          elapsedMs: eta.getElapsedMs(),
+          estimatedRemainingMs: eta.estimatePhaseRemainingMs(sIdx + 1, seeds.length, 1, 250),
+          evaluatedCount,
+        });
+        await yieldToMain();
+        eta.tick();
+      }
     }
 
     collected.push(...seenFull.values());
   }
 
-  // Phase 4: Cross-validate Top 10 candidates with actual runWalkForwardBacktest (0% error)
+  if (collected.length === 0) {
+    return { status: 'aborted' };
+  }
+
+  // Phase 4: Cross-validate Top candidates with actual runWalkForwardBacktest (0% error)
   const { ranked: searchRanked, avgBaseHits } = rankP720OptimizerCandidates(collected);
+  const validateLimit = abortedEarly ? 3 : 10;
   const uniqueTop: P720ScoredCandidate[] = [];
   const seenKeys = new Set<string>();
   for (const item of searchRanked) {
@@ -991,7 +1114,7 @@ export async function optimizeP720StrategiesAsync(
     if (!seenKeys.has(key)) {
       seenKeys.add(key);
       uniqueTop.push(item);
-      if (uniqueTop.length >= 10) break;
+      if (uniqueTop.length >= validateLimit) break;
     }
   }
 
@@ -1002,8 +1125,24 @@ export async function optimizeP720StrategiesAsync(
     presetLabels: string[];
   }[] = [];
 
+  eta.startPhase();
+  if (abortedEarly) {
+    onProgress?.({
+      phase: 'validate',
+      percent: 88,
+      done: 0,
+      total: uniqueTop.length,
+      detail: `중단 요청됨 · 지금까지 탐색한 상위 ${uniqueTop.length}개 교차 검증 중...`,
+      elapsedMs: eta.getElapsedMs(),
+      evaluatedCount,
+    });
+  }
+
   for (let i = 0; i < uniqueTop.length; i += 1) {
-    if (shouldAbort?.()) return { status: 'aborted' };
+    if (!abortedEarly && shouldAbort?.()) {
+      abortedEarly = true;
+      if (validatedRaw.length > 0) break;
+    }
     const cand = uniqueTop[i];
     const presetIds = cand.presetIdxs.map((idx) => presets[idx].id);
     const presetLabels = cand.presetIdxs.map((idx) => presets[idx].label);
@@ -1033,20 +1172,33 @@ export async function optimizeP720StrategiesAsync(
         customPresets: opts.customPresets,
       },
       undefined,
-      shouldAbort,
+      abortedEarly ? undefined : shouldAbort,
     );
-    if (!btResult || shouldAbort?.()) return { status: 'aborted' };
+    if (!btResult) {
+      if (validatedRaw.length > 0) {
+        abortedEarly = true;
+        break;
+      }
+      return { status: 'aborted' };
+    }
 
     validatedRaw.push({ cand, btResult, presetIds, presetLabels });
+    eta.tick();
 
     onProgress?.({
       phase: 'validate',
       percent: 88 + Math.round(((i + 1) / uniqueTop.length) * 12),
       done: i + 1,
       total: uniqueTop.length,
-      detail: `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${uniqueTop.length})`,
+      detail: abortedEarly
+        ? `중단 후 현재까지 상위 결과 검증 중 (${i + 1}/${uniqueTop.length})`
+        : `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${uniqueTop.length})`,
+      elapsedMs: eta.getElapsedMs(),
+      estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, uniqueTop.length, 1, 200),
+      evaluatedCount,
     });
     await yieldToMain();
+    eta.tick();
   }
 
   const { ranked: finalRanked } = rankP720OptimizerCandidates(
@@ -1086,7 +1238,8 @@ export async function optimizeP720StrategiesAsync(
     evaluatedCount,
     totalPermutations,
     avgBaseHits,
-    elapsedMs: Math.round(performance.now() - startTime),
+    elapsedMs: eta.getElapsedMs(),
+    ...(abortedEarly ? { abortedEarly: true } : {}),
     topResults,
   };
 }

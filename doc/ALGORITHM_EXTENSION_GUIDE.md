@@ -21,7 +21,7 @@
 1. **타입 정의 ([src/types/lotto.ts](file:///c:/dev/toy/lottoPGC/src/types/lotto.ts))**
    - `PredictorId` 유니온 타입에 새 ID 추가
 2. **알고리즘 구현 및 레지스트리 등록 ([src/algorithms/](file:///c:/dev/toy/lottoPGC/src/algorithms/registry.ts))**
-   - `LottoPredictor` 인터페이스를 구현한 파일 작성 (0~100 정규화 점수 반환)
+   - `LottoPredictor` 인터페이스를 구현한 파일 작성 (0~100 정규화 점수 반환; 현재 `meanReversion`, `gapHazard`, `emaMomentum`, `markovSynergy`, `hurstSpectral`, `personalCondenser` 6종 등록)
    - `src/algorithms/registry.ts`의 `PREDICTOR_LIST`, `PREDICTOR_MAP` 및 기본 프리셋(`PREDICTOR_PRESETS`) 등록
 3. **구매 계획 커스텀 정규화 ([src/utils/purchasePlan.ts](file:///c:/dev/toy/lottoPGC/src/utils/purchasePlan.ts))**
    - `PREDICTOR_IDS` 배열에 새 ID 추가 (필수)

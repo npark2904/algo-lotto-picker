@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hurstSpectralPredictor } from '../algorithms/hurstSpectral';
 import { personalCondenserPredictor } from '../algorithms/personalCondenser';
 import { evaluateComposite, PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
 import { generateTickets } from '../algorithms/ticketGenerator';
@@ -57,6 +58,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   gapHazard: 25,
   emaMomentum: 15,
   markovSynergy: 15,
+  hurstSpectral: 0,
   personalCondenser: 10,
 };
 
@@ -65,6 +67,7 @@ const ALL_ENABLED: PredictorEnabledMap = {
   gapHazard: true,
   emaMomentum: true,
   markovSynergy: true,
+  hurstSpectral: false,
   personalCondenser: true,
 };
 
@@ -439,12 +442,12 @@ describe('LottoPGC analytics and algorithms', () => {
 
     const evalConv = evaluateComposite(
       ctx,
-      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, personalCondenser: 0 },
+      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, hurstSpectral: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
     const evalHot = evaluateComposite(
       ctx,
-      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, personalCondenser: 0 },
+      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, hurstSpectral: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
 
@@ -802,6 +805,7 @@ describe('LottoPGC analytics and algorithms', () => {
             gapHazard: 30,
             emaMomentum: 0,
             markovSynergy: 0,
+            hurstSpectral: 0,
             personalCondenser: 0,
           },
           customEnabled: {
@@ -809,6 +813,7 @@ describe('LottoPGC analytics and algorithms', () => {
             gapHazard: true,
             emaMomentum: false,
             markovSynergy: false,
+            hurstSpectral: false,
             personalCondenser: false,
           },
           customParams: {
@@ -898,6 +903,7 @@ describe('LottoPGC analytics and algorithms', () => {
       gapHazard: 45,
       emaMomentum: 40,
       markovSynergy: 35,
+      hurstSpectral: 0,
       personalCondenser: 35,
     };
     const partialEnabled: PredictorEnabledMap = {
@@ -905,6 +911,7 @@ describe('LottoPGC analytics and algorithms', () => {
       gapHazard: false,
       emaMomentum: true,
       markovSynergy: true,
+      hurstSpectral: false,
       personalCondenser: false,
     };
 
@@ -1188,5 +1195,131 @@ describe('LottoPGC analytics and algorithms', () => {
     expect(btResult.gamesPerRound).toBe(50);
     expect(btResult.testedRounds).toBe(3);
     expect(btResult.details[0].generatedLines).toHaveLength(50);
+  });
+
+  it('evaluates hurstSpectral cleanly with short-history fallback, bonus toggle, strict causality, and purchasePlan preservation', () => {
+    const conv = analyzeConvergence(draws, false, 2.5);
+    const baseParams = {
+      tolerancePct: 2.5,
+      convergenceWindowOverride: null,
+      emaHalfLife: 10,
+      markovBlend: 0.7,
+    };
+
+    // 1. Short history fallback (N < 8)
+    const shortRes = hurstSpectralPredictor.evaluate({
+      allDraws: draws.slice(0, 5),
+      filteredDraws: draws.slice(0, 5),
+      includeBonus: false,
+      convergence: conv,
+      personalInput: EMPTY_PERSONAL,
+      personalLuck: null,
+      params: baseParams,
+    });
+    for (let num = 1; num <= 45; num += 1) {
+      expect(shortRes.scores[num]).toBe(50);
+      expect(shortRes.reasons[num]).toContain('최소 8회차');
+    }
+
+    // 2. Full history evaluation with includeBonus false and true -> finite [0, 100] & deterministic
+    for (const includeBonus of [false, true]) {
+      const res1 = hurstSpectralPredictor.evaluate({
+        allDraws: draws,
+        filteredDraws: draws.slice(-52),
+        includeBonus,
+        convergence: conv,
+        personalInput: EMPTY_PERSONAL,
+        personalLuck: null,
+        params: baseParams,
+      });
+      const res2 = hurstSpectralPredictor.evaluate({
+        allDraws: [...draws].reverse(), // out-of-order input must sort identically
+        filteredDraws: draws.slice(-52),
+        includeBonus,
+        convergence: conv,
+        personalInput: EMPTY_PERSONAL,
+        personalLuck: null,
+        params: baseParams,
+      });
+      expect(res1.scores).toEqual(res2.scores);
+      for (let num = 1; num <= 45; num += 1) {
+        const s = res1.scores[num];
+        expect(Number.isFinite(s)).toBe(true);
+        expect(s).toBeGreaterThanOrEqual(0);
+        expect(s).toBeLessThanOrEqual(100);
+        expect(res1.reasons[num]).toContain('흐름추적(');
+      }
+    }
+
+    // 3. Strict zero-future-leakage causality in walk-forward backtest
+    const hurstOnly = PREDICTOR_PRESETS.find((p) => p.id === 'only-hurstSpectral')!;
+    expect(hurstOnly).toBeDefined();
+
+    const baseBt = runWalkForwardBacktest({
+      allDraws: draws.slice(0, 140),
+      testRoundCount: 8,
+      gamesPerRound: 5,
+      includeBonus: false,
+      weights: hurstOnly.weights,
+      enabledMap: hurstOnly.enabled,
+      params: baseParams,
+      filter: DEFAULT_COMBINATION_FILTER,
+    });
+
+    const mutatedFutureDraws = [
+      ...draws.slice(0, 140),
+      {
+        round: 141,
+        date: '2026-12-12',
+        numbers: [1, 2, 3, 4, 5, 6],
+        bonus: 7,
+        firstPrizeAmount: 9999999999,
+        firstPrizeWinners: 1,
+      },
+    ];
+    const futureBt = runWalkForwardBacktest({
+      allDraws: mutatedFutureDraws,
+      testRoundCount: 9,
+      gamesPerRound: 5,
+      includeBonus: false,
+      weights: hurstOnly.weights,
+      enabledMap: hurstOnly.enabled,
+      params: baseParams,
+      filter: DEFAULT_COMBINATION_FILTER,
+    });
+
+    const r140Base = baseBt.details.find((d) => d.round === 140);
+    const r140Future = futureBt.details.find((d) => d.round === 140);
+    expect(r140Base).toBeDefined();
+    expect(r140Future).toEqual(r140Base);
+
+    // 4. normalizePurchasePlan preserves hurstSpectral inside slip-custom
+    const plan = normalizePurchasePlan({
+      slips: [
+        {
+          id: 'slip-hurst',
+          rows: ['A', 'B', 'C'],
+          presetId: 'slip-custom',
+          customWeights: {
+            meanReversion: 25,
+            gapHazard: 0,
+            emaMomentum: 0,
+            markovSynergy: 0,
+            hurstSpectral: 75,
+            personalCondenser: 0,
+          },
+          customEnabled: {
+            meanReversion: true,
+            gapHazard: false,
+            emaMomentum: false,
+            markovSynergy: false,
+            hurstSpectral: true,
+            personalCondenser: false,
+          },
+        },
+      ],
+    });
+    expect(plan.slips[0].customWeights?.hurstSpectral).toBe(75);
+    expect(plan.slips[0].customEnabled?.hurstSpectral).toBe(true);
   });
 });

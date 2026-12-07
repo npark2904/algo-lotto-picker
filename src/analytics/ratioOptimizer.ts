@@ -25,6 +25,7 @@ import { runWalkForwardBacktestAsync } from './backtest';
 import { analyzeConvergence } from './convergence';
 import { filterDrawsByPeriod } from './frequency';
 import { analyzePersonalLuck } from './personalLuck';
+import { PauseAwareEtaTracker } from '../utils/optimizerTiming';
 
 export type RatioOptimizerPhase = 'benchmark' | 'precompute' | 'search' | 'validate';
 
@@ -34,6 +35,9 @@ export interface RatioOptimizerProgress {
   done: number;
   total: number;
   detail: string;
+  elapsedMs?: number;
+  estimatedRemainingMs?: number;
+  evaluatedCount?: number;
 }
 
 export interface LottoRatioRawMetrics {
@@ -93,6 +97,7 @@ export type LottoRatioOptimizerOutput =
       personalLockedOff: boolean;
       avgBaseHits: number;
       elapsedMs: number;
+      abortedEarly?: boolean;
       topResults: LottoOptimizedRatioResult[];
     }
   | {
@@ -119,7 +124,6 @@ const EMPTY_PERSONAL: PersonalCondenserInput = {
 };
 
 const EXHAUSTIVE_LIMIT = 20_000;
-const DEFAULT_MAX_DURATION_MS = 60_000;
 const YIELD_SLICE_MS = 10;
 
 function yieldToMain(): Promise<void> {
@@ -314,8 +318,11 @@ export async function optimizeLottoRatiosAsync(
   onProgress?: (p: RatioOptimizerProgress) => void,
   shouldAbort?: () => boolean,
 ): Promise<LottoRatioOptimizerOutput> {
-  const startTime = performance.now();
-  const maxDurationMs = opts.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
+  const eta = new PauseAwareEtaTracker();
+  const explicitMaxDurationMs =
+    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
+      ? opts.maxDurationMs
+      : undefined;
 
   const sorted = [...opts.allDraws].sort((a, b) => a.round - b.round);
   const minHistory = Math.min(60, Math.max(20, Math.floor(sorted.length * 0.25)));
@@ -514,19 +521,21 @@ export async function optimizeLottoRatiosAsync(
     };
   };
 
-  // Phase 1: Micro-benchmark (sample round 0 + 2 sample vectors)
-  onProgress?.({
-    phase: 'benchmark',
-    percent: 2,
-    done: 0,
-    total: 1,
-    detail: '기기 연산 속도 측정 중...',
-  });
-  const benchT0 = performance.now();
-  precomputeRound(0);
-  const benchPreMs = Math.max(0.5, performance.now() - benchT0);
+  // Phase 1: Micro-benchmark only when an explicit maxDurationMs limit is enforced
+  eta.startPhase();
+  if (explicitMaxDurationMs !== undefined && !opts.skipTimeGuard) {
+    onProgress?.({
+      phase: 'benchmark',
+      percent: 2,
+      done: 0,
+      total: 1,
+      detail: '기기 연산 속도 측정 중...',
+      elapsedMs: eta.getElapsedMs(),
+    });
+    const benchT0 = performance.now();
+    precomputeRound(0);
+    const benchPreMs = Math.max(0.5, performance.now() - benchT0);
 
-  if (!opts.skipTimeGuard) {
     const sampleVec = new Array<number>(K).fill(0);
     sampleVec[0] = 100;
     const simT0 = performance.now();
@@ -545,7 +554,7 @@ export async function optimizeLottoRatiosAsync(
     const estValidateMs = 10 * (benchPreMs * 0.5 + benchEvalOneRoundMs * testedRounds);
     const estimatedTotalMs = estPreMs + estSearchMs + estValidateMs;
 
-    if (estimatedTotalMs > maxDurationMs) {
+    if (estimatedTotalMs > explicitMaxDurationMs) {
       const estimatedSeconds = Math.ceil(estimatedTotalMs / 1000);
       return {
         status: 'timeout_predicted',
@@ -554,13 +563,25 @@ export async function optimizeLottoRatiosAsync(
         message: `현재 설정 기준 예상 소요 시간이 약 ${estimatedSeconds}초(1분 초과)입니다. 검증 회차, 회차당 게임 수, 또는 포함할 알고리즘 수를 줄여주세요.`,
       };
     }
+  } else {
+    precomputeRound(0);
   }
 
   const lastYield = { t: performance.now() };
   // Phase 2: Precompute remaining rounds
+  eta.startPhase();
+  onProgress?.({
+    phase: 'precompute',
+    percent: 5,
+    done: 1,
+    total: testedRounds,
+    detail: `알고리즘 원시 점수 사전 캐싱 중 (1/${testedRounds}회차)`,
+    elapsedMs: eta.getElapsedMs(),
+  });
   for (let rIdx = 1; rIdx < testedRounds; rIdx += 1) {
     if (shouldAbort?.()) return { status: 'aborted' };
     precomputeRound(rIdx);
+    eta.tick();
     if (performance.now() - lastYield.t >= YIELD_SLICE_MS || rIdx === testedRounds - 1) {
       const pct = 5 + Math.round(((rIdx + 1) / testedRounds) * 20);
       onProgress?.({
@@ -569,8 +590,11 @@ export async function optimizeLottoRatiosAsync(
         done: rIdx + 1,
         total: testedRounds,
         detail: `알고리즘 원시 점수 사전 캐싱 중 (${rIdx + 1}/${testedRounds}회차)`,
+        elapsedMs: eta.getElapsedMs(),
+        estimatedRemainingMs: eta.estimatePhaseRemainingMs(rIdx, testedRounds - 1, 2, 250),
       });
       await yieldToMain();
+      eta.tick();
       lastYield.t = performance.now();
     }
   }
@@ -578,14 +602,20 @@ export async function optimizeLottoRatiosAsync(
   // Phase 3: Search
   const collected: LottoRatioRawMetrics[] = [];
   let evaluatedCount = 0;
+  let abortedEarly = false;
 
   if (mode === 'exhaustive') {
     const vectors = generateFivePctVectors(K);
     const total = vectors.length;
+    eta.startPhase();
     for (let i = 0; i < total; i += 1) {
-      if (shouldAbort?.()) return { status: 'aborted' };
+      if (shouldAbort?.()) {
+        abortedEarly = true;
+        break;
+      }
       collected.push(evaluateRatioVector(vectors[i]));
       evaluatedCount += 1;
+      eta.tick();
       if (performance.now() - lastYield.t >= YIELD_SLICE_MS || i === total - 1) {
         const pct = 25 + Math.round(((i + 1) / total) * 65);
         onProgress?.({
@@ -594,8 +624,12 @@ export async function optimizeLottoRatiosAsync(
           done: i + 1,
           total,
           detail: `5% 단위 전체 비율 완전 탐색 중 (${(i + 1).toLocaleString()}/${total.toLocaleString()})`,
+          elapsedMs: eta.getElapsedMs(),
+          estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, total, 5, 350),
+          evaluatedCount,
         });
         await yieldToMain();
+        eta.tick();
         lastYield.t = performance.now();
       }
     }
@@ -603,12 +637,17 @@ export async function optimizeLottoRatiosAsync(
     // Mode B: 10% coarse grid (max 4 active) -> L1-separated regime peaks -> 5% sub-grid zoom-in
     const coarseVecs = generateCoarseTenPctVectors(K, 4);
     const coarseMetrics: LottoRatioRawMetrics[] = [];
+    eta.startPhase();
     for (let i = 0; i < coarseVecs.length; i += 1) {
-      if (shouldAbort?.()) return { status: 'aborted' };
+      if (shouldAbort?.()) {
+        abortedEarly = true;
+        break;
+      }
       const m = evaluateRatioVector(coarseVecs[i]);
       coarseMetrics.push(m);
       collected.push(m);
       evaluatedCount += 1;
+      eta.tick();
       if (performance.now() - lastYield.t >= YIELD_SLICE_MS || i === coarseVecs.length - 1) {
         const pct = 25 + Math.round(((i + 1) / coarseVecs.length) * 30);
         onProgress?.({
@@ -617,67 +656,87 @@ export async function optimizeLottoRatiosAsync(
           done: i + 1,
           total: coarseVecs.length,
           detail: `1차 전역 격자(10% 단위) 스캔 중 (${(i + 1).toLocaleString()}/${coarseVecs.length.toLocaleString()})`,
+          elapsedMs: eta.getElapsedMs(),
+          estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, coarseVecs.length, 5, 350),
+          evaluatedCount,
         });
         await yieldToMain();
+        eta.tick();
         lastYield.t = performance.now();
       }
     }
 
-    const { ranked: coarseRanked } = rankLottoRatioCandidates(coarseMetrics);
-    const peaks: number[][] = [];
-    const pickSeparatedPeaks = (pool: LottoRatioScoredCandidate[], cap: number) => {
-      for (const cand of pool) {
-        if (peaks.length >= cap) break;
-        if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
-          peaks.push(cand.vec);
+    if (!abortedEarly) {
+      const { ranked: coarseRanked } = rankLottoRatioCandidates(coarseMetrics);
+      const peaks: number[][] = [];
+      const pickSeparatedPeaks = (pool: LottoRatioScoredCandidate[], cap: number) => {
+        for (const cand of pool) {
+          if (peaks.length >= cap) break;
+          if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
+            peaks.push(cand.vec);
+          }
+        }
+      };
+
+      if (personalIdx >= 0) {
+        const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
+        const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
+        pickSeparatedPeaks(purePool, 7);
+        pickSeparatedPeaks(personalPool, 14);
+      } else {
+        pickSeparatedPeaks(coarseRanked, 14);
+      }
+
+      const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
+      const zoomQueue: number[][] = [];
+      for (const peak of peaks) {
+        const neighbors = generateZoomFivePctNeighbors(peak, 20);
+        for (const nb of neighbors) {
+          const key = nb.join(',');
+          if (!seenVecs.has(key)) {
+            seenVecs.add(key);
+            zoomQueue.push(nb);
+          }
         }
       }
-    };
 
-    if (personalIdx >= 0) {
-      const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
-      const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
-      pickSeparatedPeaks(purePool, 7);
-      pickSeparatedPeaks(personalPool, 14);
-    } else {
-      pickSeparatedPeaks(coarseRanked, 14);
-    }
-
-    const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
-    const zoomQueue: number[][] = [];
-    for (const peak of peaks) {
-      const neighbors = generateZoomFivePctNeighbors(peak, 20);
-      for (const nb of neighbors) {
-        const key = nb.join(',');
-        if (!seenVecs.has(key)) {
-          seenVecs.add(key);
-          zoomQueue.push(nb);
+      eta.startPhase();
+      for (let i = 0; i < zoomQueue.length; i += 1) {
+        if (shouldAbort?.()) {
+          abortedEarly = true;
+          break;
         }
-      }
-    }
-
-    for (let i = 0; i < zoomQueue.length; i += 1) {
-      if (shouldAbort?.()) return { status: 'aborted' };
-      collected.push(evaluateRatioVector(zoomQueue[i]));
-      evaluatedCount += 1;
-      if (performance.now() - lastYield.t >= YIELD_SLICE_MS || i === zoomQueue.length - 1) {
-        const pct = 55 + Math.round(((i + 1) / Math.max(1, zoomQueue.length)) * 35);
-        onProgress?.({
-          phase: 'search',
-          percent: pct,
-          done: i + 1,
-          total: zoomQueue.length,
-          detail: `2차 5% 정밀 격자 줌인 탐색 중 (${(i + 1).toLocaleString()}/${zoomQueue.length.toLocaleString()})`,
-        });
-        await yieldToMain();
-        lastYield.t = performance.now();
+        collected.push(evaluateRatioVector(zoomQueue[i]));
+        evaluatedCount += 1;
+        eta.tick();
+        if (performance.now() - lastYield.t >= YIELD_SLICE_MS || i === zoomQueue.length - 1) {
+          const pct = 55 + Math.round(((i + 1) / Math.max(1, zoomQueue.length)) * 35);
+          onProgress?.({
+            phase: 'search',
+            percent: pct,
+            done: i + 1,
+            total: zoomQueue.length,
+            detail: `2차 5% 정밀 격자 줌인 탐색 중 (${(i + 1).toLocaleString()}/${zoomQueue.length.toLocaleString()})`,
+            elapsedMs: eta.getElapsedMs(),
+            estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, zoomQueue.length, 5, 350),
+            evaluatedCount,
+          });
+          await yieldToMain();
+          eta.tick();
+          lastYield.t = performance.now();
+        }
       }
     }
   }
 
-  // Phase 4: Cross-validate Top 10 candidates using actual runWalkForwardBacktest (0% error)
+  if (collected.length === 0) {
+    return { status: 'aborted' };
+  }
+
+  // Phase 4: Cross-validate Top candidates using actual runWalkForwardBacktest (0% error)
   const { ranked: searchRanked, avgBaseHits } = rankLottoRatioCandidates(collected);
-  const top10 = searchRanked.slice(0, 10);
+  const validateLimit = abortedEarly ? 3 : 10;
+  const topCandidates = searchRanked.slice(0, validateLimit);
 
   const validated: {
     weights: PredictorWeights;
@@ -686,9 +745,25 @@ export async function optimizeLottoRatiosAsync(
     btResult: BacktestResult;
   }[] = [];
 
-  for (let i = 0; i < top10.length; i += 1) {
-    if (shouldAbort?.()) return { status: 'aborted' };
-    const cand = top10[i];
+  eta.startPhase();
+  if (abortedEarly) {
+    onProgress?.({
+      phase: 'validate',
+      percent: 90,
+      done: 0,
+      total: topCandidates.length,
+      detail: `중단 요청됨 · 지금까지 탐색한 상위 ${topCandidates.length}개 교차 검증 중...`,
+      elapsedMs: eta.getElapsedMs(),
+      evaluatedCount,
+    });
+  }
+
+  for (let i = 0; i < topCandidates.length; i += 1) {
+    if (!abortedEarly && shouldAbort?.()) {
+      abortedEarly = true;
+      if (validated.length > 0) break;
+    }
+    const cand = topCandidates[i];
     const { weights, enabledMap } = buildWeightsAndEnabled(activeIds, cand.vec);
 
     // Ensure evaluation equality check uses real runWalkForwardBacktest
@@ -708,20 +783,33 @@ export async function optimizeLottoRatiosAsync(
         customPresets: [],
       },
       undefined,
-      shouldAbort,
+      abortedEarly ? undefined : shouldAbort,
     );
-    if (!btResult || shouldAbort?.()) return { status: 'aborted' };
+    if (!btResult) {
+      if (validated.length > 0) {
+        abortedEarly = true;
+        break;
+      }
+      return { status: 'aborted' };
+    }
 
     validated.push({ weights, enabledMap, vec: cand.vec, btResult });
+    eta.tick();
 
     onProgress?.({
       phase: 'validate',
-      percent: 90 + Math.round(((i + 1) / top10.length) * 10),
+      percent: 90 + Math.round(((i + 1) / topCandidates.length) * 10),
       done: i + 1,
-      total: top10.length,
-      detail: `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${top10.length})`,
+      total: topCandidates.length,
+      detail: abortedEarly
+        ? `중단 후 현재까지 상위 결과 검증 중 (${i + 1}/${topCandidates.length})`
+        : `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${topCandidates.length})`,
+      elapsedMs: eta.getElapsedMs(),
+      estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, topCandidates.length, 1, 200),
+      evaluatedCount,
     });
     await yieldToMain();
+    eta.tick();
   }
 
   // Keep evaluateCompositeFromResults imported/verified if needed; silence unused if unused
@@ -774,7 +862,8 @@ export async function optimizeLottoRatiosAsync(
     totalTheoreticalCombos,
     personalLockedOff,
     avgBaseHits,
-    elapsedMs: Math.round(performance.now() - startTime),
+    elapsedMs: eta.getElapsedMs(),
+    ...(abortedEarly ? { abortedEarly: true } : {}),
     topResults,
   };
 }
