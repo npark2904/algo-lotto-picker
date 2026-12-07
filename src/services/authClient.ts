@@ -3,6 +3,7 @@ export interface AuthUser {
   email: string;
   createdAt: string;
   lastLoginAt: string | null;
+  isPremium?: boolean;
 }
 
 export interface RegisteredAppSummary {

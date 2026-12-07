@@ -127,7 +127,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({ filteredDraws, includeBo
           </div>
         </div>
 
-        <div className="data-table-wrap">
+        <div className="history-desktop-view data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
@@ -183,6 +183,57 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({ filteredDraws, includeBo
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="history-mobile-view">
+          {pageItems.length === 0 ? (
+            <div className="muted" style={{ textAlign: 'center', padding: 24 }}>
+              검색 조건에 일치하는 회차가 없습니다.
+            </div>
+          ) : (
+            pageItems.map((draw) => {
+              const m = computePensionMetrics(draw.digits);
+              return (
+                <article key={draw.round} className="history-mobile-card">
+                  <div className="history-mobile-card-head">
+                    <div className="history-mobile-round-wrap">
+                      <span className="saved-round-pill">{draw.round}회</span>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {draw.date}
+                      </span>
+                    </div>
+                    <span className="tag tag-blue" style={{ fontSize: 11 }}>
+                      합계 {m.sum} · 홀:짝 {m.oddCount}:{6 - m.oddCount}
+                    </span>
+                  </div>
+
+                  <div className="history-mobile-p720-rows">
+                    <div className="history-mobile-p720-line">
+                      <span className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                        1등
+                      </span>
+                      <PensionTicketRow
+                        group={draw.group}
+                        digits={draw.digits}
+                        size="sm"
+                      />
+                    </div>
+                    <div className="history-mobile-p720-line">
+                      <span className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                        보너스
+                      </span>
+                      <PensionTicketRow
+                        group={null}
+                        groupLabelOverride="각조"
+                        digits={draw.bonusDigits}
+                        size="sm"
+                      />
+                    </div>
+                  </div>
+                </article>
+              );
+            })
+          )}
         </div>
 
         <div

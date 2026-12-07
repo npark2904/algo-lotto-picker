@@ -182,7 +182,7 @@ export function buildPositionalMasks(
   return masks;
 }
 
-function getPureStatSlotScores(
+export function getPureStatSlotScores(
   evaluation: CompositeEvaluation,
   weights?: PredictorWeights,
   enabledMap?: PredictorEnabledMap,
@@ -313,7 +313,7 @@ function buildGroupPool(excludedGroups: number[]): number[] {
   return pool.length > 0 ? pool : [...GROUP_NUMBERS];
 }
 
-function chooseGroupForTicket(
+export function chooseGroupForTicket(
   slot: PurchaseSlotPlan,
   evaluation: CompositeEvaluation,
   pureStatScores: SlotScores,
@@ -374,7 +374,7 @@ function chooseGroupForTicket(
   return { group: chosen, groups: [chosen], groupSource: 'STAT' };
 }
 
-function generateSingleSixDigits(params: {
+export function generateSingleSixDigits(params: {
   mask: DigitPos[];
   fixedDigits: (number | null)[];
   excludedByPos: number[][];
@@ -560,7 +560,7 @@ function generateSingleSixDigits(params: {
     let bestSources: [DigitSource, DigitSource, DigitSource, DigitSource, DigitSource, DigitSource] | null = null;
     let bestScore = -Infinity;
 
-    const trialCount = samplingMode === 'top' ? 20 : 28;
+    const trialCount = samplingMode === 'top' ? 40 : 36;
     for (let trial = 0; trial < trialCount; trial += 1) {
       const digitsArr = new Array<number>(6);
       const sourcesArr = new Array<DigitSource>(6);
@@ -573,9 +573,9 @@ function generateSingleSixDigits(params: {
             ? trial === 0
               ? 0
               : pos < 5 && (trial + pos + comboOffset) % 3 === 0
-                ? Math.min(3, Math.floor(trial / 4) + 1)
-                : pos === 5 && trial >= 8
-                  ? 1
+                ? Math.min(9, Math.floor(trial / 3) + 1)
+                : pos === 5 && trial >= 6
+                  ? Math.min(9, Math.floor((trial - 2) / 4))
                   : 0
             : 0;
         const picked = pickDigitAtPos(pos as DigitPos, rankShift, rightDigit);
@@ -619,13 +619,22 @@ function generateSingleSixDigits(params: {
     }
   }
 
-  // Last-resort unique fallback
-  const fallbackDigits = DIGIT_POSITIONS.map((pos, idx) => {
+  // Last-resort unique fallback (avoid usedDigitKeys whenever possible)
+  let fallbackDigits = DIGIT_POSITIONS.map((pos, idx) => {
     const fixed = fixedDigits[pos];
     if (fixed !== null && fixed !== undefined) return fixed;
     const pool = poolsByPos[pos];
     return pool[(comboOffset + idx + Math.floor(rng() * pool.length)) % pool.length];
   }) as SixDigits;
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (!usedDigitKeys.has(fallbackDigits.join(''))) break;
+    fallbackDigits = DIGIT_POSITIONS.map((pos) => {
+      const fixed = fixedDigits[pos];
+      if (fixed !== null && fixed !== undefined) return fixed;
+      const pool = poolsByPos[pos];
+      return pool[Math.floor(rng() * pool.length)];
+    }) as SixDigits;
+  }
   const fallbackSources = DIGIT_POSITIONS.map((pos) =>
     fixedDigits[pos] !== null && fixedDigits[pos] !== undefined ? 'FIXED' : 'STAT',
   ) as [DigitSource, DigitSource, DigitSource, DigitSource, DigitSource, DigitSource];
@@ -768,6 +777,11 @@ export function generatePensionTickets(
       new Set([...personalInput.excludedGroups, ...(slot.excludedGroups ?? [])]),
     );
 
+    const slotUsedDigitKeys = new Set<string>();
+    const slotUsedSuffix1Counts = new Int32Array(10);
+    const slotUsedSuffix2Keys = new Set<string>();
+    const allowDupWithOthers = Boolean(slot.allowSameNumbersWithOtherSets);
+
     for (let c = 0; c < slot.count; c += 1) {
       const rawMask = globalMasks[globalComboIdx] ?? [];
       // Remove locked fixed positions from personal mask
@@ -784,18 +798,22 @@ export function generatePensionTickets(
         usePersonal,
         adjacentMatrix,
         filter: activeFilter,
-        usedDigitKeys,
-        usedSuffix1Counts,
-        usedSuffix2Keys,
-        totalCombos,
+        usedDigitKeys: allowDupWithOthers ? slotUsedDigitKeys : usedDigitKeys,
+        usedSuffix1Counts: allowDupWithOthers ? slotUsedSuffix1Counts : usedSuffix1Counts,
+        usedSuffix2Keys: allowDupWithOthers ? slotUsedSuffix2Keys : usedSuffix2Keys,
+        totalCombos: allowDupWithOthers ? slot.count : totalCombos,
         samplingMode,
         rng,
         comboOffset: globalComboIdx,
       });
 
-      usedDigitKeys.add(digits.join(''));
+      const digitKey = digits.join('');
+      usedDigitKeys.add(digitKey);
       usedSuffix1Counts[digits[5]] += 1;
       usedSuffix2Keys.add(`${digits[4]}${digits[5]}`);
+      slotUsedDigitKeys.add(digitKey);
+      slotUsedSuffix1Counts[digits[5]] += 1;
+      slotUsedSuffix2Keys.add(`${digits[4]}${digits[5]}`);
 
       const { group, groups, groupSource } = chooseGroupForTicket(
         slot,

@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Sliders } from 'lucide-react';
-import { PREDICTOR_PRESETS } from '../algorithms/registry';
+import {
+  getPresetDisplayLabel,
+  isPresetDisabledWithoutPersonal,
+  PREDICTOR_PRESETS,
+  stripPersonalCondenser,
+  usesPersonalCondenser,
+} from '../algorithms/registry';
 import type {
   CustomPreset,
   PredictorEnabledMap,
@@ -24,6 +30,7 @@ interface StrategyDropdownProps {
   showCustomEditButton?: boolean;
   ariaLabel?: string;
   variant?: 'paper' | 'dark';
+  hasPersonalMarkings?: boolean;
 }
 
 interface PreviewTarget {
@@ -50,6 +57,7 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
   showCustomEditButton = true,
   ariaLabel,
   variant = 'paper',
+  hasPersonalMarkings = true,
 }) => {
   const fallbackId = includeCurrentOption ? 'current' : 'balanced';
   const [open, setOpen] = useState(false);
@@ -66,7 +74,7 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
     if (id === 'current') {
       if (!includeCurrentOption) {
         const balanced = PREDICTOR_PRESETS.find((p) => p.id === 'balanced') ?? PREDICTOR_PRESETS[0];
-        if (balanced) return balanced.label;
+        if (balanced) return getPresetDisplayLabel(balanced.id, balanced.label, hasPersonalMarkings);
       }
       return currentOptionLabel ?? `2단계 기본 전략 (${currentPresetLabel})`;
     }
@@ -74,7 +82,7 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
       return '커스텀 (즉석 조정)';
     }
     const builtIn = PREDICTOR_PRESETS.find((p) => p.id === id);
-    if (builtIn) return builtIn.label;
+    if (builtIn) return getPresetDisplayLabel(builtIn.id, builtIn.label, hasPersonalMarkings);
     const saved = customPresets.find((cp) => cp.id === id);
     if (saved) return `[내 프리셋] ${saved.label}`;
     return currentOptionLabel ?? `2단계 기본 전략 (${currentPresetLabel})`;
@@ -85,12 +93,16 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
       if (!includeCurrentOption) {
         const balanced = PREDICTOR_PRESETS.find((p) => p.id === 'balanced') ?? PREDICTOR_PRESETS[0];
         if (balanced) {
+          const eff =
+            !hasPersonalMarkings && balanced.id === 'balanced'
+              ? stripPersonalCondenser(balanced.weights, balanced.enabled)
+              : { weights: balanced.weights, enabledMap: balanced.enabled };
           return {
             id: balanced.id,
-            title: balanced.label,
+            title: getPresetDisplayLabel(balanced.id, balanced.label, hasPersonalMarkings),
             description: balanced.description,
-            weights: balanced.weights,
-            enabled: balanced.enabled,
+            weights: eff.weights,
+            enabled: eff.enabledMap,
           };
         }
       }
@@ -117,12 +129,16 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
     }
     const builtIn = PREDICTOR_PRESETS.find((p) => p.id === id);
     if (builtIn) {
+      const eff =
+        !hasPersonalMarkings && builtIn.id === 'balanced'
+          ? stripPersonalCondenser(builtIn.weights, builtIn.enabled)
+          : { weights: builtIn.weights, enabledMap: builtIn.enabled };
       return {
         id: builtIn.id,
-        title: builtIn.label,
+        title: getPresetDisplayLabel(builtIn.id, builtIn.label, hasPersonalMarkings),
         description: builtIn.description,
-        weights: builtIn.weights,
-        enabled: builtIn.enabled,
+        weights: eff.weights,
+        enabled: eff.enabledMap,
       };
     }
     const saved = customPresets.find((cp) => cp.id === id);
@@ -186,22 +202,36 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
   const previewTarget = resolvePreviewTarget(hoveredId);
   const ratioInfo = computeStrategyRatios(previewTarget.weights, previewTarget.enabled);
 
-  const renderOption = (id: string, label: string, sub?: string) => {
+  const renderOption = (
+    id: string,
+    label: string,
+    sub?: string,
+    disabled = false,
+  ) => {
     const isSelected = value === id;
     const isHovered = hoveredId === id;
     return (
       <button
         key={id}
         type="button"
+        disabled={disabled}
+        title={disabled ? '1단계 불운 역전 마킹 번호가 없어 비활성화되었습니다' : undefined}
         className={`strategy-dd-option ${isSelected ? 'selected' : ''} ${
           isHovered ? 'hovered' : ''
         }`}
+        style={disabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
         onMouseEnter={() => setHoveredId(id)}
         onFocus={() => setHoveredId(id)}
-        onClick={() => handleSelectOption(id)}
+        onClick={() => {
+          if (disabled) return;
+          handleSelectOption(id);
+        }}
       >
         <span className="strategy-dd-option-text">
-          <span>{label}</span>
+          <span>
+            {label}
+            {disabled ? ' (1단계 미마킹)' : ''}
+          </span>
           {sub && <span className="strategy-dd-option-sub">{sub}</span>}
         </span>
         {isSelected && <Check size={13} className="strategy-dd-check" />}
@@ -261,15 +291,36 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
               )}
 
             <div className="strategy-dd-group-title">단일 알고리즘 프리셋</div>
-            {singlePresets.map((p) => renderOption(p.id, p.label))}
+            {singlePresets.map((p) =>
+              renderOption(
+                p.id,
+                p.label,
+                undefined,
+                !hasPersonalMarkings && usesPersonalCondenser(p.weights, p.enabled),
+              ),
+            )}
 
             <div className="strategy-dd-group-title">복합 추천 프리셋</div>
-            {comboPresets.map((p) => renderOption(p.id, p.label))}
+            {comboPresets.map((p) =>
+              renderOption(
+                p.id,
+                getPresetDisplayLabel(p.id, p.label, hasPersonalMarkings),
+                undefined,
+                isPresetDisabledWithoutPersonal(p.id, p.weights, p.enabled, hasPersonalMarkings),
+              ),
+            )}
 
             {customPresets.length > 0 && (
               <>
                 <div className="strategy-dd-group-title">내 저장 프리셋</div>
-                {customPresets.map((cp) => renderOption(cp.id, cp.label))}
+                {customPresets.map((cp) =>
+                  renderOption(
+                    cp.id,
+                    cp.label,
+                    undefined,
+                    !hasPersonalMarkings && usesPersonalCondenser(cp.weights, cp.enabled),
+                  ),
+                )}
               </>
             )}
 

@@ -687,7 +687,7 @@ describe('LottoPGC analytics and algorithms', () => {
       slipNo: 2,
       totalGames: 2,
       rows: ['A', 'B'],
-      summaryText: 'A · B (모두 개별)',
+      summaryText: 'A · B',
     });
     expect(groupedWithPlan[1].tickets).toHaveLength(2);
 
@@ -1118,5 +1118,75 @@ describe('LottoPGC analytics and algorithms', () => {
       expect(t.sources[1]).toBe('FIXED');
       expect([7, 14].some((ex) => t.numbers.includes(ex))).toBe(false);
     }
+  });
+
+  it('controls cross-slip duplicate numbers via allowSameNumbersWithOtherSets (default false)', () => {
+    const conv = analyzeConvergence(draws, false, 2.5);
+    const evalRes = evaluateComposite(
+      {
+        allDraws: draws,
+        filteredDraws: draws.slice(-52),
+        includeBonus: false,
+        convergence: conv,
+        personalInput: EMPTY_PERSONAL,
+        personalLuck: null,
+        params: {
+          tolerancePct: 2.5,
+          convergenceWindowOverride: null,
+          emaHalfLife: 10,
+          markovBlend: 0.5,
+        },
+      },
+      DEFAULT_WEIGHTS,
+      ALL_ENABLED,
+    );
+
+    const plan = normalizePurchasePlan({
+      slips: [
+        { id: 'slip-1', rows: ['A', 'B'], presetId: 'balanced' },
+        { id: 'slip-2', rows: ['A', 'B'], presetId: 'balanced' },
+        { id: 'slip-3', rows: ['A', 'B'], presetId: 'balanced', allowSameNumbersWithOtherSets: true },
+      ],
+    });
+
+    expect(plan.slips[0].allowSameNumbersWithOtherSets).toBe(false);
+    expect(plan.slips[1].allowSameNumbersWithOtherSets).toBe(false);
+    expect(plan.slips[2].allowSameNumbersWithOtherSets).toBe(true);
+
+    const tickets = generateTickets(evalRes, EMPTY_PERSONAL, DEFAULT_COMBINATION_FILTER, {
+      samplingMode: 'top',
+      purchasePlan: plan,
+    });
+
+    const slip1Keys = tickets.filter((t) => t.slipIndex === 1).map((t) => t.numbers.join(','));
+    const slip2Keys = tickets.filter((t) => t.slipIndex === 2).map((t) => t.numbers.join(','));
+    const slip3Keys = tickets.filter((t) => t.slipIndex === 3).map((t) => t.numbers.join(','));
+
+    // Slip 2 (default false) must have zero overlap with Slip 1
+    expect(slip2Keys.some((k) => slip1Keys.includes(k))).toBe(false);
+    // Slip 3 (allowSameNumbersWithOtherSets: true) independently picks the same top combos as Slip 1
+    expect(slip3Keys).toEqual(slip1Keys);
+  });
+
+  it('supports 50 games per round in unapplied backtest mode', () => {
+    const btResult = runWalkForwardBacktest({
+      allDraws: draws,
+      testRoundCount: 3,
+      gamesPerRound: 50,
+      includeBonus: false,
+      weights: DEFAULT_WEIGHTS,
+      enabledMap: ALL_ENABLED,
+      params: {
+        tolerancePct: 2.5,
+        convergenceWindowOverride: null,
+        emaHalfLife: 10,
+        markovBlend: 0.5,
+      },
+      filter: DEFAULT_COMBINATION_FILTER,
+    });
+
+    expect(btResult.gamesPerRound).toBe(50);
+    expect(btResult.testedRounds).toBe(3);
+    expect(btResult.details[0].generatedLines).toHaveLength(50);
   });
 });

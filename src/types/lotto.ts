@@ -5,6 +5,10 @@ export interface LottoDraw {
   bonus: number;
   firstPrizeAmount: number;
   firstPrizeWinners: number;
+  secondPrizeAmount?: number;
+  thirdPrizeAmount?: number;
+  fourthPrizeAmount?: number;
+  fifthPrizeAmount?: number;
 }
 
 export interface DrawsPayload {
@@ -161,6 +165,7 @@ export type SlipGroupKey = 'A' | 'B' | 'C' | 'D' | 'E';
 export interface SlipPlan {
   id: string;
   rows: SlipGroupKey[];
+  allowSameNumbersWithOtherSets?: boolean;
   presetId?: string;
   customWeights?: PredictorWeights;
   customEnabled?: PredictorEnabledMap;
@@ -254,12 +259,17 @@ export interface BacktestRoundDetail {
   top15PoolHits: number;
   top15Numbers: number[];
   generatedLines: number[][];
+  roundCost: number;
+  roundPrize: number;
 }
 
 export interface BacktestResult {
   testedRounds: number;
   gamesPerRound: number;
   totalGames: number;
+  totalCost: number;
+  totalPrize: number;
+  roiPct: number;
   avgMatchesPerGame: number;
   randomExpectedPerGame: number;
   liftPct: number;

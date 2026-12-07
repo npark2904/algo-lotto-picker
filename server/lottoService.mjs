@@ -58,6 +58,10 @@ function normalizeDrawItem(item) {
     bonus,
     firstPrizeAmount: Number(item.rnk1WnAmt ?? item.firstWinamnt ?? 0) || 0,
     firstPrizeWinners: Number(item.rnk1WnNope ?? item.firstPrzwnerCo ?? 0) || 0,
+    secondPrizeAmount: Number(item.rnk2WnAmt ?? 0) || 0,
+    thirdPrizeAmount: Number(item.rnk3WnAmt ?? 0) || 0,
+    fourthPrizeAmount: Number(item.rnk4WnAmt ?? 50000) || 50000,
+    fifthPrizeAmount: Number(item.rnk5WnAmt ?? 5000) || 5000,
   };
 }
 
@@ -132,6 +136,10 @@ function generateDeterministicSeedDraws(count = 160) {
       bonus,
       firstPrizeAmount: 1800000000 + Math.floor(nextRand() * 1400000000),
       firstPrizeWinners: 8 + Math.floor(nextRand() * 14),
+      secondPrizeAmount: 55000000,
+      thirdPrizeAmount: 1450000,
+      fourthPrizeAmount: 50000,
+      fifthPrizeAmount: 5000,
     });
   }
   return draws;
@@ -147,12 +155,15 @@ export async function readDrawsCache() {
     const raw = await fs.readFile(DRAWS_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed?.draws) && parsed.draws.length > 0) {
-      return {
-        draws: parsed.draws,
-        source: parsed.source || 'dhlottery',
-        lastSyncedAt: parsed.lastSyncedAt || null,
-        latestRound: parsed.draws[parsed.draws.length - 1].round,
-      };
+      const lastDraw = parsed.draws[parsed.draws.length - 1];
+      if (lastDraw && lastDraw.secondPrizeAmount !== undefined) {
+        return {
+          draws: parsed.draws,
+          source: parsed.source || 'dhlottery',
+          lastSyncedAt: parsed.lastSyncedAt || null,
+          latestRound: lastDraw.round,
+        };
+      }
     }
   } catch {
     // Cache file missing or invalid; proceed to sync or seed.
@@ -597,6 +608,15 @@ async function loadDevUserStatesMap() {
   } catch {
     return {};
   }
+}
+
+export async function readAllDevUserStates() {
+  const map = await loadDevUserStatesMap();
+  const out = {};
+  for (const [k, v] of Object.entries(map)) {
+    out[k] = normalizeUserStatePayload(v);
+  }
+  return out;
 }
 
 export async function readUserStateForUser(userId) {

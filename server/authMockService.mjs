@@ -203,6 +203,7 @@ function formatUser(u) {
     email: u.email,
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt ?? null,
+    isPremium: Boolean(u.isPremium),
   };
 }
 
@@ -240,9 +241,214 @@ function buildMePayload(store, sess) {
         label: '로또 알고리즘 분석기',
         connected: true,
       },
+      {
+        id: 'p720',
+        label: '720PGC (연금복권 720+)',
+        connected: true,
+      },
     ];
   }
   return payload;
+}
+
+function requireDevAdmin(store, sess) {
+  const userRow = sess.userId ? store.users.find((u) => u.id === sess.userId) || null : null;
+  if (!userRow) {
+    return {
+      ok: false,
+      status: 401,
+      body: {
+        error: '관리자 페이지 접근을 위해 로그인이 필요합니다.',
+        authRequired: true,
+        authenticated: false,
+        isAdmin: false,
+      },
+    };
+  }
+  if (!isDevAdminEmail(userRow.email)) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: '관리자 권한이 없는 계정입니다.',
+        authRequired: true,
+        authenticated: true,
+        isAdmin: false,
+        adminConfigured: true,
+      },
+    };
+  }
+  return { ok: true, user: userRow };
+}
+
+function buildDevAdminOverview(store, appsStats = []) {
+  const now = Date.now();
+  const c24 = now - 86400 * 1000;
+  const c7 = now - 7 * 86400 * 1000;
+  const c30 = now - 30 * 86400 * 1000;
+
+  let new24 = 0;
+  let new7 = 0;
+  let new30 = 0;
+  let act24 = 0;
+  let act7 = 0;
+  let act30 = 0;
+  let neverLogin = 0;
+  for (const u of store.users) {
+    const ct = u.createdAt ? Date.parse(u.createdAt) : 0;
+    const lt = u.lastLoginAt ? Date.parse(u.lastLoginAt) : 0;
+    if (ct >= c24) new24 += 1;
+    if (ct >= c7) new7 += 1;
+    if (ct >= c30) new30 += 1;
+    if (!u.lastLoginAt) neverLogin += 1;
+    else {
+      if (lt >= c24) act24 += 1;
+      if (lt >= c7) act7 += 1;
+      if (lt >= c30) act30 += 1;
+    }
+  }
+
+  let lockedCount = 0;
+  for (const att of Object.values(store.attempts || {})) {
+    if (att?.lockedUntil && att.lockedUntil > now) lockedCount += 1;
+  }
+
+  const resets24h = (store.resets || []).filter((r) => {
+    const t = r.expiresAt ? r.expiresAt - 15 * 60 * 1000 : 0;
+    return t >= c24;
+  }).length;
+
+  const dailySeries = [];
+  const todayUtc = new Date();
+  todayUtc.setUTCHours(0, 0, 0, 0);
+  for (let i = 13; i >= 0; i -= 1) {
+    const day = new Date(todayUtc.getTime() - i * 86400 * 1000).toISOString().slice(0, 10);
+    dailySeries.push({
+      date: day,
+      signups: store.users.filter((u) => String(u.createdAt || '').slice(0, 10) === day).length,
+      logins: store.users.filter((u) => String(u.lastLoginAt || '').slice(0, 10) === day).length,
+    });
+  }
+
+  return {
+    generatedAt: nowUtcIso(),
+    summary: {
+      totalUsers: store.users.length,
+      newUsers24h: new24,
+      newUsers7d: new7,
+      newUsers30d: new30,
+      activeUsers24h: act24,
+      activeUsers7d: act7,
+      activeUsers30d: act30,
+      neverLoggedInCount: neverLogin,
+      resetRequests24h: resets24h,
+      resetRequestsTotal: (store.resets || []).length,
+      lockedScopesCount: lockedCount,
+    },
+    dailySeries,
+    appStats: appsStats,
+  };
+}
+
+function buildDevAdminUsers(store, urlObj, userAppRowsMap = {}) {
+  const q = (urlObj.searchParams.get('q') || '').trim().toLowerCase();
+  const sort = (urlObj.searchParams.get('sort') || 'created_desc').trim();
+  const page = Math.max(1, Number(urlObj.searchParams.get('page')) || 1);
+  const limit = Math.max(1, Math.min(100, Number(urlObj.searchParams.get('limit')) || 20));
+
+  let list = store.users.filter((u) => !q || String(u.email).toLowerCase().includes(q));
+  list = [...list].sort((a, b) => {
+    if (sort === 'created_asc') return String(a.createdAt).localeCompare(String(b.createdAt)) || a.id - b.id;
+    if (sort === 'login_desc') {
+      if (!a.lastLoginAt && !b.lastLoginAt) return b.id - a.id;
+      if (!a.lastLoginAt) return 1;
+      if (!b.lastLoginAt) return -1;
+      return String(b.lastLoginAt).localeCompare(String(a.lastLoginAt)) || b.id - a.id;
+    }
+    if (sort === 'id_desc') return b.id - a.id;
+    if (sort === 'id_asc') return a.id - b.id;
+    return String(b.createdAt).localeCompare(String(a.createdAt)) || b.id - a.id;
+  });
+
+  const total = list.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const offset = (safePage - 1) * limit;
+  const now = Date.now();
+
+  const items = list.slice(offset, offset + limit).map((u) => {
+    const att = store.attempts?.[`login:${u.email}`];
+    const isLocked = Boolean(att?.lockedUntil && att.lockedUntil > now);
+    const retryAfterSec = isLocked ? Math.max(0, Math.ceil((att.lockedUntil - now) / 1000)) : 0;
+    const resetCount = (store.resets || []).filter((r) => r.userId === u.id).length;
+    return {
+      id: u.id,
+      email: u.email,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt || u.createdAt,
+      lastLoginAt: u.lastLoginAt ?? null,
+      resetCount,
+      isLocked,
+      retryAfterSec,
+      isAdmin: isDevAdminEmail(u.email),
+      isPremium: Boolean(u.isPremium),
+      appUsage: userAppRowsMap[u.id] || [],
+    };
+  });
+
+  return {
+    items,
+    query: { q, sort },
+    pagination: { page: safePage, limit, total, totalPages },
+  };
+}
+
+function buildDevAdminUsage(store, appsStats = []) {
+  const now = Date.now();
+  const c7 = now - 7 * 86400 * 1000;
+  const c30 = now - 30 * 86400 * 1000;
+  const totalUsers = store.users.length;
+  let active7d = 0;
+  let active30d = 0;
+  let repeatLoginCount = 0;
+  let neverLoggedInCount = 0;
+
+  for (const u of store.users) {
+    if (!u.lastLoginAt) {
+      neverLoggedInCount += 1;
+      continue;
+    }
+    const lt = Date.parse(u.lastLoginAt);
+    const ct = u.createdAt ? Date.parse(u.createdAt) : 0;
+    if (lt >= c7) active7d += 1;
+    if (lt >= c30) active30d += 1;
+    if (u.lastLoginAt > u.createdAt && lt >= ct) repeatLoginCount += 1;
+  }
+
+  const recentActiveUsers = [...store.users]
+    .filter((u) => Boolean(u.lastLoginAt))
+    .sort((a, b) => String(b.lastLoginAt).localeCompare(String(a.lastLoginAt)) || b.id - a.id)
+    .slice(0, 10)
+    .map(formatUser);
+
+  return {
+    generatedAt: nowUtcIso(),
+    engagement: {
+      totalUsers,
+      active7dCount: active7d,
+      active30dCount: active30d,
+      active7dRate: totalUsers > 0 ? Math.round((active7d / totalUsers) * 1000) / 10 : 0,
+      active30dRate: totalUsers > 0 ? Math.round((active30d / totalUsers) * 1000) / 10 : 0,
+      repeatLoginCount,
+      neverLoggedInCount,
+    },
+    apps: appsStats,
+    recentActiveUsers,
+    eventTracking: {
+      tableExists: false,
+      events24h: 0,
+    },
+  };
 }
 
 function timingSafeCsrfCheck(expected, provided) {
@@ -293,6 +499,48 @@ export async function handleDevAuthRequest(req, res, options = {}) {
     const payload = buildMePayload(store, sess);
     await saveStore(store);
     sendJson(200, payload);
+    return;
+  }
+
+  if (
+    method === 'GET' &&
+    (action === 'admin_overview' ||
+      action === 'admin_users' ||
+      action === 'admin_usage' ||
+      action === 'admin_ticket_stats')
+  ) {
+    const check = requireDevAdmin(store, sess);
+    await saveStore(store);
+    if (!check.ok) {
+      sendJson(check.status, check.body);
+      return;
+    }
+    const adminCtx =
+      typeof options.getDevAdminData === 'function' ? await options.getDevAdminData() : null;
+    if (action === 'admin_overview') {
+      sendJson(200, buildDevAdminOverview(store, adminCtx?.appsStats || []));
+      return;
+    }
+    if (action === 'admin_users') {
+      sendJson(200, buildDevAdminUsers(store, urlObj, adminCtx?.userAppRowsMap || {}));
+      return;
+    }
+    if (action === 'admin_usage') {
+      sendJson(200, buildDevAdminUsage(store, adminCtx?.appsStats || []));
+      return;
+    }
+    const selectedUserId = Number(urlObj.searchParams.get('userId')) || 0;
+    const statsPayload =
+      typeof options.getDevTicketStats === 'function'
+        ? await options.getDevTicketStats({
+            users: store.users.map((u) => ({
+              ...formatUser(u),
+              isAdmin: isDevAdminEmail(u.email),
+            })),
+            selectedUserId,
+          })
+        : null;
+    sendJson(200, statsPayload || { generatedAt: nowUtcIso(), overall: {}, users: [], selectedUser: null });
     return;
   }
 
@@ -598,6 +846,32 @@ export async function handleDevAuthRequest(req, res, options = {}) {
     };
     await saveStore(store);
     sendJson(200, payload);
+    return;
+  }
+
+  if (action === 'admin_set_premium') {
+    const check = requireDevAdmin(store, sess);
+    if (!check.ok) {
+      await saveStore(store);
+      sendJson(check.status, check.body);
+      return;
+    }
+    const targetId = Number(body.userId) || 0;
+    const targetUser = store.users.find((u) => u.id === targetId);
+    if (!targetUser) {
+      await saveStore(store);
+      sendJson(404, { error: '대상 회원을 찾을 수 없습니다.' });
+      return;
+    }
+    targetUser.isPremium = Boolean(body.isPremium);
+    targetUser.updatedAt = nowUtcIso();
+    await saveStore(store);
+    sendJson(200, {
+      ok: true,
+      userId: targetUser.id,
+      email: targetUser.email,
+      isPremium: targetUser.isPremium,
+    });
     return;
   }
 

@@ -5,6 +5,7 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Megaphone,
   RefreshCw,
   Shield,
   UserCircle2,
@@ -25,6 +26,7 @@ interface RightMenuDrawerProps {
   onLogout: () => void;
   onSyncNow?: () => void;
   onInstallShortcut?: () => void;
+  onOpenNotices?: () => void;
 }
 
 function formatDateTime(isoStr: string | null | undefined): string {
@@ -49,6 +51,7 @@ export const RightMenuDrawer: React.FC<RightMenuDrawerProps> = ({
   onLogout,
   onSyncNow,
   onInstallShortcut,
+  onOpenNotices,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -204,6 +207,27 @@ export const RightMenuDrawer: React.FC<RightMenuDrawerProps> = ({
                   <ChevronRight size={16} className="muted" />
                 </button>
               </>
+            )}
+
+            {onOpenNotices && (
+              <button
+                type="button"
+                id="btn-drawer-notices"
+                className="right-drawer-item"
+                onClick={() => {
+                  onClose();
+                  onOpenNotices();
+                }}
+              >
+                <div className="right-drawer-item-left">
+                  <Megaphone size={18} color="#38bdf8" />
+                  <div>
+                    <div className="right-drawer-item-title">공지사항</div>
+                    <div className="right-drawer-item-sub">업데이트 및 안내 사항</div>
+                  </div>
+                </div>
+                <ChevronRight size={16} className="muted" />
+              </button>
             )}
 
             {showInstallShortcut && onInstallShortcut && (

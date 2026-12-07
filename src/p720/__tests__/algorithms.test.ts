@@ -274,4 +274,53 @@ describe('720PGC analytics, algorithms, and backtest', () => {
     const suffix1Set = new Set(multiTickets.map((t) => t.digits[5]));
     expect(suffix1Set.size).toBe(5);
   });
+
+  it('controls cross-slot duplicate digits via allowSameNumbersWithOtherSets (default false)', () => {
+    const conv = analyzeConvergence(draws, false, 2.5);
+    const evaluation = evaluateComposite(
+      {
+        allDraws: draws,
+        filteredDraws: draws.slice(-60),
+        includeBonus: false,
+        convergence: conv,
+        personalInput: DEFAULT_PERSONAL_INPUT,
+        personalLuck: null,
+        params: {
+          tolerancePct: 2.5,
+          convergenceWindowOverride: null,
+          emaHalfLife: 12,
+          markovBlend: 0.7,
+        },
+      },
+      DEFAULT_WEIGHTS,
+      ALL_ENABLED,
+    );
+
+    const tickets = generatePensionTickets(
+      evaluation,
+      DEFAULT_PERSONAL_INPUT,
+      DEFAULT_PENSION_FILTER,
+      {
+        samplingMode: 'top',
+        seed: 42,
+        drawsForSynergy: draws,
+        purchasePlan: {
+          slots: [
+            { id: 's1', mode: 'allGroupsSet', count: 3, allowSameNumbersWithOtherSets: false },
+            { id: 's2', mode: 'allGroupsSet', count: 3, allowSameNumbersWithOtherSets: false },
+            { id: 's3', mode: 'allGroupsSet', count: 3, allowSameNumbersWithOtherSets: true },
+          ],
+        },
+      },
+    );
+
+    const s1Keys = tickets.filter((t) => t.slotIndex === 1).map((t) => t.digits.join(''));
+    const s2Keys = tickets.filter((t) => t.slotIndex === 2).map((t) => t.digits.join(''));
+    const s3Keys = tickets.filter((t) => t.slotIndex === 3).map((t) => t.digits.join(''));
+
+    // Slot 2 (default false) must have zero duplicate 6-digit numbers with Slot 1
+    expect(s2Keys.some((k) => s1Keys.includes(k))).toBe(false);
+    // Slot 3 (allowSameNumbersWithOtherSets: true) can reuse the top numbers from Slot 1
+    expect(s3Keys[0]).toBe(s1Keys[0]);
+  });
 });

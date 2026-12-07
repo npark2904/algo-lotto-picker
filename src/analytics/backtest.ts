@@ -8,6 +8,8 @@ import type {
   CompositeEvaluation,
   CustomPreset,
   LottoDraw,
+  ManualPickRecord,
+  PeriodPreset,
   PersonalCondenserInput,
   PredictorEnabledMap,
   PredictorWeights,
@@ -19,6 +21,8 @@ import { evaluateMatchRank } from '../utils/combinatorics';
 import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
 import { normalizePurchasePlan } from '../utils/purchasePlan';
 import { analyzeConvergence } from './convergence';
+import { filterDrawsByPeriod } from './frequency';
+import { analyzePersonalLuck } from './personalLuck';
 
 const GROUP_ROW_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
 
@@ -44,11 +48,13 @@ export interface BacktestOptions {
   testRoundCount: number;
   gamesPerRound: number;
   includeBonus: boolean;
+  periodPreset?: Exclude<PeriodPreset, 'custom'>;
   weights: PredictorWeights;
   enabledMap: PredictorEnabledMap;
   params: AlgorithmParams;
   filter: CombinationFilterConfig;
   personalInput?: PersonalCondenserInput;
+  manualPickHistory?: ManualPickRecord[];
   purchasePlan?: PurchasePlan;
   customPresets?: CustomPreset[];
 }
@@ -76,7 +82,7 @@ function createSeededRand(seedInit: number): () => number {
   };
 }
 
-function createRoundRandomPersonalInput(
+export function createRoundRandomPersonalInput(
   round: number,
   excluded: number[],
 ): PersonalCondenserInput {
@@ -117,6 +123,8 @@ function rankQuality(res: ReturnType<typeof evaluateMatchRank>): number {
 }
 
 interface BacktestAccumState {
+  totalCost: number;
+  totalPrize: number;
   rankCounts: {
     rank1: number;
     rank2: number;
@@ -140,6 +148,8 @@ function initBacktestContext(opts: BacktestOptions) {
     : buildBacktestPlan(opts.gamesPerRound);
   const effectiveGamesPerRound = btPlan.slips.reduce((acc, s) => acc + s.rows.length, 0);
   const state: BacktestAccumState = {
+    totalCost: 0,
+    totalPrize: 0,
     rankCounts: {
       rank1: 0,
       rank2: 0,
@@ -219,7 +229,9 @@ function stepBacktestRound(
 ) {
   const target = sorted[idx];
   const history = sorted.slice(0, idx); // Strictly causal: zero future leakage
-  const filteredHistory = history.slice(-52);
+  const filteredHistory = filterDrawsByPeriod(history, {
+    preset: opts.periodPreset ?? '1y',
+  });
 
   const slipConfigs = btPlan.slips.map((slip) => resolveSlipStrategyForBacktest(slip, opts));
   const anyPersonalUsed = slipConfigs.some(
@@ -234,6 +246,12 @@ function stepBacktestRound(
       ? { ...normalizedPersonal, enabled: true }
       : createRoundRandomPersonalInput(target.round, normalizedPersonal.excluded)
     : EMPTY_PERSONAL;
+
+  const pastManualPicks = anyPersonalUsed
+    ? (opts.manualPickHistory ?? []).filter((rec) => rec.targetRound < target.round)
+    : [];
+  const roundPersonalLuck =
+    pastManualPicks.length > 0 ? analyzePersonalLuck(pastManualPicks, history) : null;
 
   const convergenceCache = new Map<string, ReturnType<typeof analyzeConvergence>>();
   const evalCache = new Map<string, CompositeEvaluation>();
@@ -277,7 +295,7 @@ function stepBacktestRound(
           includeBonus: opts.includeBonus,
           convergence: conv,
           personalInput: usePersonal ? roundPersonalInput : EMPTY_PERSONAL,
-          personalLuck: null,
+          personalLuck: usePersonal ? roundPersonalLuck : null,
           params: cfg.params,
         },
         cfg.weights,
@@ -312,16 +330,30 @@ function stepBacktestRound(
   let bestRankLabel = '0개 일치';
   let bestQuality = -1;
   let bestLineIndex = 0;
+  const roundCost = tickets.length * 1000;
+  let roundPrize = 0;
 
   tickets.forEach((t, lineIdx) => {
     const res = evaluateMatchRank(t.numbers, target.numbers, target.bonus);
     state.totalMatches += res.matchCount;
-    if (res.rank === 1) state.rankCounts.rank1 += 1;
-    else if (res.rank === 2) state.rankCounts.rank2 += 1;
-    else if (res.rank === 3) state.rankCounts.rank3 += 1;
-    else if (res.rank === 4) state.rankCounts.rank4 += 1;
-    else if (res.rank === 5) state.rankCounts.rank5 += 1;
-    else state.rankCounts.miss += 1;
+    if (res.rank === 1) {
+      state.rankCounts.rank1 += 1;
+      roundPrize += target.firstPrizeAmount || 0;
+    } else if (res.rank === 2) {
+      state.rankCounts.rank2 += 1;
+      roundPrize += target.secondPrizeAmount ?? 0;
+    } else if (res.rank === 3) {
+      state.rankCounts.rank3 += 1;
+      roundPrize += target.thirdPrizeAmount ?? 0;
+    } else if (res.rank === 4) {
+      state.rankCounts.rank4 += 1;
+      roundPrize += target.fourthPrizeAmount ?? 50000;
+    } else if (res.rank === 5) {
+      state.rankCounts.rank5 += 1;
+      roundPrize += target.fifthPrizeAmount ?? 5000;
+    } else {
+      state.rankCounts.miss += 1;
+    }
 
     const quality = rankQuality(res);
     if (quality > bestQuality) {
@@ -331,6 +363,9 @@ function stepBacktestRound(
       bestLineIndex = lineIdx;
     }
   });
+
+  state.totalCost += roundCost;
+  state.totalPrize += roundPrize;
 
   state.details.push({
     round: target.round,
@@ -343,6 +378,8 @@ function stepBacktestRound(
     top15PoolHits: top15Hits,
     top15Numbers,
     generatedLines: tickets.map((t) => t.numbers),
+    roundCost,
+    roundPrize,
   });
 }
 
@@ -356,6 +393,9 @@ function finalizeBacktestResult(
       testedRounds: 0,
       gamesPerRound: effectiveGamesPerRound,
       totalGames: 0,
+      totalCost: 0,
+      totalPrize: 0,
+      roiPct: 0,
       avgMatchesPerGame: 0,
       randomExpectedPerGame: 0.8,
       liftPct: 0,
@@ -369,11 +409,15 @@ function finalizeBacktestResult(
   const avgMatchesPerGame = totalGames > 0 ? state.totalMatches / totalGames : 0;
   const randomExpectedPerGame = 6 * (6 / 45); // 0.80
   const liftPct = ((avgMatchesPerGame - randomExpectedPerGame) / randomExpectedPerGame) * 100;
+  const roiPct = state.totalCost > 0 ? Number(((state.totalPrize / state.totalCost) * 100).toFixed(1)) : 0;
 
   return {
     testedRounds,
     gamesPerRound: effectiveGamesPerRound,
     totalGames,
+    totalCost: state.totalCost,
+    totalPrize: state.totalPrize,
+    roiPct,
     avgMatchesPerGame: Number(avgMatchesPerGame.toFixed(3)),
     randomExpectedPerGame: Number(randomExpectedPerGame.toFixed(2)),
     liftPct: Number(liftPct.toFixed(1)),

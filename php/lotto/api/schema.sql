@@ -14,7 +14,11 @@ CREATE TABLE IF NOT EXISTS draws (
     n6 INTEGER NOT NULL,
     bonus INTEGER NOT NULL,
     first_prize_amount INTEGER NOT NULL DEFAULT 0,
-    first_prize_winners INTEGER NOT NULL DEFAULT 0
+    first_prize_winners INTEGER NOT NULL DEFAULT 0,
+    second_prize_amount INTEGER NOT NULL DEFAULT 0,
+    third_prize_amount INTEGER NOT NULL DEFAULT 0,
+    fourth_prize_amount INTEGER NOT NULL DEFAULT 50000,
+    fifth_prize_amount INTEGER NOT NULL DEFAULT 5000
 );
 
 CREATE TABLE IF NOT EXISTS app_meta (

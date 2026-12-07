@@ -222,22 +222,14 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
   },
 ];
 
-export function evaluateComposite(
-  ctx: PredictorContext,
+export function evaluateCompositeFromResults(
+  results: Partial<Record<PredictorId, PredictorResult>>,
   weights: PredictorWeights,
   enabledMap: PredictorEnabledMap,
-  options?: { skipDisabled?: boolean },
 ): CompositeEvaluation {
-  const results = {} as Record<PredictorId, PredictorResult>;
   let activeWeightSum = 0;
-
   for (const predictor of PREDICTOR_LIST) {
-    const isActive = Boolean(enabledMap[predictor.id] && (weights[predictor.id] ?? 0) > 0);
-    if (options?.skipDisabled && !isActive) {
-      continue;
-    }
-    results[predictor.id] = predictor.evaluate(ctx);
-    if (isActive) {
+    if (enabledMap[predictor.id] && (weights[predictor.id] ?? 0) > 0) {
       activeWeightSum += weights[predictor.id];
     }
   }
@@ -269,7 +261,78 @@ export function evaluateComposite(
   return {
     compositeScores,
     breakdown,
-    results,
+    results: results as Record<PredictorId, PredictorResult>,
     topNumbers,
   };
+}
+
+export function evaluateComposite(
+  ctx: PredictorContext,
+  weights: PredictorWeights,
+  enabledMap: PredictorEnabledMap,
+  options?: { skipDisabled?: boolean },
+): CompositeEvaluation {
+  const results: Partial<Record<PredictorId, PredictorResult>> = {};
+
+  for (const predictor of PREDICTOR_LIST) {
+    const isActive = Boolean(enabledMap[predictor.id] && (weights[predictor.id] ?? 0) > 0);
+    if (options?.skipDisabled && !isActive) {
+      continue;
+    }
+    results[predictor.id] = predictor.evaluate(ctx);
+  }
+
+  return evaluateCompositeFromResults(results, weights, enabledMap);
+}
+
+/**
+ * 해당 전략/프리셋이 1단계 '불운 역전(personalCondenser)' 알고리즘을 실질적으로 사용하는지 판별합니다.
+ */
+export function usesPersonalCondenser(
+  weights?: Partial<PredictorWeights> | null,
+  enabledMap?: Partial<PredictorEnabledMap> | null,
+): boolean {
+  return Boolean(enabledMap?.personalCondenser && (weights?.personalCondenser ?? 0) > 0);
+}
+
+/**
+ * 1단계 마킹 번호가 없을 때 불운 역전(personalCondenser)을 강제로 OFF(0%) 처리한 전략 사본을 반환합니다.
+ */
+export function stripPersonalCondenser(
+  weights: PredictorWeights,
+  enabledMap: PredictorEnabledMap,
+): { weights: PredictorWeights; enabledMap: PredictorEnabledMap } {
+  return {
+    weights: { ...weights, personalCondenser: 0 },
+    enabledMap: { ...enabledMap, personalCondenser: false },
+  };
+}
+
+/**
+ * 1단계 마킹 번호가 없을 때 프리셋 자체를 비활성화해야 하는지 판별합니다.
+ * ('balanced' 균형 복합은 불운 역전만 제외하고 계속 사용할 수 있습니다.)
+ */
+export function isPresetDisabledWithoutPersonal(
+  presetId: string,
+  weights?: Partial<PredictorWeights> | null,
+  enabledMap?: Partial<PredictorEnabledMap> | null,
+  hasPersonalMarkings = false,
+): boolean {
+  if (hasPersonalMarkings) return false;
+  if (presetId === 'balanced') return false;
+  return usesPersonalCondenser(weights, enabledMap);
+}
+
+/**
+ * 1단계 마킹 번호가 없을 때 '균형 복합' 프리셋에 '(불운 역전 제외)' 표기를 붙입니다.
+ */
+export function getPresetDisplayLabel(
+  presetId: string,
+  label: string,
+  hasPersonalMarkings: boolean,
+): string {
+  if (!hasPersonalMarkings && presetId === 'balanced') {
+    return `${label} (불운 역전 제외)`;
+  }
+  return label;
 }

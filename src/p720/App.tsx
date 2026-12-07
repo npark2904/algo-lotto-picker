@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { AuthGatePanel } from '../components/AuthGatePanel';
+import { MobileStepNavigator } from '../components/MobileStepNavigator';
+import { NoticeModal } from '../components/NoticeModal';
 import { PwaInstallGuideModal } from '../components/PwaInstallGuideModal';
 import { RightMenuDrawer } from '../components/RightMenuDrawer';
 import {
@@ -36,7 +38,11 @@ import {
   type BeforeInstallPromptEvent,
   type MobileInstallEnv,
 } from '../utils/pwaInstall';
-import { evaluateComposite, PREDICTOR_PRESETS } from './algorithms/registry';
+import {
+  evaluateComposite,
+  PREDICTOR_PRESETS,
+  stripPersonalCondenser,
+} from './algorithms/registry';
 import {
   generatePensionTickets,
   type SlotEvaluationInput,
@@ -160,6 +166,7 @@ const App: React.FC = () => {
     }
   });
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
 
   const [topMenu, setTopMenu] = useState<TopMenu>('info');
@@ -167,6 +174,7 @@ const App: React.FC = () => {
   const [predictStep, setPredictStep] = useState<PredictStep>(1);
 
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>({ preset: '1y' });
+  const [predictPeriodPreset, setPredictPeriodPreset] = useState<Exclude<PeriodPreset, 'custom'>>('1y');
   const [includeBonus, setIncludeBonus] = useState(false);
   const [regenCounter, setRegenCounter] = useState(0);
   const [entropyState, setEntropyState] = useState<EntropyPayload>({
@@ -292,7 +300,7 @@ const App: React.FC = () => {
   }, [authUser]);
 
   useEffect(() => {
-    if (authUser && topMenu === 'predict' && predictStep === 4) {
+    if (authUser && topMenu === 'predict' && predictStep === 5) {
       refreshPhysicalEntropy();
     }
   }, [authUser, topMenu, predictStep, regenCounter, refreshPhysicalEntropy]);
@@ -398,6 +406,11 @@ const App: React.FC = () => {
     [allDraws, periodFilter],
   );
 
+  const predictFilteredDraws = useMemo(
+    () => filterDrawsByPeriod(allDraws, { preset: predictPeriodPreset }),
+    [allDraws, predictPeriodPreset],
+  );
+
   const slotFrequencies = useMemo(
     () => computeAllSlotFrequencies(filteredDraws, includeBonus, allDraws),
     [filteredDraws, includeBonus, allDraws],
@@ -432,22 +445,35 @@ const App: React.FC = () => {
     [userState.manualPickHistory, allDraws],
   );
 
+  const hasPersonalMarkings = useMemo(() => {
+    const norm = normalizePersonalInput(userState.personalInput);
+    return norm.gamesA.length > 0 || norm.gamesB.length > 0;
+  }, [userState.personalInput]);
+
+  const effectiveRootStrategy = useMemo(
+    () =>
+      hasPersonalMarkings
+        ? { weights: userState.weights, enabledMap }
+        : stripPersonalCondenser(userState.weights, enabledMap),
+    [hasPersonalMarkings, userState.weights, enabledMap],
+  );
+
   const evaluation = useMemo(
     () =>
       evaluateComposite(
         {
           allDraws,
-          filteredDraws,
+          filteredDraws: predictFilteredDraws,
           includeBonus,
           convergence,
           personalInput: userState.personalInput,
           personalLuck,
           params,
         },
-        userState.weights,
-        enabledMap,
+        effectiveRootStrategy.weights,
+        effectiveRootStrategy.enabledMap,
       ),
-    [allDraws, filteredDraws, includeBonus, convergence, userState.personalInput, personalLuck, params, userState.weights, enabledMap],
+    [allDraws, predictFilteredDraws, includeBonus, convergence, userState.personalInput, personalLuck, params, effectiveRootStrategy],
   );
 
   const generatedTickets = useMemo(() => {
@@ -460,15 +486,18 @@ const App: React.FC = () => {
       '사용자 맞춤 복합';
 
     const slotEvaluations: SlotEvaluationInput[] = plan.slots.map((slot) => {
-      let w = userState.weights;
-      let e = enabledMap;
+      let w = effectiveRootStrategy.weights;
+      let e = effectiveRootStrategy.enabledMap;
       let p = params;
       let f = filterConfig;
       let label = currentPresetLabel;
 
       if (slot.presetId === 'slot-custom' && slot.customWeights && slot.customEnabled) {
-        w = slot.customWeights;
-        e = slot.customEnabled;
+        const cleaned = hasPersonalMarkings
+          ? { weights: slot.customWeights, enabledMap: slot.customEnabled }
+          : stripPersonalCondenser(slot.customWeights, slot.customEnabled);
+        w = cleaned.weights;
+        e = cleaned.enabledMap;
         p = slot.customParams ?? params;
         f = slot.customFilterConfig ?? filterConfig;
         label = '커스텀 전략';
@@ -477,8 +506,11 @@ const App: React.FC = () => {
           PREDICTOR_PRESETS.find((pr) => pr.id === slot.presetId) ||
           userState.customPresets.find((cp) => cp.id === slot.presetId);
         if (found) {
-          w = found.weights;
-          e = found.enabled;
+          const cleaned = hasPersonalMarkings
+            ? { weights: found.weights, enabledMap: found.enabled }
+            : stripPersonalCondenser(found.weights, found.enabled);
+          w = cleaned.weights;
+          e = cleaned.enabledMap;
           p = slot.customParams ?? params;
           f = slot.customFilterConfig ?? filterConfig;
           label = found.label;
@@ -491,7 +523,7 @@ const App: React.FC = () => {
         cachedEval = evaluateComposite(
           {
             allDraws,
-            filteredDraws,
+            filteredDraws: predictFilteredDraws,
             includeBonus,
             convergence,
             personalInput: userState.personalInput,
@@ -519,7 +551,7 @@ const App: React.FC = () => {
       { ...userState.personalInput, enabled: true },
       filterConfig,
       {
-      samplingMode: 'weighted',
+      samplingMode: 'top',
       nistHex: entropyState.nistHex,
       drawsForSynergy: allDraws,
       includeBonus,
@@ -531,7 +563,7 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     allDraws,
-    filteredDraws,
+    predictFilteredDraws,
     includeBonus,
     convergence,
     userState.personalInput,
@@ -596,6 +628,39 @@ const App: React.FC = () => {
       activePreset: userState.activePreset === presetId ? 'balanced' : userState.activePreset,
       customPresets: nextList,
     });
+  };
+
+  const handleApplyTunedWeights = (
+    nextWeights: PredictorWeights,
+    nextEnabled: PredictorEnabledMap,
+    presetLabel?: string,
+  ) => {
+    const cleanWeights = { ...nextWeights };
+    const cleanEnabled = { ...nextEnabled };
+    const trimmed = presetLabel?.trim();
+    if (trimmed) {
+      const newPreset: CustomPreset = {
+        id: `custom-${Date.now()}`,
+        label: trimmed,
+        weights: cleanWeights,
+        enabled: cleanEnabled,
+        createdAt: new Date().toISOString(),
+      };
+      persistUserState({
+        ...userState,
+        activePreset: newPreset.id,
+        weights: cleanWeights,
+        enabledMap: cleanEnabled,
+        customPresets: [newPreset, ...userState.customPresets].slice(0, 30),
+      });
+    } else {
+      persistUserState({
+        ...userState,
+        activePreset: 'custom',
+        weights: cleanWeights,
+        enabledMap: cleanEnabled,
+      });
+    }
   };
 
   const handleSaveTickets = () => {
@@ -765,8 +830,11 @@ const App: React.FC = () => {
       </header>
 
       <div className="workspace-body">
+        {topMenu === 'predict' && (
+          <MobileStepNavigator step={predictStep} onChangeStep={setPredictStep} />
+        )}
         <aside className="sidebar">
-          <div className="sidebar-card">
+          <div className={`sidebar-card ${topMenu === 'predict' ? 'sidebar-card-predict-steps' : ''}`}>
             <div className="sidebar-section-title">
               {topMenu === 'info'
                 ? '정보 분석 메뉴'
@@ -807,12 +875,13 @@ const App: React.FC = () => {
 
             {topMenu === 'predict' && (
               <div className="sidebar-menu">
-                {([1, 2, 3, 4] as PredictStep[]).map((st) => {
+                {([1, 2, 3, 4, 5] as PredictStep[]).map((st) => {
                   const labels: Record<PredictStep, string> = {
                     1: '불운 역전 마킹 (선택)',
                     2: '구매 계획',
-                    3: '전략 · 알고리즘 선택',
-                    4: '최종 추천 번호',
+                    3: '전략 · 알고리즘 튜닝',
+                    4: '전략 적용/검증',
+                    5: '최종 추천 번호',
                   };
                   return (
                     <button
@@ -851,65 +920,69 @@ const App: React.FC = () => {
             <div className="sidebar-section-title" style={{ marginBottom: 4 }}>
               분석 기준 설정
             </div>
-            <div style={{ fontSize: 12 }} className="muted">
-              조회 구간: <strong>{filteredDraws.length}회차</strong>
-              {filteredDraws.length > 0
-                ? ` (${filteredDraws[0].round}~${filteredDraws[filteredDraws.length - 1].round}회)`
-                : ''}
-            </div>
+            {topMenu === 'info' && (
+              <>
+                <div style={{ fontSize: 12 }} className="muted">
+                  조회 구간: <strong>{filteredDraws.length}회차</strong>
+                  {filteredDraws.length > 0
+                    ? ` (${filteredDraws[0].round}~${filteredDraws[filteredDraws.length - 1].round}회)`
+                    : ''}
+                </div>
 
-            <div className="sidebar-period-grid">
-              {PERIOD_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`period-btn ${periodFilter.preset === opt.id ? 'active' : ''}`}
-                  style={{
-                    border: '1px solid var(--border-subtle)',
-                    background:
-                      periodFilter.preset === opt.id ? 'var(--accent-blue)' : 'var(--bg-root)',
-                    color: periodFilter.preset === opt.id ? '#fff' : 'var(--text-secondary)',
-                  }}
-                  onClick={() => setPeriodFilter((prev) => ({ ...prev, preset: opt.id }))}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+                <div className="sidebar-period-grid">
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`period-btn ${periodFilter.preset === opt.id ? 'active' : ''}`}
+                      style={{
+                        border: '1px solid var(--border-subtle)',
+                        background:
+                          periodFilter.preset === opt.id ? 'var(--accent-blue)' : 'var(--bg-root)',
+                        color: periodFilter.preset === opt.id ? '#fff' : 'var(--text-secondary)',
+                      }}
+                      onClick={() => setPeriodFilter((prev) => ({ ...prev, preset: opt.id }))}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
 
-            {periodFilter.preset === 'custom' && (
-              <div className="row-wrap" style={{ fontSize: 12, marginTop: 4 }}>
-                <input
-                  type="number"
-                  className="input-field"
-                  style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
-                  min={1}
-                  max={latestRound || 1000}
-                  value={periodFilter.startRound ?? 1}
-                  onChange={(e) =>
-                    setPeriodFilter((prev) => ({
-                      ...prev,
-                      startRound: Number(e.target.value) || 1,
-                    }))
-                  }
-                />
-                <span>~</span>
-                <input
-                  type="number"
-                  className="input-field"
-                  style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
-                  min={1}
-                  max={latestRound || 1000}
-                  value={periodFilter.endRound ?? latestRound}
-                  onChange={(e) =>
-                    setPeriodFilter((prev) => ({
-                      ...prev,
-                      endRound: Number(e.target.value) || latestRound,
-                    }))
-                  }
-                />
-                <span>회</span>
-              </div>
+                {periodFilter.preset === 'custom' && (
+                  <div className="row-wrap" style={{ fontSize: 12, marginTop: 4 }}>
+                    <input
+                      type="number"
+                      className="input-field"
+                      style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
+                      min={1}
+                      max={latestRound || 1000}
+                      value={periodFilter.startRound ?? 1}
+                      onChange={(e) =>
+                        setPeriodFilter((prev) => ({
+                          ...prev,
+                          startRound: Number(e.target.value) || 1,
+                        }))
+                      }
+                    />
+                    <span>~</span>
+                    <input
+                      type="number"
+                      className="input-field"
+                      style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
+                      min={1}
+                      max={latestRound || 1000}
+                      value={periodFilter.endRound ?? latestRound}
+                      onChange={(e) =>
+                        setPeriodFilter((prev) => ({
+                          ...prev,
+                          endRound: Number(e.target.value) || latestRound,
+                        }))
+                      }
+                    />
+                    <span>회</span>
+                  </div>
+                )}
+              </>
             )}
 
             <label
@@ -991,14 +1064,18 @@ const App: React.FC = () => {
                 <PredictorTab
                   step={predictStep}
                   onChangeStep={setPredictStep}
+                  isPremium={Boolean(authUser.isPremium)}
                   allDraws={allDraws}
                   includeBonus={includeBonus}
+                  predictPeriodPreset={predictPeriodPreset}
+                  onChangePredictPeriodPreset={setPredictPeriodPreset}
                   weights={userState.weights}
                   enabledMap={enabledMap}
                   activePreset={userState.activePreset}
                   customPresets={userState.customPresets}
                   params={params}
                   personalInput={userState.personalInput}
+                  manualPickHistory={userState.manualPickHistory}
                   purchasePlan={userState.purchasePlan}
                   filterConfig={filterConfig}
                   evaluation={evaluation}
@@ -1023,6 +1100,7 @@ const App: React.FC = () => {
                       enabledMap: { ...enabledMap, [id]: !enabledMap[id] },
                     })
                   }
+                  onApplyTunedWeights={handleApplyTunedWeights}
                   onChangeParams={(next) => persistUserState({ ...userState, params: next })}
                   onChangePersonalInput={(next) =>
                     persistUserState({ ...userState, personalInput: next })
@@ -1075,6 +1153,12 @@ const App: React.FC = () => {
         onLogout={() => void handleLogout()}
         onSyncNow={() => void handleSyncNow()}
         onInstallShortcut={() => setInstallGuideOpen(true)}
+        onOpenNotices={() => setNoticeModalOpen(true)}
+      />
+
+      <NoticeModal
+        isOpen={noticeModalOpen}
+        onClose={() => setNoticeModalOpen(false)}
       />
 
       {showMobileInstallUi && !installBannerDismissed && (

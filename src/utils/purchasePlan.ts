@@ -24,6 +24,7 @@ export const DEFAULT_PURCHASE_PLAN: PurchasePlan = {
     {
       id: 'slip-1',
       rows: ['A', 'A', 'B', 'C', 'D'],
+      allowSameNumbersWithOtherSets: false,
       presetId: 'current',
     },
   ],
@@ -84,18 +85,13 @@ export function getNextGroupKey(rows: SlipGroupKey[]): SlipGroupKey | null {
 
 export function formatSlipGroupsSummary(rows: SlipGroupKey[]): string {
   const stats = getSlipGroupStats(rows);
-  if (stats.length === 1 && stats[0].count > 1) {
-    return `${stats[0].key}×${stats[0].count} (전체 동일)`;
-  }
-  if (stats.every((s) => s.count === 1)) {
-    return `${stats.map((s) => s.key).join(' · ')} (모두 개별)`;
-  }
   return stats.map((s) => (s.count > 1 ? `${s.key}×${s.count}` : s.key)).join(' · ');
 }
 
 interface LegacySlipShape {
   id?: string;
   rows?: unknown[];
+  allowSameNumbersWithOtherSets?: unknown;
   totalGames?: number;
   sameGamesPerSet?: number;
   duplicateSetCount?: number;
@@ -259,6 +255,7 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
   return {
     id,
     rows,
+    allowSameNumbersWithOtherSets: Boolean(overrides.allowSameNumbersWithOtherSets ?? false),
     presetId,
     ...(customWeights ? { customWeights } : {}),
     ...(customEnabled ? { customEnabled } : {}),
@@ -286,6 +283,7 @@ export function normalizePurchasePlan(raw: unknown): PurchasePlan {
         return createSlipPlan(idx + 1, {
           id: typeof s.id === 'string' && s.id.trim() ? s.id : `slip-${idx + 1}`,
           rows: s.rows,
+          allowSameNumbersWithOtherSets: s.allowSameNumbersWithOtherSets,
           totalGames: s.totalGames,
           sameGamesPerSet: s.sameGamesPerSet,
           duplicateSetCount: s.duplicateSetCount,

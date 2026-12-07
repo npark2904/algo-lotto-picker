@@ -253,7 +253,7 @@ function findBestComplementCombination(
   return fallback;
 }
 
-interface PersonalQuota {
+export interface PersonalQuota {
   setA: Set<number>;
   setB: Set<number>;
   minA: number;
@@ -262,7 +262,7 @@ interface PersonalQuota {
   maxB: number;
 }
 
-interface TopComboResult {
+export interface TopComboResult {
   numbers: number[];
   scoreSum: number;
 }
@@ -447,7 +447,7 @@ function searchTopCombosWithFilter(
   return results;
 }
 
-function findTopCombinationsDeterministic(
+export function findTopCombinationsDeterministic(
   count: number,
   sortedPool: number[],
   compositeScores: Record<number, number>,
@@ -606,12 +606,13 @@ export function generateTickets(
       );
 
       const slipFilter = slipEval.filterConfig ?? filter;
+      const slipTakenKeys = slip.allowSameNumbersWithOtherSets ? new Set<string>() : usedKeys;
       const topCombos = findTopCombinationsDeterministic(
         priorityGroups.length,
         sortedPool,
         scores,
         slipFilter,
-        usedKeys,
+        slipTakenKeys,
         personalQuota,
         slipFixed,
       );

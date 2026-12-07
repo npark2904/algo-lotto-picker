@@ -18,11 +18,13 @@ export function createPurchaseSlot(
   id?: string,
   mode: PurchaseUnitMode = 'allGroupsSet',
   count = 1,
+  allowSameNumbersWithOtherSets = false,
 ): PurchaseSlotPlan {
   return {
     id: id || `p720-slot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     mode,
     count: clampInt(count, 1, MAX_COUNT_PER_SLOT, 1),
+    allowSameNumbersWithOtherSets,
     presetId: 'current',
   };
 }
@@ -33,6 +35,7 @@ export const DEFAULT_PURCHASE_PLAN: PurchasePlan = {
       id: 'slot-1',
       mode: 'allGroupsSet',
       count: 1,
+      allowSameNumbersWithOtherSets: false,
       presetId: 'current',
     },
   ],
@@ -110,6 +113,7 @@ export function normalizePurchasePlan(raw: unknown): PurchasePlan {
       id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `slot-${i + 1}`,
       mode,
       count,
+      allowSameNumbersWithOtherSets: Boolean(s.allowSameNumbersWithOtherSets ?? false),
       presetId: typeof s.presetId === 'string' && s.presetId.trim() ? s.presetId.trim() : 'current',
       ...(s.customWeights && typeof s.customWeights === 'object'
         ? { customWeights: { ...(s.customWeights as NonNullable<PurchaseSlotPlan['customWeights']>) } }

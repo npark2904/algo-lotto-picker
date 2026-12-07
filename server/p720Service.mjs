@@ -441,6 +441,15 @@ async function loadDevUserStatesMap() {
   }
 }
 
+export async function readAllDevP720UserStates() {
+  const map = await loadDevUserStatesMap();
+  const out = {};
+  for (const [k, v] of Object.entries(map)) {
+    out[k] = normalizeUserStatePayload(v);
+  }
+  return out;
+}
+
 export async function readP720UserStateForUser(userId) {
   const map = await loadDevUserStatesMap();
   const key = String(userId);

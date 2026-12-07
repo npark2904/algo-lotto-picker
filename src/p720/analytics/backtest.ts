@@ -7,12 +7,14 @@ import {
   DIGIT_POSITIONS,
   type CompositeEvaluation,
   type CustomPreset,
+  type ManualPensionPickRecord,
   type PensionAlgorithmParams,
   type PensionBacktestResult,
   type PensionBacktestRoundDetail,
   type PensionDraw,
   type PensionFilterConfig,
   type PensionPersonalInput,
+  type PeriodPreset,
   type PredictorEnabledMap,
   type PredictorWeights,
   type PurchasePlan,
@@ -23,6 +25,8 @@ import { evaluateGeneratedTicket } from '../utils/pensionRules';
 import { DEFAULT_PERSONAL_INPUT, normalizePersonalInput } from '../utils/personalInput';
 import { normalizePurchasePlan } from '../utils/purchasePlan';
 import { analyzeConvergence } from './convergence';
+import { filterDrawsByPeriod } from './frequency';
+import { analyzePersonalLuck } from './personalLuck';
 
 export interface PensionBacktestOptions {
   allDraws: PensionDraw[];
@@ -30,11 +34,13 @@ export interface PensionBacktestOptions {
   combosPerRound: number;
   unitMode?: 'allGroupsSet' | 'singleTicket';
   includeBonus: boolean;
+  periodPreset?: Exclude<PeriodPreset, 'custom'>;
   weights: PredictorWeights;
   enabledMap: PredictorEnabledMap;
   params: PensionAlgorithmParams;
   filter: PensionFilterConfig;
   personalInput?: PensionPersonalInput;
+  manualPickHistory?: ManualPensionPickRecord[];
   purchasePlan?: PurchasePlan;
   customPresets?: CustomPreset[];
 }
@@ -66,7 +72,7 @@ function buildBacktestPlan(
   };
 }
 
-function createSeededRand(seedInit: number): () => number {
+export function createSeededRand(seedInit: number): () => number {
   let s = seedInit >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -76,7 +82,7 @@ function createSeededRand(seedInit: number): () => number {
   };
 }
 
-function createRoundSyntheticPersonalInput(
+export function createRoundSyntheticPersonalInput(
   round: number,
   base: PensionPersonalInput,
 ): PensionPersonalInput {
@@ -225,7 +231,9 @@ function stepBacktestRound(
 ) {
   const target = sorted[idx];
   const history = sorted.slice(0, idx); // Strictly causal
-  const filteredHistory = history.slice(-52);
+  const filteredHistory = filterDrawsByPeriod(history, {
+    preset: opts.periodPreset ?? '1y',
+  });
 
   const slotConfigs = btPlan.slots.map((s) => resolveSlotStrategy(s, opts));
   const anyPersonal = slotConfigs.some(
@@ -239,6 +247,12 @@ function stepBacktestRound(
       ? { ...normPersonal, enabled: true }
       : createRoundSyntheticPersonalInput(target.round, normPersonal)
     : { ...DEFAULT_PERSONAL_INPUT, enabled: false };
+
+  const pastManualPicks = anyPersonal
+    ? (opts.manualPickHistory ?? []).filter((rec) => rec.targetRound < target.round)
+    : [];
+  const roundPersonalLuck =
+    pastManualPicks.length > 0 ? analyzePersonalLuck(pastManualPicks, history) : null;
 
   const convCache = new Map<string, ReturnType<typeof analyzeConvergence>>();
   const evalCache = new Map<string, CompositeEvaluation>();
@@ -276,7 +290,7 @@ function stepBacktestRound(
           includeBonus: opts.includeBonus,
           convergence: conv,
           personalInput: usePersonal ? roundPersonal : { ...DEFAULT_PERSONAL_INPUT, enabled: false },
-          personalLuck: null,
+          personalLuck: usePersonal ? roundPersonalLuck : null,
           params: cfg.params,
         },
         cfg.weights,
@@ -304,6 +318,7 @@ function stepBacktestRound(
     includeBonus: opts.includeBonus,
     purchasePlan: btPlan,
     slotEvaluations,
+    personalLuck: anyPersonal ? roundPersonalLuck : null,
   });
 
   let top3Hits = 0;

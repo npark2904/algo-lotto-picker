@@ -40,6 +40,47 @@ export const SavedTab: React.FC<SavedTabProps> = ({
     return map;
   }, [allDraws]);
 
+  const purchasedAggregate = useMemo(() => {
+    let purchasedCombos = 0;
+    let purchasedSheets = 0;
+    let totalPurchaseCost = 0;
+    let evaluatedSheets = 0;
+    let evaluatedCost = 0;
+    let totalPrize = 0;
+    let winTicketCount = 0;
+
+    for (const set of savedTickets) {
+      const actual = drawByRound.get(set.targetRound);
+      for (const t of set.tickets) {
+        if (!t.purchased) continue;
+        const sheets = t.groups?.length || (t.mode === 'allGroupsSet' ? 5 : 1);
+        const cost = sheets * 1000;
+        purchasedCombos += 1;
+        purchasedSheets += sheets;
+        totalPurchaseCost += cost;
+        if (actual) {
+          const ev = evaluateGeneratedTicket(t, actual);
+          evaluatedSheets += sheets;
+          evaluatedCost += cost;
+          totalPrize += ev.totalPrize;
+          if (ev.totalPrize > 0) winTicketCount += 1;
+        }
+      }
+    }
+
+    const roiPct = evaluatedCost > 0 ? (totalPrize / evaluatedCost) * 100 : 0;
+    return {
+      purchasedCombos,
+      purchasedSheets,
+      totalPurchaseCost,
+      evaluatedSheets,
+      evaluatedCost,
+      totalPrize,
+      winTicketCount,
+      roiPct,
+    };
+  }, [savedTickets, drawByRound]);
+
   const isExpanded = (id: string, idx: number) =>
     expandedMap[id] !== undefined ? expandedMap[id] : idx === 0;
 
@@ -69,7 +110,59 @@ export const SavedTab: React.FC<SavedTabProps> = ({
             뒤 <strong>구매 번호로 저장</strong>을 눌러 보관하세요.
           </div>
         ) : (
-          <div className="saved-sets-list">
+          <div className="stack-md">
+            <div className="banner-info" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+              <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: '#e0f2fe' }}>
+                  실구매 기준 누적 당첨 통계
+                </strong>
+                <span style={{ fontSize: 12, color: '#bae6fd' }}>
+                  ※ 연금복권 당첨·수익률 통계는 각 번호 카드에서 <strong>실구매</strong> 체크한 번호만 집계됩니다.
+                </span>
+              </div>
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-label">실구매 체크 수량</div>
+                  <div className="kpi-value" style={{ fontSize: 18 }}>
+                    {purchasedAggregate.purchasedCombos}조합 · {purchasedAggregate.purchasedSheets}매
+                  </div>
+                  <div className="kpi-sub">
+                    추첨 완료 {purchasedAggregate.evaluatedSheets}매
+                  </div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">실구매 금액</div>
+                  <div className="kpi-value" style={{ fontSize: 18 }}>
+                    {purchasedAggregate.totalPurchaseCost.toLocaleString()}원
+                  </div>
+                  <div className="kpi-sub">
+                    추첨 완료 원금 {purchasedAggregate.evaluatedCost.toLocaleString()}원
+                  </div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">실구매 당첨 금액</div>
+                  <div
+                    className="kpi-value"
+                    style={{
+                      fontSize: 18,
+                      color: purchasedAggregate.totalPrize > 0 ? '#34d399' : '#94a3b8',
+                    }}
+                  >
+                    {purchasedAggregate.totalPrize.toLocaleString()}원
+                  </div>
+                  <div className="kpi-sub">당첨 {purchasedAggregate.winTicketCount}건</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">실구매 회수율 (ROI)</div>
+                  <div className="kpi-value" style={{ fontSize: 18 }}>
+                    {purchasedAggregate.roiPct.toFixed(1)}%
+                  </div>
+                  <div className="kpi-sub">실구매 체크 및 추첨 완료 기준</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="saved-sets-list">
             {savedTickets.map((set, setIdx) => {
               const actual = drawByRound.get(set.targetRound);
               const slotGroups = groupTicketsBySlot(set.tickets);
@@ -83,7 +176,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                     0,
                   )
                 : 0;
-              const effectivePrize = purchasedCount > 0 ? purchasedPrize : totalPrize;
               const totalCost = set.tickets.reduce(
                 (a, t) => a + (t.groups?.length || (t.mode === 'allGroupsSet' ? 5 : 1)) * 1000,
                 0,
@@ -93,9 +185,11 @@ export const SavedTab: React.FC<SavedTabProps> = ({
 
               const statusClass = !actual
                 ? 'status-pending'
-                : effectivePrize > 0
-                  ? 'status-won'
-                  : 'status-miss';
+                : purchasedCount === 0
+                  ? 'status-miss'
+                  : purchasedPrize > 0
+                    ? 'status-won'
+                    : 'status-miss';
 
               return (
                 <div key={set.id} className={`saved-set-card ${statusClass}`}>
@@ -117,11 +211,12 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       <span className="tag tag-blue">
                         {set.tickets.length}조합 · {totalSheets}매 ({totalCost.toLocaleString()}원)
                       </span>
-                      {purchasedCount > 0 && (
-                        <span className="tag tag-emerald" style={{ fontSize: 11 }}>
-                          실구매 {purchasedCount}/{set.tickets.length}조합
-                        </span>
-                      )}
+                      <span
+                        className={`tag ${purchasedCount > 0 ? 'tag-emerald' : 'tag-amber'}`}
+                        style={{ fontSize: 11 }}
+                      >
+                        실구매 {purchasedCount}/{set.tickets.length}조합
+                      </span>
                       <span className="muted" style={{ fontSize: 12 }}>
                         {new Date(set.createdAt).toLocaleString('ko-KR')}
                       </span>
@@ -129,23 +224,35 @@ export const SavedTab: React.FC<SavedTabProps> = ({
 
                     <div className="row-wrap" style={{ gap: 8 }}>
                       {actual ? (
-                        <>
-                          {effectivePrize > 0 ? (
-                            <span className="tag tag-emerald" style={{ fontSize: 12, padding: '3px 10px' }}>
-                              {purchasedCount > 0 ? '실구매 당첨' : '당첨'}{' '}
-                              {formatKrwCompact(effectivePrize)}
+                        purchasedCount > 0 ? (
+                          <>
+                            {purchasedPrize > 0 ? (
+                              <span className="tag tag-emerald" style={{ fontSize: 12, padding: '3px 10px' }}>
+                                실구매 당첨 {formatKrwCompact(purchasedPrize)}
+                              </span>
+                            ) : (
+                              <span className="tag tag-blue" style={{ fontSize: 12, padding: '3px 10px' }}>
+                                실구매 낙첨
+                              </span>
+                            )}
+                            {totalPrize > purchasedPrize && (
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                (미체크 포함 {formatKrwCompact(totalPrize)})
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="tag tag-amber" style={{ fontSize: 12, padding: '3px 10px' }}>
+                              실구매 미체크
                             </span>
-                          ) : (
-                            <span className="tag tag-blue" style={{ fontSize: 12, padding: '3px 10px' }}>
-                              {purchasedCount > 0 ? '실구매 낙첨' : '낙첨'}
-                            </span>
-                          )}
-                          {purchasedCount > 0 && totalPrize > purchasedPrize && (
-                            <span className="muted" style={{ fontSize: 11 }}>
-                              (전체 {formatKrwCompact(totalPrize)})
-                            </span>
-                          )}
-                        </>
+                            {totalPrize > 0 && (
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                (후보 참고 {formatKrwCompact(totalPrize)})
+                              </span>
+                            )}
+                          </>
+                        )
                       ) : (
                         <span className="tag tag-amber" style={{ fontSize: 12, padding: '3px 10px' }}>
                           추첨 대기중
@@ -343,6 +450,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>

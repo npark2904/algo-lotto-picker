@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Sliders } from 'lucide-react';
-import { PREDICTOR_PRESETS } from '../algorithms/registry';
+import { PREDICTOR_PRESETS, usesPersonalCondenser } from '../algorithms/registry';
 import type { CustomPreset, PredictorEnabledMap, PredictorWeights } from '../types/p720';
 import { useBackOverlay } from '../../utils/backNavigation';
 import { computeStrategyRatios } from '../utils/strategyRatio';
@@ -20,6 +20,7 @@ interface StrategyDropdownProps {
   showCustomEditButton?: boolean;
   ariaLabel?: string;
   variant?: 'paper' | 'dark';
+  hasPersonalMarkings?: boolean;
 }
 
 export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
@@ -37,6 +38,7 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
   showCustomEditButton = true,
   ariaLabel,
   variant = 'dark',
+  hasPersonalMarkings = true,
 }) => {
   const fallbackId = includeCurrentOption ? 'current' : 'balanced';
   const [open, setOpen] = useState(false);
@@ -148,25 +150,32 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
   const previewTarget = resolvePreviewTarget(hoveredId);
   const ratioInfo = computeStrategyRatios(previewTarget.weights, previewTarget.enabled);
 
-  const renderOption = (id: string, label: string) => {
+  const renderOption = (id: string, label: string, disabled = false) => {
     const isSelected = value === id;
     const isHovered = hoveredId === id;
     return (
       <button
         key={id}
         type="button"
+        disabled={disabled}
+        title={disabled ? '1단계 불운 역전 마킹 번호가 없어 비활성화되었습니다' : undefined}
         className={`strategy-dd-option ${isSelected ? 'selected' : ''} ${
           isHovered ? 'hovered' : ''
         }`}
+        style={disabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
         onMouseEnter={() => setHoveredId(id)}
         onFocus={() => setHoveredId(id)}
         onClick={() => {
+          if (disabled) return;
           setOpen(false);
           onChange(id);
         }}
       >
         <span className="strategy-dd-option-text">
-          <span>{label}</span>
+          <span>
+            {label}
+            {disabled ? ' (1단계 미마킹)' : ''}
+          </span>
         </span>
         {isSelected && <Check size={13} className="strategy-dd-check" />}
       </button>
@@ -221,15 +230,33 @@ export const StrategyDropdown: React.FC<StrategyDropdownProps> = ({
                 renderOption('current', currentOptionLabel ?? `3단계 기본 전략 (${currentPresetLabel})`)}
 
               <div className="strategy-dd-group-title">단일 알고리즘 프리셋</div>
-              {singlePresets.map((p) => renderOption(p.id, p.label))}
+              {singlePresets.map((p) =>
+                renderOption(
+                  p.id,
+                  p.label,
+                  !hasPersonalMarkings && usesPersonalCondenser(p.weights, p.enabled),
+                ),
+              )}
 
               <div className="strategy-dd-group-title">복합 추천 프리셋</div>
-              {comboPresets.map((p) => renderOption(p.id, p.label))}
+              {comboPresets.map((p) =>
+                renderOption(
+                  p.id,
+                  p.label,
+                  !hasPersonalMarkings && usesPersonalCondenser(p.weights, p.enabled),
+                ),
+              )}
 
               {customPresets.length > 0 && (
                 <>
                   <div className="strategy-dd-group-title">내 저장 프리셋</div>
-                  {customPresets.map((cp) => renderOption(cp.id, cp.label))}
+                  {customPresets.map((cp) =>
+                    renderOption(
+                      cp.id,
+                      cp.label,
+                      !hasPersonalMarkings && usesPersonalCondenser(cp.weights, cp.enabled),
+                    ),
+                  )}
                 </>
               )}
 

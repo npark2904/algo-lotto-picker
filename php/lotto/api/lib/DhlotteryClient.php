@@ -128,6 +128,10 @@ function lotto_normalize_draw_item($item) {
     $dateRaw = isset($item['ltRflYmd']) ? $item['ltRflYmd'] : (isset($item['drwNoDate']) ? $item['drwNoDate'] : '');
     $amtRaw = isset($item['rnk1WnAmt']) ? $item['rnk1WnAmt'] : (isset($item['firstWinamnt']) ? $item['firstWinamnt'] : 0);
     $winRaw = isset($item['rnk1WnNope']) ? $item['rnk1WnNope'] : (isset($item['firstPrzwnerCo']) ? $item['firstPrzwnerCo'] : 0);
+    $amt2Raw = isset($item['rnk2WnAmt']) ? $item['rnk2WnAmt'] : 0;
+    $amt3Raw = isset($item['rnk3WnAmt']) ? $item['rnk3WnAmt'] : 0;
+    $amt4Raw = isset($item['rnk4WnAmt']) ? $item['rnk4WnAmt'] : 50000;
+    $amt5Raw = isset($item['rnk5WnAmt']) ? $item['rnk5WnAmt'] : 5000;
 
     return [
         'round' => $round,
@@ -136,6 +140,10 @@ function lotto_normalize_draw_item($item) {
         'bonus' => $bonus,
         'firstPrizeAmount' => (int) $amtRaw,
         'firstPrizeWinners' => (int) $winRaw,
+        'secondPrizeAmount' => (int) $amt2Raw,
+        'thirdPrizeAmount' => (int) $amt3Raw,
+        'fourthPrizeAmount' => (int) $amt4Raw > 0 ? (int) $amt4Raw : 50000,
+        'fifthPrizeAmount' => (int) $amt5Raw > 0 ? (int) $amt5Raw : 5000,
     ];
 }
 

@@ -87,6 +87,28 @@ function lotto_ensure_schema($pdo, $schemaFilePath) {
         $pdo->exec($trimmed);
     }
 
+    // Safely migrate existing SQLite DBs lacking 2nd~5th prize amount columns
+    $cols = [];
+    $colRows = $pdo->query('PRAGMA table_info(draws)')->fetchAll();
+    if (is_array($colRows)) {
+        foreach ($colRows as $cr) {
+            if (isset($cr['name'])) {
+                $cols[(string) $cr['name']] = true;
+            }
+        }
+    }
+    $extraPrizeCols = [
+        'second_prize_amount' => 'INTEGER NOT NULL DEFAULT 0',
+        'third_prize_amount' => 'INTEGER NOT NULL DEFAULT 0',
+        'fourth_prize_amount' => 'INTEGER NOT NULL DEFAULT 50000',
+        'fifth_prize_amount' => 'INTEGER NOT NULL DEFAULT 5000',
+    ];
+    foreach ($extraPrizeCols as $colName => $colDef) {
+        if (!isset($cols[$colName])) {
+            $pdo->exec('ALTER TABLE draws ADD COLUMN ' . $colName . ' ' . $colDef);
+        }
+    }
+
     $initialized = true;
 }
 

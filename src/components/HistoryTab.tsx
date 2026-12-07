@@ -130,7 +130,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           </div>
         </div>
 
-        <div className="data-table-wrap">
+        <div className="history-desktop-view data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
@@ -189,6 +189,60 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="history-mobile-view">
+          {pageItems.length === 0 ? (
+            <div className="muted" style={{ textAlign: 'center', padding: 24 }}>
+              검색 조건에 일치하는 회차가 없습니다.
+            </div>
+          ) : (
+            pageItems.map((draw) => {
+              const m = computeTicketMetrics(draw.numbers);
+              return (
+                <article key={draw.round} className="history-mobile-card">
+                  <div className="history-mobile-card-head">
+                    <div className="history-mobile-round-wrap">
+                      <span className="saved-round-pill">{draw.round}회</span>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {draw.date}
+                      </span>
+                    </div>
+                    {draw.firstPrizeAmount > 0 && (
+                      <span className="tag tag-emerald" style={{ fontSize: 11 }}>
+                        1등 {(Math.round((draw.firstPrizeAmount / 100000000) * 10) / 10)}억 ({draw.firstPrizeWinners}명)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="history-mobile-balls">
+                    {draw.numbers.map((n) => (
+                      <LottoBall key={n} num={n} size="sm" />
+                    ))}
+                    <span className="plus-sign">+</span>
+                    <LottoBall
+                      num={draw.bonus}
+                      size="sm"
+                      highlight={includeBonus}
+                      title={`보너스 ${draw.bonus}번`}
+                    />
+                  </div>
+
+                  <div className="history-mobile-metrics">
+                    <span>
+                      합계 <strong style={{ color: '#e2e8f0' }}>{m.sum}</strong>
+                    </span>
+                    <span>
+                      홀:짝 <strong style={{ color: '#e2e8f0' }}>{m.oddCount}:{6 - m.oddCount}</strong>
+                    </span>
+                    <span>
+                      분산도(AC) <strong style={{ color: '#e2e8f0' }}>{m.ac}</strong>
+                    </span>
+                  </div>
+                </article>
+              );
+            })
+          )}
         </div>
 
         <div

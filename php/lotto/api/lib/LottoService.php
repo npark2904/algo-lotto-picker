@@ -9,8 +9,9 @@ function lotto_insert_draws_batch($pdo, $draws) {
     try {
         $stmt = $pdo->prepare(
             'INSERT OR REPLACE INTO draws
-             (round, draw_date, n1, n2, n3, n4, n5, n6, bonus, first_prize_amount, first_prize_winners)
-             VALUES (:round, :draw_date, :n1, :n2, :n3, :n4, :n5, :n6, :bonus, :amt, :winners)'
+             (round, draw_date, n1, n2, n3, n4, n5, n6, bonus, first_prize_amount, first_prize_winners,
+              second_prize_amount, third_prize_amount, fourth_prize_amount, fifth_prize_amount)
+             VALUES (:round, :draw_date, :n1, :n2, :n3, :n4, :n5, :n6, :bonus, :amt, :winners, :amt2, :amt3, :amt4, :amt5)'
         );
         foreach ($draws as $d) {
             $nums = $d['numbers'];
@@ -26,6 +27,10 @@ function lotto_insert_draws_batch($pdo, $draws) {
                 ':bonus' => (int) $d['bonus'],
                 ':amt' => isset($d['firstPrizeAmount']) ? (int) $d['firstPrizeAmount'] : 0,
                 ':winners' => isset($d['firstPrizeWinners']) ? (int) $d['firstPrizeWinners'] : 0,
+                ':amt2' => isset($d['secondPrizeAmount']) ? (int) $d['secondPrizeAmount'] : 0,
+                ':amt3' => isset($d['thirdPrizeAmount']) ? (int) $d['thirdPrizeAmount'] : 0,
+                ':amt4' => isset($d['fourthPrizeAmount']) && (int) $d['fourthPrizeAmount'] > 0 ? (int) $d['fourthPrizeAmount'] : 50000,
+                ':amt5' => isset($d['fifthPrizeAmount']) && (int) $d['fifthPrizeAmount'] > 0 ? (int) $d['fifthPrizeAmount'] : 5000,
             ]);
         }
         $pdo->commit();
@@ -73,6 +78,10 @@ function lotto_generate_fallback_seed_draws($count = 160) {
             'bonus' => $bonus,
             'firstPrizeAmount' => $amt,
             'firstPrizeWinners' => $winners,
+            'secondPrizeAmount' => 55000000,
+            'thirdPrizeAmount' => 1450000,
+            'fourthPrizeAmount' => 50000,
+            'fifthPrizeAmount' => 5000,
         ];
     }
     return $draws;
@@ -106,6 +115,10 @@ function lotto_seed_draws_if_empty($pdo, $seedFilePath) {
                             'bonus' => (int) $item['bonus'],
                             'firstPrizeAmount' => isset($item['firstPrizeAmount']) ? (int) $item['firstPrizeAmount'] : 0,
                             'firstPrizeWinners' => isset($item['firstPrizeWinners']) ? (int) $item['firstPrizeWinners'] : 0,
+                            'secondPrizeAmount' => isset($item['secondPrizeAmount']) ? (int) $item['secondPrizeAmount'] : 0,
+                            'thirdPrizeAmount' => isset($item['thirdPrizeAmount']) ? (int) $item['thirdPrizeAmount'] : 0,
+                            'fourthPrizeAmount' => isset($item['fourthPrizeAmount']) && (int) $item['fourthPrizeAmount'] > 0 ? (int) $item['fourthPrizeAmount'] : 50000,
+                            'fifthPrizeAmount' => isset($item['fifthPrizeAmount']) && (int) $item['fifthPrizeAmount'] > 0 ? (int) $item['fifthPrizeAmount'] : 5000,
                         ];
                     }
                 }
@@ -138,7 +151,8 @@ function lotto_seed_draws_if_empty($pdo, $seedFilePath) {
 
 function lotto_query_draws_payload($pdo, $warning = null) {
     $rows = $pdo->query(
-        'SELECT round, draw_date, n1, n2, n3, n4, n5, n6, bonus, first_prize_amount, first_prize_winners
+        'SELECT round, draw_date, n1, n2, n3, n4, n5, n6, bonus, first_prize_amount, first_prize_winners,
+                second_prize_amount, third_prize_amount, fourth_prize_amount, fifth_prize_amount
          FROM draws ORDER BY round ASC'
     )->fetchAll();
 
@@ -163,6 +177,10 @@ function lotto_query_draws_payload($pdo, $warning = null) {
             'bonus' => (int) $row['bonus'],
             'firstPrizeAmount' => (int) $row['first_prize_amount'],
             'firstPrizeWinners' => (int) $row['first_prize_winners'],
+            'secondPrizeAmount' => (int) $row['second_prize_amount'],
+            'thirdPrizeAmount' => (int) $row['third_prize_amount'],
+            'fourthPrizeAmount' => (int) $row['fourth_prize_amount'],
+            'fifthPrizeAmount' => (int) $row['fifth_prize_amount'],
         ];
     }
 
@@ -178,8 +196,55 @@ function lotto_query_draws_payload($pdo, $warning = null) {
     return $payload;
 }
 
+function lotto_backfill_prize_amounts_if_needed($pdo, $seedFilePath) {
+    $missing = (int) $pdo->query(
+        'SELECT COUNT(*) FROM draws WHERE second_prize_amount = 0 AND third_prize_amount = 0'
+    )->fetchColumn();
+    if ($missing <= 0 || !is_string($seedFilePath) || !is_file($seedFilePath)) {
+        return;
+    }
+    $raw = @file_get_contents($seedFilePath);
+    if (!is_string($raw) || $raw === '') {
+        return;
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded) || !isset($decoded['draws']) || !is_array($decoded['draws'])) {
+        return;
+    }
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare(
+            'UPDATE draws SET second_prize_amount = :amt2, third_prize_amount = :amt3,
+                    fourth_prize_amount = :amt4, fifth_prize_amount = :amt5
+             WHERE round = :round AND second_prize_amount = 0 AND third_prize_amount = 0'
+        );
+        foreach ($decoded['draws'] as $item) {
+            if (!is_array($item) || !isset($item['round'])) {
+                continue;
+            }
+            $stmt->execute([
+                ':round' => (int) $item['round'],
+                ':amt2' => isset($item['secondPrizeAmount']) ? (int) $item['secondPrizeAmount'] : 0,
+                ':amt3' => isset($item['thirdPrizeAmount']) ? (int) $item['thirdPrizeAmount'] : 0,
+                ':amt4' => isset($item['fourthPrizeAmount']) && (int) $item['fourthPrizeAmount'] > 0 ? (int) $item['fourthPrizeAmount'] : 50000,
+                ':amt5' => isset($item['fifthPrizeAmount']) && (int) $item['fifthPrizeAmount'] > 0 ? (int) $item['fifthPrizeAmount'] : 5000,
+            ]);
+        }
+        $pdo->commit();
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    } catch (Throwable $t) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    }
+}
+
 function lotto_read_draws_payload($pdo, $seedFilePath) {
     lotto_seed_draws_if_empty($pdo, $seedFilePath);
+    lotto_backfill_prize_amounts_if_needed($pdo, $seedFilePath);
     return lotto_query_draws_payload($pdo);
 }
 

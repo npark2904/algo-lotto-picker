@@ -195,6 +195,7 @@ export interface PurchaseSlotPlan {
   id: string;
   mode: PurchaseUnitMode;
   count: number; // 1..10 (sets or single tickets)
+  allowSameNumbersWithOtherSets?: boolean;
   presetId?: string;
   customWeights?: PredictorWeights;
   customEnabled?: PredictorEnabledMap;

@@ -43,7 +43,8 @@ lotto/
 ├── LottoPGC.vbs                    # 콘솔 숨김 단독 데스크톱 창 실행기 (ASCII)
 ├── start_lotto.cmd                 # 배치 실행 스크립트 (ASCII)
 ├── doc/
-│   └── PROJECT_OVERVIEW.md         # 본 프로젝트 개요 문서
+│   ├── PROJECT_OVERVIEW.md         # 본 프로젝트 개요 문서
+│   └── ALGORITHM_EXTENSION_GUIDE.md # 새 알고리즘 추가 시 필수 수정 체크리스트 (로또·연금복권)
 ├── scripts/
 │   └── sync-draws.mjs              # 동행복권 전체 이력 CLI 동기화 스크립트
 ├── server/

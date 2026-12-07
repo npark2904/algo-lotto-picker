@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Copy,
   Plus,
-  Power,
   Shield,
   Sliders,
   Sparkles,
@@ -15,7 +14,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
+import {
+  getPresetDisplayLabel,
+  isPresetDisabledWithoutPersonal,
+  PREDICTOR_LIST,
+  PREDICTOR_PRESETS,
+  stripPersonalCondenser,
+  usesPersonalCondenser,
+} from '../algorithms/registry';
 import type { EntropyPayload } from '../services/dataClient';
 import type {
   AlgorithmParams,
@@ -24,6 +30,8 @@ import type {
   CustomPreset,
   GeneratedTicket,
   LottoDraw,
+  ManualPickRecord,
+  PeriodPreset,
   PersonalCondenserInput,
   PersonalPickGame,
   PredictorEnabledMap,
@@ -63,19 +71,31 @@ import {
   type StrategyDraftConfig,
 } from './StrategyEditorModal';
 
-export type PredictStep = 1 | 2 | 3 | 4;
+export type PredictStep = 1 | 2 | 3 | 4 | 5;
+
+const PREDICT_PERIOD_OPTIONS: { id: Exclude<PeriodPreset, 'custom'>; label: string }[] = [
+  { id: '3m', label: '최근 3개월' },
+  { id: '6m', label: '최근 6개월' },
+  { id: '1y', label: '최근 1년' },
+  { id: '3y', label: '최근 3년' },
+  { id: 'all', label: '전체' },
+];
 
 interface PredictorTabProps {
   step: PredictStep;
   onChangeStep: (step: PredictStep) => void;
+  isPremium?: boolean;
   allDraws: LottoDraw[];
   includeBonus: boolean;
+  predictPeriodPreset: Exclude<PeriodPreset, 'custom'>;
+  onChangePredictPeriodPreset: (next: Exclude<PeriodPreset, 'custom'>) => void;
   weights: PredictorWeights;
   enabledMap: PredictorEnabledMap;
   activePreset: string;
   customPresets: CustomPreset[];
   params: AlgorithmParams;
   personalInput: PersonalCondenserInput;
+  manualPickHistory: ManualPickRecord[];
   purchasePlan: PurchasePlan;
   filterConfig: CombinationFilterConfig;
   evaluation: CompositeEvaluation;
@@ -92,6 +112,11 @@ interface PredictorTabProps {
   onDeleteCustomPreset: (presetId: string) => void;
   onChangeWeight: (id: PredictorId, val: number) => void;
   onTogglePredictor: (id: PredictorId) => void;
+  onApplyTunedWeights: (
+    weights: PredictorWeights,
+    enabledMap: PredictorEnabledMap,
+    presetLabel?: string,
+  ) => void;
   onChangeParams: (next: AlgorithmParams) => void;
   onChangePersonalInput: (next: PersonalCondenserInput) => void;
   onChangePurchasePlan: (next: PurchasePlan) => void;
@@ -104,14 +129,18 @@ type PickPaintMode = 'A' | 'B';
 export const PredictorTab: React.FC<PredictorTabProps> = ({
   step,
   onChangeStep,
+  isPremium = false,
   allDraws,
   includeBonus,
+  predictPeriodPreset,
+  onChangePredictPeriodPreset,
   weights,
   enabledMap,
   activePreset,
   customPresets,
   params,
   personalInput,
+  manualPickHistory,
   purchasePlan,
   filterConfig,
   evaluation,
@@ -124,6 +153,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   onDeleteCustomPreset,
   onChangeWeight,
   onTogglePredictor,
+  onApplyTunedWeights,
   onChangeParams,
   onChangePersonalInput,
   onChangePurchasePlan,
@@ -146,20 +176,36 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     slipIdx: number;
     tab: SlipNumberTab;
   } | null>(null);
-  const [unappliedTestMode, setUnappliedTestMode] = useState(false);
-
-  const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
-  const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
-  const step2RatioInfo = computeStrategyRatios(weights, enabledMap);
-  const isKnownPreset =
-    PREDICTOR_PRESETS.some((p) => p.id === activePreset) ||
-    customPresets.some((cp) => cp.id === activePreset);
-  const resolvedDefaultSlipPresetId = isKnownPreset ? activePreset : 'slip-custom';
 
   const normalizedPersonal = normalizePersonalInput(personalInput);
   const gamesA = normalizedPersonal.gamesA ?? [];
   const gamesB = normalizedPersonal.gamesB ?? [];
   const personalFreq = getPersonalNumberFrequencies(normalizedPersonal);
+  const hasPersonalMarkings =
+    personalFreq.uniqueA.length > 0 || personalFreq.uniqueB.length > 0;
+  const effectiveTuningStrategy = !hasPersonalMarkings
+    ? stripPersonalCondenser(weights, enabledMap)
+    : { weights, enabledMap };
+
+  const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
+  const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
+  const step2RatioInfo = computeStrategyRatios(
+    effectiveTuningStrategy.weights,
+    effectiveTuningStrategy.enabledMap,
+  );
+  const activePresetObj =
+    PREDICTOR_PRESETS.find((p) => p.id === activePreset) ||
+    customPresets.find((cp) => cp.id === activePreset);
+  const resolvedDefaultSlipPresetId = !activePresetObj
+    ? 'slip-custom'
+    : isPresetDisabledWithoutPersonal(
+          activePresetObj.id,
+          activePresetObj.weights,
+          activePresetObj.enabled,
+          hasPersonalMarkings,
+        )
+      ? 'convergence'
+      : activePreset;
 
   const flashStep2Notice = (msg: string) => {
     setStep2Notice(msg);
@@ -344,6 +390,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     const copy = createSlipPlan(planSlips.length + 1, {
       id: `slip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       rows: [...target.rows],
+      allowSameNumbersWithOtherSets: target.allowSameNumbersWithOtherSets,
       presetId: target.presetId,
       customWeights: target.customWeights,
       customEnabled: target.customEnabled,
@@ -373,6 +420,21 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
       };
     });
     commitSlips(next);
+  };
+
+  const applyOptimizedStrategies = (presetIds: string[]) => {
+    const nextSlips = planSlips.map((slip, idx) => {
+      const nextPresetId = presetIds[idx] ?? slip.presetId;
+      return {
+        ...slip,
+        presetId: nextPresetId,
+        customWeights: undefined,
+        customEnabled: undefined,
+        customParams: undefined,
+        customFilterConfig: undefined,
+      };
+    });
+    commitSlips(nextSlips);
   };
 
   const appendSlipRow = (slipIdx: number, groupKey: SlipGroupKey) => {
@@ -432,7 +494,13 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
       openSlipCustomModal(slipIdx);
       return;
     }
-    updateSlip(slipIdx, { presetId: nextPresetId });
+    updateSlip(slipIdx, {
+      presetId: nextPresetId,
+      customWeights: undefined,
+      customEnabled: undefined,
+      customParams: undefined,
+      customFilterConfig: undefined,
+    });
   };
 
   const closeCustomModal = () => {
@@ -485,7 +553,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   };
 
   const goToFinalStep = () => {
-    onChangeStep(4);
+    onChangeStep(5);
   };
 
   const maxComposite = Math.max(...Object.values(evaluation.compositeScores), 1);
@@ -493,12 +561,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
   return (
     <div className="stack-md">
-      {/* Wizard Progress Header */}
-      <div className="wizard-header-bar">
+      {/* Desktop Wizard Progress Header */}
+      <div className="wizard-header-bar wizard-desktop-stepper">
         <button
           type="button"
           className={`wizard-step-chip ${step === 1 ? 'active' : step > 1 ? 'done' : ''}`}
-          disabled={step === 3 && unappliedTestMode}
           onClick={() => onChangeStep(1)}
         >
           1단계 · 불운 역전 마킹
@@ -507,7 +574,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         <button
           type="button"
           className={`wizard-step-chip ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}
-          disabled={step === 3 && unappliedTestMode}
           onClick={() => onChangeStep(2)}
         >
           2단계 · 구매 계획
@@ -518,44 +584,42 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           className={`wizard-step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}
           onClick={() => onChangeStep(3)}
         >
-          3단계 · 전략 선택
+          3단계 · 전략 · 알고리즘 튜닝
         </button>
         <ChevronRight size={14} className="muted" />
         <button
           type="button"
-          className={`wizard-step-chip ${step === 4 ? 'active' : ''}`}
-          disabled={step === 3 && unappliedTestMode}
+          className={`wizard-step-chip ${step === 4 ? 'active' : step > 4 ? 'done' : ''}`}
           onClick={() => onChangeStep(4)}
         >
-          4단계 · 최종 번호
+          4단계 · 전략 적용/검증
+        </button>
+        <ChevronRight size={14} className="muted" />
+        <button
+          type="button"
+          className={`wizard-step-chip ${step === 5 ? 'active' : ''}`}
+          onClick={() => onChangeStep(5)}
+        >
+          5단계 · 최종 추천 번호
         </button>
       </div>
 
-      {/* STEP 2: Purchase Plan (Slips & Group Copies only; strategies/fixed/excluded moved to Step 3) */}
+      {/* STEP 2: Purchase Plan */}
       {step === 2 && (
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title">
-                <Wallet size={16} color="#38bdf8" /> 2단계: 로또 용지별 구매 계획
+              <h2 className="step-hero-title">
+                <Wallet size={20} color="#38bdf8" /> 2단계: 구매 계획
               </h2>
-              <p className="card-subtitle">
-                용지 장수와 각 용지의 게임 구성(<strong>+ 신규 번호</strong> ·{' '}
-                <strong>A복사 · B복사</strong>)을 설정하세요. 용지별 적용 전략과 고정수·제외수는
-                다음 <strong>3단계</strong>에서 지정합니다.
+              <p className="step-hero-desc">
+                구매할 용지 장수와 각 용지의 게임 구성(신규·복사)을 정하세요.
               </p>
             </div>
             <span className="tag tag-blue">
               용지 {planSummary.slipCount}장 · 총 {planSummary.totalGames}게임 (
               {planSummary.totalBudget.toLocaleString()}원)
             </span>
-          </div>
-
-          <div className="helper-box">
-            <strong>직관적인 그룹 방식:</strong> 예를 들어 첫 줄이 <strong>A</strong>일 때{' '}
-            <strong>A복사</strong>를 두 번 누르고 <strong>+ 신규(B)</strong> →{' '}
-            <strong>B복사</strong>를 누르면 <strong>A 3개 + B 2개</strong> 용지가 완성됩니다.
-            (더 많이 복사된 그룹이 우선 최고점을 받습니다.)
           </div>
 
           <div className="plan-summary-bar">
@@ -740,73 +804,114 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
           <div className="wizard-footer">
             <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-              <ArrowLeft size={16} /> 이전
+              <ArrowLeft size={16} /> 이전 (1단계)
             </button>
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => onChangeStep(3)}
             >
-              다음 <ArrowRight size={16} />
+              다음 (3단계) <ArrowRight size={16} />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 3: Strategy & Algorithm Weights + Strategy Application & Backtest */}
+      {/* STEP 3: Strategy & Algorithm Tuning + Unapplied Backtest */}
       {step === 3 && (
         <div className="step2-stack">
           <div className="card">
             <div className="card-header">
               <div>
-                <h2 className="card-title">
-                  <Sliders size={16} /> 3단계: 예측 전략 및 알고리즘 선택
+                <h2 className="step-hero-title">
+                  <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 알고리즘 튜닝
                 </h2>
-                <p className="card-subtitle">
-                  어떤 통계 기준으로 다음 번호를 추릴지 선택하세요.
+                <p className="step-hero-desc">
+                  알고리즘이 참고할 데이터 기간과 비율을 조정하고, 아래 테스트로 검증한 뒤 프리셋으로 저장하세요.
                 </p>
               </div>
             </div>
 
-            <div className="helper-box">
-              예측 정확도를 높이려면 <strong>알고리즘을 2~3개만 선택하는 것을 추천</strong>합니다.
-              좌측 <strong>분석 기준 기간</strong>에 따라 추천 결과가 달라질 수 있으므로,{' '}
-              <strong>아래 [전략 적용 및 사전 검증]</strong>에서 용지별 전략을 확인하고 적중률을
-              미리 테스트해 보세요.
-            </div>
-
           <div className="stack-sm" style={{ marginBottom: 12 }}>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 118 }}>
+                알고리즘 참고 기간:
+              </span>
+              {PREDICT_PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`btn btn-sm ${predictPeriodPreset === opt.id ? 'btn-primary' : ''}`}
+                  onClick={() => onChangePredictPeriodPreset(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <div className="row-wrap" style={{ gap: 6 }}>
               <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
                 단일 알고리즘:
               </span>
-              {singlePresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`btn btn-sm ${activePreset === preset.id ? 'btn-primary' : ''}`}
-                  title={preset.description}
-                  onClick={() => onSelectPreset(preset.id)}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {singlePresets.map((preset) => {
+                const disabledByPersonal =
+                  !hasPersonalMarkings && usesPersonalCondenser(preset.weights, preset.enabled);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={disabledByPersonal}
+                    className={`btn btn-sm ${
+                      !disabledByPersonal && activePreset === preset.id ? 'btn-primary' : ''
+                    }`}
+                    title={
+                      disabledByPersonal
+                        ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
+                        : preset.description
+                    }
+                    onClick={() => onSelectPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
             <div className="row-wrap" style={{ gap: 6 }}>
               <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
                 복합 추천:
               </span>
-              {comboPresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`btn btn-sm ${activePreset === preset.id ? 'btn-primary' : ''}`}
-                  title={preset.description}
-                  onClick={() => onSelectPreset(preset.id)}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {comboPresets.map((preset) => {
+                const disabledByPersonal = isPresetDisabledWithoutPersonal(
+                  preset.id,
+                  preset.weights,
+                  preset.enabled,
+                  hasPersonalMarkings,
+                );
+                const displayLabel = getPresetDisplayLabel(
+                  preset.id,
+                  preset.label,
+                  hasPersonalMarkings,
+                );
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={disabledByPersonal}
+                    className={`btn btn-sm ${
+                      !disabledByPersonal && activePreset === preset.id ? 'btn-primary' : ''
+                    }`}
+                    title={
+                      disabledByPersonal
+                        ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
+                        : !hasPersonalMarkings && preset.id === 'balanced'
+                          ? '1단계 마킹이 없어 불운 역전을 제외하고 적용됩니다'
+                          : preset.description
+                    }
+                    onClick={() => onSelectPreset(preset.id)}
+                  >
+                    {displayLabel}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -815,53 +920,69 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>
                 내 저장 프리셋:
               </span>
-              {customPresets.map((cp) => (
-                <div
-                  key={cp.id}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    borderRadius: 9,
-                    border:
-                      activePreset === cp.id
-                        ? '1px solid rgba(52, 211, 153, 0.55)'
-                        : '1px solid var(--border-subtle)',
-                    background:
-                      activePreset === cp.id ? 'rgba(16, 185, 129, 0.16)' : 'var(--bg-surface-2)',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="btn btn-sm"
+              {customPresets.map((cp) => {
+                const disabledByPersonal =
+                  !hasPersonalMarkings && usesPersonalCondenser(cp.weights, cp.enabled);
+                return (
+                  <div
+                    key={cp.id}
                     style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: activePreset === cp.id ? '#6ee7b7' : 'var(--text-primary)',
-                    }}
-                    onClick={() => onSelectPreset(cp.id)}
-                  >
-                    {cp.label}
-                  </button>
-                  <button
-                    type="button"
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'var(--text-muted)',
-                      cursor: 'pointer',
-                      padding: '4px 7px 4px 2px',
                       display: 'inline-flex',
                       alignItems: 'center',
+                      borderRadius: 9,
+                      opacity: disabledByPersonal ? 0.5 : 1,
+                      border:
+                        !disabledByPersonal && activePreset === cp.id
+                          ? '1px solid rgba(52, 211, 153, 0.55)'
+                          : '1px solid var(--border-subtle)',
+                      background:
+                        !disabledByPersonal && activePreset === cp.id
+                          ? 'rgba(16, 185, 129, 0.16)'
+                          : 'var(--bg-surface-2)',
+                      overflow: 'hidden',
                     }}
-                    title={`${cp.label} 삭제`}
-                    onClick={() => onDeleteCustomPreset(cp.id)}
-                    aria-label={`${cp.label} 삭제`}
                   >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      disabled={disabledByPersonal}
+                      className="btn btn-sm"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color:
+                          !disabledByPersonal && activePreset === cp.id
+                            ? '#6ee7b7'
+                            : 'var(--text-primary)',
+                      }}
+                      title={
+                        disabledByPersonal
+                          ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
+                          : undefined
+                      }
+                      onClick={() => onSelectPreset(cp.id)}
+                    >
+                      {cp.label}
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                        padding: '4px 7px 4px 2px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                      title={`${cp.label} 삭제`}
+                      onClick={() => onDeleteCustomPreset(cp.id)}
+                      aria-label={`${cp.label} 삭제`}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -884,35 +1005,51 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
           <div className="grid-2">
             {PREDICTOR_LIST.map((pred) => {
-              const isOn = enabledMap[pred.id];
-              const weight = weights[pred.id] ?? 0;
+              const lockedByStep1 = pred.id === 'personalCondenser' && !hasPersonalMarkings;
+              const isOn = !lockedByStep1 && Boolean(effectiveTuningStrategy.enabledMap[pred.id]);
+              const weight = lockedByStep1 ? 0 : (effectiveTuningStrategy.weights[pred.id] ?? 0);
               const eff = step2RatioInfo.items.find((i) => i.id === pred.id)?.effectivePct ?? 0;
               return (
-                <div key={pred.id} className="algo-row" style={{ marginBottom: 0 }}>
+                <div
+                  key={pred.id}
+                  className={`algo-row ${lockedByStep1 ? 'algo-row-disabled' : ''}`}
+                  style={{ marginBottom: 0 }}
+                >
                   <div className="algo-row-top">
                     <label
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         gap: 7,
-                        cursor: 'pointer',
+                        cursor: lockedByStep1 ? 'not-allowed' : 'pointer',
                         fontWeight: 700,
                         fontSize: 13,
                       }}
                     >
                       <input
                         type="checkbox"
+                        disabled={lockedByStep1}
                         checked={isOn}
-                        onChange={() => onTogglePredictor(pred.id)}
+                        onChange={() => {
+                          if (!lockedByStep1) onTogglePredictor(pred.id);
+                        }}
                       />
                       {pred.shortName}
                     </label>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#93c5fd' }}>
-                      {!isOn
-                        ? 'OFF'
-                        : step2RatioInfo.rawSum !== 100 && weight > 0
-                          ? `${weight}% (실제 ${eff}%)`
-                          : `${weight}%`}
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: lockedByStep1 ? '#fbbf24' : '#93c5fd',
+                      }}
+                    >
+                      {lockedByStep1
+                        ? '1단계 미마킹 · 비활성화'
+                        : !isOn
+                          ? 'OFF'
+                          : step2RatioInfo.rawSum !== 100 && weight > 0
+                            ? `${weight}% (실제 ${eff}%)`
+                            : `${weight}%`}
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
@@ -924,9 +1061,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                       min={0}
                       max={100}
                       step={5}
-                      disabled={!isOn}
+                      disabled={!isOn || lockedByStep1}
                       value={weight}
-                      onChange={(e) => onChangeWeight(pred.id, Number(e.target.value))}
+                      onChange={(e) => {
+                        if (!lockedByStep1) onChangeWeight(pred.id, Number(e.target.value));
+                      }}
                     />
                   </div>
                 </div>
@@ -987,13 +1126,12 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </div>
           </div>
 
-          <div className="step2-section-divider" role="separator" aria-label="전략 적용 및 사전 검증 영역">
-            <span className="step2-section-pill">전략 적용 및 사전 검증 (과거 회차 모의실험)</span>
-          </div>
-
           <BacktestTab
+            mode="tuning"
+            isPremium={isPremium}
             allDraws={allDraws}
             includeBonus={includeBonus}
+            periodPreset={predictPeriodPreset}
             weights={weights}
             enabledMap={enabledMap}
             activePreset={activePreset}
@@ -1001,40 +1139,81 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             params={params}
             filterConfig={filterConfig}
             personalInput={personalInput}
+            manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
             resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
-            unappliedTestMode={unappliedTestMode}
-            onChangeUnappliedTestMode={setUnappliedTestMode}
             onSelectSlipStrategy={handleSelectSlipStrategy}
             onOpenSlipCustomModal={openSlipCustomModal}
             onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
+            onToggleSlipAllowDuplicate={(slipIdx, allow) =>
+              updateSlip(slipIdx, { allowSameNumbersWithOtherSets: allow })
+            }
+            onApplyOptimizedStrategies={applyOptimizedStrategies}
+            onApplyTunedWeights={onApplyTunedWeights}
           />
 
           <div className="wizard-footer">
             <button
               type="button"
               className="btn"
-              disabled={unappliedTestMode}
               onClick={() => onChangeStep(2)}
             >
-              <ArrowLeft size={16} /> 이전
+              <ArrowLeft size={16} /> 이전 (2단계)
             </button>
-            {unappliedTestMode && (
-              <button
-                type="button"
-                className="btn btn-amber"
-                onClick={() => setUnappliedTestMode(false)}
-              >
-                <Power size={15} style={{ flexShrink: 0 }} /> 구매 계획 테스트 종료
-              </button>
-            )}
             <button
               type="button"
               className="btn btn-primary"
-              disabled={unappliedTestMode}
+              onClick={() => onChangeStep(4)}
+            >
+              다음 (4단계) <ArrowRight size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: Strategy Application & Validation */}
+      {step === 4 && (
+        <div className="step2-stack">
+          <BacktestTab
+            mode="apply"
+            isPremium={isPremium}
+            allDraws={allDraws}
+            includeBonus={includeBonus}
+            periodPreset={predictPeriodPreset}
+            weights={weights}
+            enabledMap={enabledMap}
+            activePreset={activePreset}
+            customPresets={customPresets}
+            params={params}
+            filterConfig={filterConfig}
+            personalInput={personalInput}
+            manualPickHistory={manualPickHistory}
+            purchasePlan={purchasePlan}
+            resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
+            onSelectSlipStrategy={handleSelectSlipStrategy}
+            onOpenSlipCustomModal={openSlipCustomModal}
+            onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
+            onToggleSlipAllowDuplicate={(slipIdx, allow) =>
+              updateSlip(slipIdx, { allowSameNumbersWithOtherSets: allow })
+            }
+            onApplyOptimizedStrategies={applyOptimizedStrategies}
+            onApplyTunedWeights={onApplyTunedWeights}
+          />
+
+          <div className="wizard-footer">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onChangeStep(3)}
+            >
+              <ArrowLeft size={16} /> 이전 (3단계)
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
               onClick={goToFinalStep}
             >
-              다음 <ArrowRight size={16} />
+              다음 (5단계) <ArrowRight size={16} />
             </button>
           </div>
         </div>
@@ -1045,16 +1224,16 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title">
-                <Target size={16} color="#fbbf24" /> 1단계: 불운 역전 마킹 (픽1·픽2 최대 10게임)
+              <h2 className="step-hero-title">
+                <Target size={20} color="#fbbf24" /> 1단계: 불운 역전 마킹 (선택)
                 <span
                   className={`tag ${
                     entropyState.source === 'nist-hybrid' ? 'tag-emerald' : 'tag-blue'
                   }`}
                   title={
                     entropyState.source === 'nist-hybrid'
-                      ? `NIST 물리 비콘 512bit 펄스(${entropyState.pulseTime ?? ''}) ⊕ OS 하드웨어 CSPRNG 결합 — 아래 자동·반자동 버튼에 적용`
-                      : '로컬 OS 하드웨어 CSPRNG (오프라인 자동 폴백) — 아래 자동·반자동 버튼에 적용'
+                      ? `NIST 물리 비콘 512bit 펄스(${entropyState.pulseTime ?? ''}) ⊕ OS 하드웨어 CSPRNG 결합`
+                      : '로컬 OS 하드웨어 CSPRNG'
                   }
                 >
                   <Shield size={11} />
@@ -1063,38 +1242,22 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     : 'PC 보안 난수 적용'}
                 </span>
               </h2>
-              <p className="card-subtitle">
-                실제 로또 용지처럼 <strong>픽1 용지(최대 5게임)</strong>와{' '}
-                <strong>픽2 용지(최대 5게임)</strong>를 수동 · 반자동 · 자동으로 채우면, 총 최대
-                10게임의 등장 빈도를 분석해 불운 역전 알고리즘이 점수를 계산합니다.
+              <p className="step-hero-desc">
+                직접 고른 번호(픽1·픽2)에서 일부만 남기고 나머지는 통계로 보완합니다. 필요 없으면 바로 다음으로 이동하세요.
               </p>
             </div>
           </div>
 
-          <div
-            style={{
-              marginBottom: 14,
-              padding: '13px 15px',
-              borderRadius: 11,
-              background:
-                'linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(59, 130, 246, 0.12))',
-              border: '1px solid rgba(245, 158, 11, 0.42)',
-              fontSize: 13,
-              lineHeight: 1.6,
-            }}
-          >
-            <div style={{ fontWeight: 800, color: '#fde68a', marginBottom: 4, fontSize: 13.5 }}>
+          <div className="step-witty-box">
+            <div className="step-witty-quote">
               &ldquo;한 장 사면 1~2개, 또 한 장 사도 1~2개… 왜 내 번호는 한 줄에 안 모일까?&rdquo;
             </div>
-            <div style={{ color: '#e2e8f0' }}>
-              이 단계는 그 <strong>불운한 적중 패턴을 역이용하는 기묘한 전략</strong>을 위한
-              곳입니다. 1차(픽1)와 2차(픽2) 용지에 평소처럼 번호를 찍어두면, 각 용지에서{' '}
-              <strong>딱 1~2개씩만 맞는다 가정하고 한 줄로 합쳐</strong> 나머지 자리를 통계
-              상위 번호로 채워드립니다.
-            </div>
-            <div className="muted" style={{ fontSize: 12, marginTop: 5 }}>
-              · 마킹 번호를 입력하지 않고 바로 넘어가면 순수 통계 알고리즘만으로 추천합니다.
-            </div>
+            <p className="step-witty-copy">
+              이 단계는 그 <strong>불운한 적중 패턴을 역이용하는 기묘한 전략</strong>을 위한 곳입니다.
+              1차(픽1)와 2차(픽2) 용지에 평소처럼 번호를 찍어두면, 각 용지에서{' '}
+              <strong>딱 1~2개씩만 맞는다 가정하고 한 줄로 합쳐</strong> 나머지 자리를 통계 상위
+              번호로 채워드립니다.
+            </p>
           </div>
 
           {step2Notice && (
@@ -1399,24 +1562,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 </div>
               </div>
 
-              <div
-                style={{
-                  padding: '9px 11px',
-                  borderRadius: 8,
-                  background: 'var(--bg-surface-2)',
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ fontWeight: 700, color: '#93c5fd', marginBottom: 3 }}>
-                  2·3단계 연계 안내
-                </div>
-                <div className="muted">
-                  3단계에서 고른 전략이나 용지별 전략에서 <strong>불운 역전</strong>이
-                  포함되어 있으면 위 픽1·픽2 번호가 조합에 반영됩니다. 마킹하지 않고 바로 넘어가면
-                  통계 알고리즘만으로 추천합니다.
-                </div>
-              </div>
-
               <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                 <span>픽1(1차)에서 몇 개가 맞는다고 가정할까요?</span>
                 <div className="row-wrap">
@@ -1520,32 +1665,32 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
           <div className="wizard-footer">
             <span className="muted" style={{ fontSize: 12 }}>
-              입력하지 않고 넘어가도 다음 단계에서 통계 전략만으로 번호를 뽑을 수 있습니다.
+              입력하지 않고 넘어가도 다음 단계에서 통계 전략만으로 번호를 뽑을 수 있으며, 이후
+              단계에서 &apos;불운 역전&apos; 알고리즘 및 관련 프리셋은 비활성화됩니다.
             </span>
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => onChangeStep(2)}
             >
-              다음 <ArrowRight size={16} />
+              다음 (2단계) <ArrowRight size={16} />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 4: Final Recommended Tickets */}
-      {step === 4 && (
+      {/* STEP 5: Final Recommended Tickets */}
+      {step === 5 && (
         <div className="stack-md">
           <div className="card">
             <div className="card-header">
               <div>
-                <h2 className="card-title">
-                  <Sparkles size={16} color="#22d3ee" /> 4단계: {nextRound}회차 최종 추천 번호
+                <h2 className="step-hero-title">
+                  <Sparkles size={20} color="#22d3ee" /> 5단계: {nextRound}회차 최종 추천 번호
                   <span className="tag tag-emerald">최고점 순위 조합</span>
                 </h2>
-                <p className="card-subtitle">
-                  각 용지에 지정된 전략 기준 <strong>가장 높은 점수 순서대로</strong> 자동
-                  계산되었습니다. (복사 수가 많은 그룹 → 단독 순으로 최고점 배정)
+                <p className="step-hero-desc">
+                  4단계에서 지정한 용지별 전략 기준으로 계산된 최종 추천 번호입니다.
                 </p>
               </div>
             </div>
@@ -1700,9 +1845,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <button
                 type="button"
                 className="btn"
-                onClick={() => onChangeStep(3)}
+                onClick={() => onChangeStep(4)}
               >
-                <ArrowLeft size={16} /> 이전
+                <ArrowLeft size={16} /> 이전 (4단계)
               </button>
               <div className="row-wrap">
                 <button type="button" className="btn" onClick={copyAllTickets}>
