@@ -431,6 +431,7 @@ function lotto_normalize_personal_input($raw) {
         'groupB' => [],
         'gamesA' => [],
         'gamesB' => [],
+        'favoriteSets' => [],
         'excluded' => [],
         'pickMinA' => 1,
         'pickMaxA' => 2,
@@ -471,12 +472,48 @@ function lotto_normalize_personal_input($raw) {
     $pickMinB = lotto_clamp_int(isset($raw['pickMinB']) ? $raw['pickMinB'] : null, 0, 4, 1);
     $pickMaxB = lotto_clamp_int(isset($raw['pickMaxB']) ? $raw['pickMaxB'] : null, $pickMinB, 4, max($pickMinB, 2));
 
+    $favoriteSets = [];
+    if (isset($raw['favoriteSets']) && is_array($raw['favoriteSets'])) {
+        foreach ($raw['favoriteSets'] as $idx => $item) {
+            if (count($favoriteSets) >= 20) {
+                break;
+            }
+            if (!is_array($item)) {
+                continue;
+            }
+            $favA = isset($item['gamesA']) && is_array($item['gamesA'])
+                ? lotto_normalize_personal_games($item['gamesA'], 'fav-a')
+                : [];
+            $favB = isset($item['gamesB']) && is_array($item['gamesB'])
+                ? lotto_normalize_personal_games($item['gamesB'], 'fav-b')
+                : [];
+            if (count($favA) === 0 && count($favB) === 0) {
+                continue;
+            }
+            $name = isset($item['name']) && is_string($item['name']) && trim($item['name']) !== ''
+                ? mb_substr(trim($item['name']), 0, 40)
+                : ('자주 구매 #' . (count($favoriteSets) + 1));
+            $favoriteSets[] = [
+                'id' => isset($item['id']) && is_string($item['id']) && trim($item['id']) !== ''
+                    ? $item['id']
+                    : ('fav-' . ($idx + 1)),
+                'name' => $name,
+                'gamesA' => $favA,
+                'gamesB' => $favB,
+                'createdAt' => isset($item['createdAt']) && is_string($item['createdAt']) && trim($item['createdAt']) !== ''
+                    ? $item['createdAt']
+                    : gmdate('c'),
+            ];
+        }
+    }
+
     return [
         'enabled' => array_key_exists('enabled', $raw) ? (bool) $raw['enabled'] : true,
         'groupA' => $groupA,
         'groupB' => $groupB,
         'gamesA' => $gamesA,
         'gamesB' => $gamesB,
+        'favoriteSets' => $favoriteSets,
         'excluded' => $excluded,
         'pickMinA' => $pickMinA,
         'pickMaxA' => $pickMaxA,

@@ -94,12 +94,21 @@ export interface PersonalPickGame {
   autoNumbers?: number[];
 }
 
+export interface FavoritePersonalPickSet {
+  id: string;
+  name: string;
+  gamesA: PersonalPickGame[];
+  gamesB: PersonalPickGame[];
+  createdAt: string;
+}
+
 export interface PersonalCondenserInput {
   enabled: boolean;
   groupA: number[];
   groupB: number[];
   gamesA?: PersonalPickGame[];
   gamesB?: PersonalPickGame[];
+  favoriteSets?: FavoritePersonalPickSet[];
   excluded: number[];
   pickMinA: number;
   pickMaxA: number;

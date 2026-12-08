@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, GripVertical, Minus, Plus, Sparkles } from 'lucide-react';
+import { GripVertical, Minus, Plus, Sparkles } from 'lucide-react';
+import { NumericInput } from './NumericInput';
 
 export interface TestRoundOption {
   value: number;
@@ -56,14 +57,358 @@ export function resolveCutoffRoundByDate(
   return Math.max(minValidCutoff, Math.min(latestRound, matchedRound));
 }
 
-type TimelineZoom = 120 | 260 | 'all';
-type DragTarget = 'start' | 'split' | 'bar' | null;
+type DragTarget = 'start' | 'end' | 'bar' | null;
+
+const RECENT_DETAIL_ROUNDS = 120;
+const COMPRESSED_WIDTH_PCT = 25;
+
+export interface DualRangeTimelineLaneProps {
+  label?: string;
+  variant: 'train' | 'test' | 'retest';
+  minRound: number;
+  maxRound: number;
+  allowedMinStart: number;
+  minLength?: number;
+  startRound: number;
+  endRound: number;
+  snapStartTo?: number;
+  snapEndTo?: number;
+  disabled?: boolean;
+  emptyLabel?: string;
+  onChangeRange: (nextStart: number, nextEnd: number) => void;
+  showAxis?: boolean;
+  byRound?: Map<number, DrawDatePoint>;
+}
+
+export const DualRangeTimelineLane: React.FC<DualRangeTimelineLaneProps> = ({
+  label,
+  variant,
+  minRound,
+  maxRound,
+  allowedMinStart,
+  minLength = 1,
+  startRound,
+  endRound,
+  snapStartTo,
+  snapEndTo,
+  disabled = false,
+  emptyLabel,
+  onChangeRange,
+  showAxis = false,
+  byRound,
+}) => {
+  const [activeDrag, setActiveDrag] = useState<DragTarget>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const didDragRef = useRef(false);
+  const barOriginRef = useRef<{
+    clientX: number;
+    initialStart: number;
+    initialEnd: number;
+    initialEndRatio: number;
+  } | null>(null);
+
+  const hasRange = startRound > 0 && endRound >= startRound && endRound <= maxRound;
+  const totalSpan = Math.max(1, maxRound - minRound);
+  const useCompressedScale = totalSpan > RECENT_DETAIL_ROUNDS;
+  const splitRound = useCompressedScale ? Math.max(minRound + 1, maxRound - RECENT_DETAIL_ROUNDS) : minRound;
+
+  const toPct = (round: number): number => {
+    const clamped = Math.max(minRound, Math.min(maxRound, round));
+    if (!useCompressedScale) {
+      return ((clamped - minRound) / totalSpan) * 100;
+    }
+    if (clamped <= splitRound) {
+      return ((clamped - minRound) / Math.max(1, splitRound - minRound)) * COMPRESSED_WIDTH_PCT;
+    }
+    return (
+      COMPRESSED_WIDTH_PCT +
+      ((clamped - splitRound) / Math.max(1, maxRound - splitRound)) * (100 - COMPRESSED_WIDTH_PCT)
+    );
+  };
+
+  const ratioToRound = (ratio: number): number => {
+    const r = Math.max(0, Math.min(1, ratio));
+    if (!useCompressedScale) {
+      return Math.round(minRound + r * totalSpan);
+    }
+    const splitRatio = COMPRESSED_WIDTH_PCT / 100;
+    if (r <= splitRatio) {
+      return Math.round(minRound + (r / splitRatio) * (splitRound - minRound));
+    }
+    return Math.round(
+      splitRound + ((r - splitRatio) / (1 - splitRatio)) * (maxRound - splitRound),
+    );
+  };
+
+  const clientXToRound = (clientX: number, fallback: number): number => {
+    const el = trackRef.current;
+    if (!el) return fallback;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    return ratioToRound(ratio);
+  };
+
+  const applySnap = (candidate: number, target?: number): number => {
+    if (target === undefined) return candidate;
+    if (Math.abs(toPct(candidate) - toPct(target)) <= 2.2) {
+      return target;
+    }
+    return candidate;
+  };
+
+  const handlePointerDown = (
+    target: Exclude<DragTarget, null>,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    didDragRef.current = false;
+    setActiveDrag(target);
+    if (target === 'bar' && hasRange) {
+      barOriginRef.current = {
+        clientX: e.clientX,
+        initialStart: startRound,
+        initialEnd: endRound,
+        initialEndRatio: toPct(endRound) / 100,
+      };
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!activeDrag || disabled || !hasRange) return;
+    didDragRef.current = true;
+    if (activeDrag === 'start') {
+      const targetRound = applySnap(clientXToRound(e.clientX, startRound), snapStartTo);
+      const nextStart = Math.max(
+        allowedMinStart,
+        Math.min(endRound - minLength + 1, targetRound),
+      );
+      onChangeRange(nextStart, endRound);
+    } else if (activeDrag === 'end') {
+      const rawRound = clientXToRound(e.clientX, endRound);
+      const snappedEdge = maxRound - rawRound <= 2 ? maxRound : rawRound;
+      const targetRound = applySnap(snappedEdge, snapEndTo);
+      const nextEnd = Math.max(
+        allowedMinStart + minLength - 1,
+        Math.min(maxRound, targetRound),
+      );
+      const nextStart = Math.min(startRound, nextEnd - minLength + 1);
+      onChangeRange(nextStart, nextEnd);
+    } else if (activeDrag === 'bar' && barOriginRef.current && trackRef.current) {
+      const rect = trackRef.current.getBoundingClientRect();
+      const dxRatio = (e.clientX - barOriginRef.current.clientX) / Math.max(1, rect.width);
+      const targetEndRound = ratioToRound(barOriginRef.current.initialEndRatio + dxRatio);
+      const len = barOriginRef.current.initialEnd - barOriginRef.current.initialStart + 1;
+      const minEnd = allowedMinStart + len - 1;
+      const nextEnd = Math.max(minEnd, Math.min(maxRound, targetEndRound));
+      const nextStart = nextEnd - len + 1;
+      onChangeRange(nextStart, nextEnd);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (!activeDrag) return;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setActiveDrag(null);
+    barOriginRef.current = null;
+  };
+
+  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (disabled || activeDrag) return;
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+    const clickedRound = clientXToRound(e.clientX, maxRound);
+    if (!hasRange) {
+      const nextStart = Math.max(allowedMinStart, Math.min(maxRound - minLength + 1, clickedRound));
+      onChangeRange(nextStart, Math.min(maxRound, nextStart + minLength - 1));
+      return;
+    }
+    const distStart = Math.abs(toPct(clickedRound) - toPct(startRound));
+    const distEnd = Math.abs(toPct(clickedRound) - toPct(endRound));
+    if (distStart < distEnd) {
+      const targetRound = applySnap(clickedRound, snapStartTo);
+      const nextStart = Math.max(
+        allowedMinStart,
+        Math.min(endRound - minLength + 1, targetRound),
+      );
+      onChangeRange(nextStart, endRound);
+    } else {
+      const snappedEdge = maxRound - clickedRound <= 2 ? maxRound : clickedRound;
+      const targetRound = applySnap(snappedEdge, snapEndTo);
+      const nextEnd = Math.max(
+        allowedMinStart + minLength - 1,
+        Math.min(maxRound, targetRound),
+      );
+      const nextStart = Math.min(startRound, nextEnd - minLength + 1);
+      onChangeRange(nextStart, nextEnd);
+    }
+  };
+
+  const startPct = hasRange ? toPct(startRound) : 100;
+  const endPct = hasRange ? toPct(endRound) : 100;
+  const widthPct = hasRange ? Math.max(1.5, endPct - startPct) : 0;
+  const count = hasRange ? endRound - startRound + 1 : 0;
+  const segLabelPrefix = variant === 'train' ? '학습' : variant === 'retest' ? '재검증' : '검증';
+  const handleToneClass = variant === 'train' ? 'start' : variant === 'retest' ? 'retest' : 'split';
+  const isStartSnapped = snapStartTo !== undefined && hasRange && startRound === snapStartTo;
+  const isEndSnapped = snapEndTo !== undefined && hasRange && endRound === snapEndTo;
+
+  return (
+    <>
+      <div className="timeline-lane-row">
+        {label && <span className={`timeline-lane-tag ${variant}`}>{label}</span>}
+        <div
+          ref={trackRef}
+          className={`timeline-track ${activeDrag ? 'dragging' : ''}`}
+          onClick={handleTrackClick}
+        >
+          <div className="timeline-rail">
+            {useCompressedScale && (
+              <>
+                <div
+                  className="timeline-compressed-zone"
+                  style={{ width: `${COMPRESSED_WIDTH_PCT}%` }}
+                  title={`과거 회차(${minRound}~${splitRound}회) 압축 영역`}
+                />
+                <div
+                  className="timeline-compress-divider"
+                  style={{ left: `${COMPRESSED_WIDTH_PCT}%` }}
+                  title={`압축 경계 (${splitRound}회)`}
+                />
+              </>
+            )}
+          </div>
+
+          {!hasRange && emptyLabel && (
+            <span className="timeline-empty-hint">{emptyLabel}</span>
+          )}
+
+          {hasRange && (
+            <>
+              <div
+                className={`timeline-segment ${variant} independent ${activeDrag === 'bar' ? 'active' : ''}`}
+                style={{ left: `${startPct}%`, width: `${widthPct}%` }}
+                onPointerDown={(e) => handlePointerDown('bar', e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                title="가운데 막대를 드래그해 간격을 유지한 채 이동"
+              >
+                {widthPct >= 14 && (
+                  <span className="timeline-seg-label">
+                    {segLabelPrefix} {count}회
+                  </span>
+                )}
+              </div>
+
+              <div
+                role="slider"
+                tabIndex={disabled ? -1 : 0}
+                aria-label={`${segLabelPrefix} 시작 회차`}
+                aria-valuemin={allowedMinStart}
+                aria-valuemax={endRound - minLength + 1}
+                aria-valuenow={startRound}
+                className={`timeline-handle ${handleToneClass} ${activeDrag === 'start' ? 'active' : ''} ${isStartSnapped ? 'snapped' : ''}`}
+                style={{ left: `${startPct}%` }}
+                onPointerDown={(e) => handlePointerDown('start', e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    onChangeRange(Math.max(allowedMinStart, startRound - 1), endRound);
+                  }
+                  if (e.key === 'ArrowRight') {
+                    onChangeRange(Math.min(endRound - minLength + 1, startRound + 1), endRound);
+                  }
+                }}
+              >
+                <div className={`timeline-handle-tooltip ${handleToneClass}`}>
+                  {startRound}회{isStartSnapped ? ' · 연결' : ''}
+                </div>
+                <div className="timeline-handle-knob">
+                  <GripVertical size={11} />
+                </div>
+              </div>
+
+              <div
+                role="slider"
+                tabIndex={disabled ? -1 : 0}
+                aria-label={`${segLabelPrefix} 종료 회차`}
+                aria-valuemin={startRound + minLength - 1}
+                aria-valuemax={maxRound}
+                aria-valuenow={endRound}
+                className={`timeline-handle ${handleToneClass} ${activeDrag === 'end' ? 'active' : ''} ${isEndSnapped ? 'snapped' : ''}`}
+                style={{ left: `${endPct}%` }}
+                onPointerDown={(e) => handlePointerDown('end', e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    onChangeRange(startRound, Math.max(startRound + minLength - 1, endRound - 1));
+                  }
+                  if (e.key === 'ArrowRight') {
+                    onChangeRange(startRound, Math.min(maxRound, endRound + 1));
+                  }
+                }}
+              >
+                <div className={`timeline-handle-tooltip ${handleToneClass}`}>
+                  {endRound === maxRound ? '최신' : `${endRound}회`}
+                  {isEndSnapped ? ' · 연결' : ''}
+                </div>
+                <div className="timeline-handle-knob">
+                  <GripVertical size={11} />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {showAxis && (
+        <div
+          className={`timeline-axis ${useCompressedScale ? 'compressed' : ''}`}
+          style={{ marginLeft: label ? 44 : 10 }}
+        >
+          <span>{minRound}회</span>
+          {useCompressedScale ? (
+            <span
+              className="timeline-axis-split"
+              style={{ left: `${COMPRESSED_WIDTH_PCT}%` }}
+              title={`1~${splitRound}회 과거 압축 구간 · ${splitRound}~${maxRound}회 상세 구간`}
+            >
+              {splitRound}회 · 상세 ▶
+            </span>
+          ) : (
+            <span>{Math.round((minRound + maxRound) / 2)}회</span>
+          )}
+          <span>
+            최신 {maxRound}회
+            {byRound?.get(maxRound)?.date ? ` (${formatKoreanMonthDay(byRound.get(maxRound)!.date)})` : ''}
+          </span>
+        </div>
+      )}
+    </>
+  );
+};
 
 interface OptimizerScopeFieldsProps {
   searchRounds: number;
   onChangeSearchRounds: (value: number) => void;
   cutoffRound: number;
   onChangeCutoffRound: (round: number) => void;
+  valStartRound?: number;
+  valEndRound?: number;
+  onChangeValRange?: (startRound: number, endRound: number) => void;
   latestRound: number;
   drawDates?: DrawDatePoint[];
   disabled?: boolean;
@@ -83,156 +428,55 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
   onChangeSearchRounds,
   cutoffRound,
   onChangeCutoffRound,
+  valStartRound,
+  valEndRound,
+  onChangeValRange,
   latestRound,
   drawDates = [],
   disabled = false,
   children,
 }) => {
-  const [zoom, setZoom] = useState<TimelineZoom>(120);
-  const [activeDrag, setActiveDrag] = useState<DragTarget>(null);
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const barDragOriginRef = useRef<{
-    clientX: number;
-    initialStart: number;
-    initialCutoff: number;
-  } | null>(null);
-
   const minHistoryBound = computeMinValidCutoff(latestRound);
   const minSearchRounds = 5;
   const minCutoffAllowed = Math.min(latestRound, minHistoryBound + minSearchRounds);
 
   const safeCutoff = Math.max(minCutoffAllowed, Math.min(latestRound, cutoffRound || latestRound));
-  const maxSearchForCutoff = Math.max(minSearchRounds, safeCutoff - minHistoryBound);
+  const maxSearchForCutoff = Math.max(minSearchRounds, safeCutoff);
   const safeSearch = Math.max(minSearchRounds, Math.min(maxSearchForCutoff, searchRounds));
-  const searchStartRound = Math.max(minHistoryBound + 1, safeCutoff - safeSearch + 1);
-  const holdoutCount = Math.max(0, latestRound - safeCutoff);
+  const searchStartRound = Math.max(1, safeCutoff - safeSearch + 1);
 
-  const { sortedDraws, byRound, minDate, maxDate } = useMemo(() => {
-    const sorted = [...drawDates].sort((a, b) => a.round - b.round);
+  const minValAllowed = 1;
+  const hasExplicitVal =
+    typeof valStartRound === 'number' &&
+    typeof valEndRound === 'number' &&
+    onChangeValRange !== undefined;
+  const rawValStart = hasExplicitVal ? valStartRound : safeCutoff + 1;
+  const rawValEnd = hasExplicitVal ? valEndRound : latestRound;
+  const hasValidation = rawValStart > 0 && rawValEnd >= rawValStart && rawValEnd <= latestRound;
+  const safeValEnd = hasValidation ? Math.max(minValAllowed, Math.min(latestRound, rawValEnd)) : 0;
+  const safeValStart = hasValidation
+    ? Math.max(minValAllowed, Math.min(safeValEnd, rawValStart))
+    : 0;
+  const holdoutCount = hasValidation ? safeValEnd - safeValStart + 1 : 0;
+
+  const { byRound } = useMemo(() => {
     const map = new Map<number, DrawDatePoint>();
-    for (const d of sorted) {
+    for (const d of drawDates) {
       map.set(d.round, d);
     }
-    const minDraw = sorted.find((d) => d.round >= minCutoffAllowed) ?? sorted[0];
-    const maxDraw = sorted[sorted.length - 1];
     return {
-      sortedDraws: sorted,
       byRound: map,
-      minDate: minDraw?.date ?? '',
-      maxDate: maxDraw?.date ?? '',
     };
-  }, [drawDates, minCutoffAllowed]);
+  }, [drawDates]);
 
-  // Visible window start on the timeline (auto-expands if user dragged earlier than zoom preset)
-  const baseWindowStart =
-    zoom === 'all'
-      ? Math.max(minHistoryBound, 1)
-      : Math.max(minHistoryBound, latestRound - zoom);
-  const windowStart = Math.max(
-    minHistoryBound,
-    Math.min(baseWindowStart, Math.max(minHistoryBound, searchStartRound - 10)),
-  );
-  const windowSpan = Math.max(1, latestRound - windowStart);
-
-  const toPct = (round: number): number => {
-    const clamped = Math.max(windowStart, Math.min(latestRound, round));
-    return ((clamped - windowStart) / windowSpan) * 100;
-  };
-
-  const clientXToRound = (clientX: number): number => {
-    const el = trackRef.current;
-    if (!el) return safeCutoff;
-    const rect = el.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    return Math.round(windowStart + ratio * windowSpan);
-  };
-
-  const handlePointerDown = (
-    target: Exclude<DragTarget, null>,
-    e: React.PointerEvent<HTMLElement>,
-  ) => {
-    if (disabled) return;
-    e.preventDefault();
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setActiveDrag(target);
-    if (target === 'bar') {
-      barDragOriginRef.current = {
-        clientX: e.clientX,
-        initialStart: searchStartRound,
-        initialCutoff: safeCutoff,
-      };
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (!activeDrag || disabled) return;
-    if (activeDrag === 'start') {
-      const targetRound = clientXToRound(e.clientX);
-      const clampedStart = Math.max(
-        minHistoryBound + 1,
-        Math.min(safeCutoff - minSearchRounds + 1, targetRound),
-      );
-      onChangeSearchRounds(safeCutoff - clampedStart + 1);
-    } else if (activeDrag === 'split') {
-      const targetRound = clientXToRound(e.clientX);
-      // Snap gently to latestRound when within 2 rounds of right edge
-      const snapped = latestRound - targetRound <= 2 ? latestRound : targetRound;
-      const nextCutoff = Math.max(minCutoffAllowed, Math.min(latestRound, snapped));
-      const nextMaxSearch = Math.max(minSearchRounds, nextCutoff - minHistoryBound);
-      onChangeCutoffRound(nextCutoff);
-      if (safeSearch > nextMaxSearch) {
-        onChangeSearchRounds(nextMaxSearch);
-      }
-    } else if (activeDrag === 'bar' && barDragOriginRef.current && trackRef.current) {
-      const rect = trackRef.current.getBoundingClientRect();
-      const dx = e.clientX - barDragOriginRef.current.clientX;
-      const deltaRounds = Math.round((dx / Math.max(1, rect.width)) * windowSpan);
-      const len = barDragOriginRef.current.initialCutoff - barDragOriginRef.current.initialStart + 1;
-      let nextCutoff = barDragOriginRef.current.initialCutoff + deltaRounds;
-      const minC = minHistoryBound + len;
-      nextCutoff = Math.max(minC, Math.min(latestRound, nextCutoff));
-      onChangeCutoffRound(nextCutoff);
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLElement>) => {
-    if (!activeDrag) return;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore if already released
-    }
-    setActiveDrag(null);
-    barDragOriginRef.current = null;
-  };
-
-  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (disabled || activeDrag) return;
-    const clickedRound = clientXToRound(e.clientX);
-    // Move whichever handle is closer
-    const distStart = Math.abs(clickedRound - searchStartRound);
-    const distSplit = Math.abs(clickedRound - safeCutoff);
-    if (distStart < distSplit) {
-      const clampedStart = Math.max(
-        minHistoryBound + 1,
-        Math.min(safeCutoff - minSearchRounds + 1, clickedRound),
-      );
-      onChangeSearchRounds(safeCutoff - clampedStart + 1);
+  const updateValRange = (nextStart: number, nextEnd: number) => {
+    if (onChangeValRange) {
+      onChangeValRange(nextStart, nextEnd);
     } else {
-      const snapped = latestRound - clickedRound <= 2 ? latestRound : clickedRound;
-      const nextCutoff = Math.max(minCutoffAllowed, Math.min(latestRound, snapped));
-      onChangeCutoffRound(nextCutoff);
-      const nextMaxSearch = Math.max(minSearchRounds, nextCutoff - minHistoryBound);
-      if (safeSearch > nextMaxSearch) onChangeSearchRounds(nextMaxSearch);
+      const clampedCutoff = Math.max(minCutoffAllowed, Math.min(latestRound, nextStart - 1));
+      onChangeCutoffRound(clampedCutoff);
     }
   };
-
-  const startPct = toPct(searchStartRound);
-  const splitPct = toPct(safeCutoff);
-  const trainWidthPct = Math.max(1.5, splitPct - startPct);
-  const testWidthPct = Math.max(0, 100 - splitPct);
 
   const fmtDate = (round: number): string => {
     const d = byRound.get(round)?.date;
@@ -242,13 +486,15 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
   const applyPreset = (search: number, holdout: number) => {
     if (disabled) return;
     const nextCutoff = Math.max(minCutoffAllowed, latestRound - holdout);
-    const nextMaxSearch = Math.max(minSearchRounds, nextCutoff - minHistoryBound);
-    const nextSearch = Math.max(minSearchRounds, Math.min(nextMaxSearch, search));
+    const nextSearch = Math.max(minSearchRounds, Math.min(nextCutoff, search));
     onChangeCutoffRound(nextCutoff);
     onChangeSearchRounds(nextSearch);
-    // Auto-adjust zoom if preset needs wider view
-    if (zoom !== 'all' && latestRound - (nextCutoff - nextSearch) > zoom) {
-      setZoom(latestRound - (nextCutoff - nextSearch) > 250 ? 'all' : 260);
+    if (onChangeValRange) {
+      if (holdout > 0 && nextCutoff < latestRound) {
+        onChangeValRange(nextCutoff + 1, latestRound);
+      } else {
+        onChangeValRange(0, 0);
+      }
     }
   };
 
@@ -259,14 +505,27 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
 
   const adjustHoldout = (delta: number) => {
     if (disabled) return;
-    const nextHoldout = Math.max(0, Math.min(latestRound - minCutoffAllowed, holdoutCount + delta));
-    const nextCutoff = latestRound - nextHoldout;
-    onChangeCutoffRound(nextCutoff);
-    const nextMaxSearch = Math.max(minSearchRounds, nextCutoff - minHistoryBound);
-    if (safeSearch > nextMaxSearch) onChangeSearchRounds(nextMaxSearch);
+    if (!hasValidation) {
+      if (delta > 0) {
+        const start = Math.max(minValAllowed, Math.min(latestRound, safeCutoff + 1));
+        updateValRange(start, latestRound);
+      }
+      return;
+    }
+    if (delta < 0) {
+      if (holdoutCount <= 1) {
+        updateValRange(0, 0);
+      } else {
+        updateValRange(safeValStart + 1, safeValEnd);
+      }
+    } else {
+      if (safeValStart > minValAllowed) {
+        updateValRange(safeValStart - 1, safeValEnd);
+      } else if (safeValEnd < latestRound) {
+        updateValRange(safeValStart, safeValEnd + 1);
+      }
+    }
   };
-
-  const midRound = Math.round((windowStart + latestRound) / 2);
 
   return (
     <div className="optimizer-preset-box stack-sm">
@@ -275,35 +534,15 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
           <Sparkles size={14} color="#38bdf8" />
           <strong style={{ fontSize: 13 }}>1. 타임라인으로 학습 · 검증 구간 지정</strong>
         </div>
-
-        <div className="timeline-zoom-group" role="group" aria-label="타임라인 보기 범위">
-          {([120, 260, 'all'] as TimelineZoom[]).map((z) => (
-            <button
-              key={String(z)}
-              type="button"
-              className={`timeline-zoom-btn ${zoom === z ? 'active' : ''}`}
-              disabled={disabled}
-              onClick={() => setZoom(z)}
-            >
-              {z === 'all' ? '전체' : `최근 ${z}회`}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`timeline-zoom-btn ${showDatePicker ? 'active' : ''}`}
-            disabled={disabled}
-            onClick={() => setShowDatePicker((v) => !v)}
-            title="특정 날짜로 기준 시점 지정"
-          >
-            <Calendar size={11} /> 날짜
-          </button>
-        </div>
       </div>
 
       {/* 1-tap quick presets */}
       <div className="timeline-preset-strip">
         {TIMELINE_PRESETS.map((p) => {
-          const isCurrent = safeSearch === p.search && holdoutCount === p.holdout;
+          const isCurrent =
+            safeSearch === p.search &&
+            holdoutCount === p.holdout &&
+            (p.holdout === 0 || (safeValStart === safeCutoff + 1 && safeValEnd === latestRound));
           return (
             <button
               key={p.label}
@@ -318,137 +557,48 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
         })}
       </div>
 
-      {showDatePicker && (
-        <div className="timeline-date-drawer">
-          <span className="muted" style={{ fontSize: 11.5 }}>
-            학습 종료 기준 날짜 선택:
-          </span>
-          <input
-            type="date"
-            className="input-field optimizer-date-input"
-            min={minDate || undefined}
-            max={maxDate || undefined}
-            disabled={disabled}
-            value={byRound.get(safeCutoff)?.date ?? maxDate ?? ''}
-            onChange={(e) => {
-              const resolved = resolveCutoffRoundByDate(sortedDraws, latestRound, e.target.value);
-              const nextCutoff = Math.max(minCutoffAllowed, Math.min(latestRound, resolved));
-              onChangeCutoffRound(nextCutoff);
-              const nextMaxSearch = Math.max(minSearchRounds, nextCutoff - minHistoryBound);
-              if (safeSearch > nextMaxSearch) onChangeSearchRounds(nextMaxSearch);
-            }}
-          />
-          <span className="muted" style={{ fontSize: 11.5 }}>
-            → {safeCutoff}회차까지 학습
-          </span>
-        </div>
-      )}
-
-      {/* Interactive Visual Timeline Track */}
+      {/* Interactive Visual Timeline Track (Dual independent fixed-axis lanes: 1 ~ latestRound) */}
       <div className="timeline-scrubber-wrap">
         <div className="timeline-guide-caption">
-          <span>← 핸들이나 파란 막대를 좌우로 드래그해 기간을 조절하세요 →</span>
+          <span>← 학습·검증 양쪽 끝 핸들이나 막대를 드래그해 각 구간을 독립적으로 조절하세요 →</span>
         </div>
 
-        <div
-          ref={trackRef}
-          className={`timeline-track ${activeDrag ? 'dragging' : ''}`}
-          onClick={handleTrackClick}
-        >
-          {/* Base background (older history) */}
-          <div className="timeline-rail" />
+        <DualRangeTimelineLane
+          label="학습"
+          variant="train"
+          minRound={1}
+          maxRound={latestRound}
+          allowedMinStart={1}
+          minLength={minSearchRounds}
+          startRound={searchStartRound}
+          endRound={safeCutoff}
+          snapEndTo={hasValidation ? safeValStart - 1 : undefined}
+          disabled={disabled}
+          onChangeRange={(nextStart, nextEnd) => {
+            const clampedEnd = Math.max(minCutoffAllowed, Math.min(latestRound, nextEnd));
+            const clampedStart = Math.max(1, Math.min(clampedEnd - minSearchRounds + 1, nextStart));
+            onChangeCutoffRound(clampedEnd);
+            onChangeSearchRounds(clampedEnd - clampedStart + 1);
+          }}
+        />
 
-          {/* Blue Train / Search Segment (draggable bar) */}
-          <div
-            className={`timeline-segment train ${activeDrag === 'bar' ? 'active' : ''}`}
-            style={{ left: `${startPct}%`, width: `${trainWidthPct}%` }}
-            onPointerDown={(e) => handlePointerDown('bar', e)}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            title="좌우로 드래그하여 학습 구간 이동"
-          >
-            {trainWidthPct >= 16 && (
-              <span className="timeline-seg-label">학습 {safeSearch}회</span>
-            )}
-          </div>
-
-          {/* Emerald Test / Holdout Segment */}
-          {holdoutCount > 0 && (
-            <div
-              className="timeline-segment test"
-              style={{ left: `${splitPct}%`, width: `${testWidthPct}%` }}
-            >
-              {testWidthPct >= 14 && (
-                <span className="timeline-seg-label">검증 {holdoutCount}회</span>
-              )}
-            </div>
-          )}
-
-          {/* Left Handle: Search Start */}
-          <div
-            role="slider"
-            tabIndex={disabled ? -1 : 0}
-            aria-label="AI 학습 시작 회차"
-            aria-valuemin={minHistoryBound + 1}
-            aria-valuemax={safeCutoff - minSearchRounds + 1}
-            aria-valuenow={searchStartRound}
-            className={`timeline-handle start ${activeDrag === 'start' ? 'active' : ''}`}
-            style={{ left: `${startPct}%` }}
-            onPointerDown={(e) => handlePointerDown('start', e)}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') adjustSearch(1);
-              if (e.key === 'ArrowRight') adjustSearch(-1);
-            }}
-          >
-            <div className="timeline-handle-tooltip start">
-              {searchStartRound}회
-            </div>
-            <div className="timeline-handle-knob">
-              <GripVertical size={11} />
-            </div>
-          </div>
-
-          {/* Right/Split Handle: Train End / Validation Start */}
-          <div
-            role="slider"
-            tabIndex={disabled ? -1 : 0}
-            aria-label="학습 종료 및 검증 분기 회차"
-            aria-valuemin={minCutoffAllowed}
-            aria-valuemax={latestRound}
-            aria-valuenow={safeCutoff}
-            className={`timeline-handle split ${activeDrag === 'split' ? 'active' : ''}`}
-            style={{ left: `${splitPct}%` }}
-            onPointerDown={(e) => handlePointerDown('split', e)}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') adjustHoldout(1);
-              if (e.key === 'ArrowRight') adjustHoldout(-1);
-            }}
-          >
-            <div className="timeline-handle-tooltip split">
-              {holdoutCount === 0 ? '최신' : `${safeCutoff}회`}
-            </div>
-            <div className="timeline-handle-knob">
-              <GripVertical size={11} />
-            </div>
-          </div>
-        </div>
-
-        {/* Axis Ticks */}
-        <div className="timeline-axis">
-          <span>
-            {windowStart}회{byRound.get(windowStart)?.date ? ` (${formatKoreanMonthDay(byRound.get(windowStart)!.date)})` : ''}
-          </span>
-          <span>{midRound}회</span>
-          <span>
-            최신 {latestRound}회{byRound.get(latestRound)?.date ? ` (${formatKoreanMonthDay(byRound.get(latestRound)!.date)})` : ''}
-          </span>
+        <div style={{ marginTop: 12 }}>
+          <DualRangeTimelineLane
+            label="검증"
+            variant="test"
+            minRound={1}
+            maxRound={latestRound}
+            allowedMinStart={minValAllowed}
+            minLength={1}
+            startRound={safeValStart}
+            endRound={safeValEnd}
+            snapStartTo={safeCutoff + 1}
+            disabled={disabled}
+            emptyLabel="검증 분리 안 함 (트랙 클릭 또는 아래 + 버튼으로 추가)"
+            onChangeRange={(nextStart, nextEnd) => updateValRange(nextStart, nextEnd)}
+            showAxis
+            byRound={byRound}
+          />
         </div>
       </div>
 
@@ -462,6 +612,36 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
               {searchStartRound}~{safeCutoff}회
             </span>
           </div>
+          <div className="timeline-round-inputs">
+            <NumericInput
+              className="input-field timeline-round-input"
+              min={1}
+              max={safeCutoff - minSearchRounds + 1}
+              value={searchStartRound}
+              defaultValue={searchStartRound}
+              disabled={disabled}
+              aria-label="학습 시작 회차 입력"
+              onChangeValue={(nextStart) => {
+                onChangeSearchRounds(safeCutoff - nextStart + 1);
+              }}
+            />
+            <span className="muted">~</span>
+            <NumericInput
+              className="input-field timeline-round-input"
+              min={minCutoffAllowed}
+              max={latestRound}
+              value={safeCutoff}
+              defaultValue={safeCutoff}
+              disabled={disabled}
+              aria-label="학습 종료 회차 입력"
+              onChangeValue={(nextEnd) => {
+                const nextSearch = Math.max(minSearchRounds, Math.min(nextEnd, nextEnd - searchStartRound + 1));
+                onChangeCutoffRound(nextEnd);
+                onChangeSearchRounds(nextSearch);
+              }}
+            />
+            <span className="muted" style={{ fontSize: 11 }}>회</span>
+          </div>
           <div className="timeline-info-body">
             <span className="muted" style={{ fontSize: 11 }}>
               {fmtDate(searchStartRound) && fmtDate(safeCutoff)
@@ -473,8 +653,8 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
                 type="button"
                 className="timeline-step-btn"
                 disabled={disabled || safeSearch <= minSearchRounds}
-                onClick={() => adjustSearch(-5)}
-                aria-label="학습 회차 5회 감소"
+                onClick={() => adjustSearch(-1)}
+                aria-label="학습 회차 1회 감소"
               >
                 <Minus size={12} />
               </button>
@@ -483,8 +663,8 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
                 type="button"
                 className="timeline-step-btn"
                 disabled={disabled || safeSearch >= maxSearchForCutoff}
-                onClick={() => adjustSearch(5)}
-                aria-label="학습 회차 5회 증가"
+                onClick={() => adjustSearch(1)}
+                aria-label="학습 회차 1회 증가"
               >
                 <Plus size={12} />
               </button>
@@ -497,36 +677,66 @@ export const OptimizerScopeFields: React.FC<OptimizerScopeFieldsProps> = ({
             <span className="timeline-dot test" />
             <strong>실전 검증 (테스트)</strong>
             <span className="timeline-range-tag test">
-              {holdoutCount > 0 ? `${safeCutoff + 1}~${latestRound}회` : '분리 안 함'}
+              {hasValidation ? `${safeValStart}~${safeValEnd}회` : '분리 안 함'}
             </span>
           </div>
+          {hasValidation && (
+            <div className="timeline-round-inputs">
+              <NumericInput
+                className="input-field timeline-round-input"
+                min={minValAllowed}
+                max={safeValEnd}
+                value={safeValStart}
+                defaultValue={safeValStart}
+                disabled={disabled}
+                aria-label="검증 시작 회차 입력"
+                onChangeValue={(nextStart) => {
+                  updateValRange(nextStart, safeValEnd);
+                }}
+              />
+              <span className="muted">~</span>
+              <NumericInput
+                className="input-field timeline-round-input"
+                min={safeValStart}
+                max={latestRound}
+                value={safeValEnd}
+                defaultValue={safeValEnd}
+                disabled={disabled}
+                aria-label="검증 종료 회차 입력"
+                onChangeValue={(nextEnd) => {
+                  updateValRange(safeValStart, nextEnd);
+                }}
+              />
+              <span className="muted" style={{ fontSize: 11 }}>회</span>
+            </div>
+          )}
           <div className="timeline-info-body">
             <span className="muted" style={{ fontSize: 11 }}>
-              {holdoutCount > 0
-                ? fmtDate(safeCutoff + 1) && fmtDate(latestRound)
-                  ? `${fmtDate(safeCutoff + 1)} ~ ${fmtDate(latestRound)}`
-                  : '최신 검증 구간'
-                : '초록 핸들을 왼쪽으로 당기면 분리'}
+              {hasValidation
+                ? fmtDate(safeValStart) && fmtDate(safeValEnd)
+                  ? `${fmtDate(safeValStart)} ~ ${fmtDate(safeValEnd)}`
+                  : '실전 검증 구간'
+                : '+ 버튼을 눌러 검증 구간 추가'}
             </span>
             <div className="timeline-stepper">
               <button
                 type="button"
                 className="timeline-step-btn"
                 disabled={disabled || holdoutCount <= 0}
-                onClick={() => adjustHoldout(-5)}
-                aria-label="검증 회차 5회 감소"
+                onClick={() => adjustHoldout(-1)}
+                aria-label="검증 회차 1회 감소"
               >
                 <Minus size={12} />
               </button>
               <strong className="timeline-step-val">
-                {holdoutCount > 0 ? `최근 ${holdoutCount}회` : '0회'}
+                {holdoutCount > 0 ? `${holdoutCount}회` : '0회'}
               </strong>
               <button
                 type="button"
                 className="timeline-step-btn"
-                disabled={disabled || holdoutCount >= latestRound - minCutoffAllowed}
-                onClick={() => adjustHoldout(5)}
-                aria-label="검증 회차 5회 증가"
+                disabled={disabled || (hasValidation && safeValStart <= minValAllowed && safeValEnd >= latestRound)}
+                onClick={() => adjustHoldout(1)}
+                aria-label="검증 회차 1회 증가"
               >
                 <Plus size={12} />
               </button>

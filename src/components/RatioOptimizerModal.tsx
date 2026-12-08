@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
   Check,
-  FlaskConical,
   Loader2,
   Play,
   Sliders,
@@ -101,6 +100,7 @@ interface RatioOptimizerModalProps {
     items: RatioResultCardItem[],
     validationRounds: number,
     searchConfig: RatioOptimizerSearchConfig,
+    valEndRound?: number,
   ) => Promise<OptimizerValidationSummary[]>;
   onApplyRatio: (
     rankIdx: number,
@@ -122,7 +122,29 @@ const MODE_LABELS: Record<'exhaustive' | 'zoom_grid', string> = {
   zoom_grid: '2단 격자 줌인 탐색 (10% → 5%)',
 };
 
-const VALIDATION_QUICK_OPTIONS = [10, 20, 30, 52];
+const RATIO_PREFS_STORAGE_PREFIX = 'lottopgc_ratio_opt_prefs_';
+
+interface SavedRatioPrefs {
+  searchRounds?: number;
+  cutoffRound?: number;
+  valStartRound?: number;
+  valEndRound?: number;
+  gamesPerRound?: number;
+  unitMode?: 'allGroupsSet' | 'singleTicket';
+  combosPerRound?: number;
+  selectedIds?: string[];
+}
+
+function readSavedRatioPrefs(kind: 'lotto' | 'p720'): SavedRatioPrefs | null {
+  try {
+    const raw = window.localStorage.getItem(`${RATIO_PREFS_STORAGE_PREFIX}${kind}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as SavedRatioPrefs) : null;
+  } catch {
+    return null;
+  }
+}
 
 export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   isOpen,
@@ -142,20 +164,62 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   onClose,
 }) => {
   const minValidCutoff = computeMinValidCutoff(latestRound);
-  const [modalSearchRounds, setModalSearchRounds] = useState<number>(defaultTestRounds);
+  const savedPrefs = useMemo(() => readSavedRatioPrefs(kind), [kind]);
+  const [modalSearchRounds, setModalSearchRounds] = useState<number>(() =>
+    typeof savedPrefs?.searchRounds === 'number' && savedPrefs.searchRounds >= 5
+      ? savedPrefs.searchRounds
+      : defaultTestRounds,
+  );
   const [cutoffRound, setCutoffRound] = useState<number>(() =>
-    Math.max(minValidCutoff + 5, latestRound - 20),
+    typeof savedPrefs?.cutoffRound === 'number' && savedPrefs.cutoffRound > 0
+      ? Math.max(minValidCutoff + 5, Math.min(latestRound, savedPrefs.cutoffRound))
+      : Math.max(minValidCutoff + 5, latestRound - 20),
   );
-  const [modalGamesPerRound, setModalGamesPerRound] = useState<number>(defaultGamesPerRound);
-  const [modalUnitMode, setModalUnitMode] = useState<'allGroupsSet' | 'singleTicket'>(
-    defaultUnitMode,
+  const [valStartRound, setValStartRound] = useState<number>(() => {
+    if (typeof savedPrefs?.valStartRound === 'number') {
+      if (savedPrefs.valStartRound === 0) return 0;
+      return Math.max(1, Math.min(latestRound, savedPrefs.valStartRound));
+    }
+    return Math.max(minValidCutoff + 1, latestRound - 19);
+  });
+  const [valEndRound, setValEndRound] = useState<number>(() => {
+    if (typeof savedPrefs?.valEndRound === 'number') {
+      if (savedPrefs.valEndRound === 0) return 0;
+      return Math.max(1, Math.min(latestRound, savedPrefs.valEndRound));
+    }
+    return latestRound;
+  });
+  const [lastValidatedRange, setLastValidatedRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const [modalGamesPerRound, setModalGamesPerRound] = useState<number>(() =>
+    typeof savedPrefs?.gamesPerRound === 'number' && savedPrefs.gamesPerRound >= 5
+      ? savedPrefs.gamesPerRound
+      : defaultGamesPerRound,
   );
-  const [modalCombosPerRound, setModalCombosPerRound] = useState<number>(defaultCombosPerRound);
-  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    algorithmOptions
-      .filter((a) => !a.isPersonal || hasPersonalMarkings)
-      .map((a) => a.id),
+  const [modalUnitMode, setModalUnitMode] = useState<'allGroupsSet' | 'singleTicket'>(() =>
+    savedPrefs?.unitMode === 'singleTicket' || savedPrefs?.unitMode === 'allGroupsSet'
+      ? savedPrefs.unitMode
+      : defaultUnitMode,
   );
+  const [modalCombosPerRound, setModalCombosPerRound] = useState<number>(() =>
+    typeof savedPrefs?.combosPerRound === 'number' && savedPrefs.combosPerRound >= 1
+      ? savedPrefs.combosPerRound
+      : defaultCombosPerRound,
+  );
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const validSet = new Set(
+      algorithmOptions
+        .filter((a) => !a.isPersonal || hasPersonalMarkings)
+        .map((a) => a.id),
+    );
+    if (Array.isArray(savedPrefs?.selectedIds)) {
+      const kept = savedPrefs.selectedIds.filter((id: string) => validSet.has(id));
+      if (kept.length > 0) return kept;
+    }
+    return Array.from(validSet);
+  });
   const [running, setRunning] = useState(false);
   const [abortRequested, setAbortRequested] = useState(false);
   const [abortedNotice, setAbortedNotice] = useState<string | null>(null);
@@ -168,7 +232,6 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     Extract<RatioOptimizerRunResponse, { status: 'completed' }> | null
   >(null);
   const [lastSearchConfig, setLastSearchConfig] = useState<RatioOptimizerSearchConfig | null>(null);
-  const [validationRounds, setValidationRounds] = useState<number>(20);
   const [validating, setValidating] = useState(false);
   const [validationResults, setValidationResults] = useState<OptimizerValidationSummary[] | null>(
     null,
@@ -184,9 +247,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
             .filter((a) => !a.isPersonal || hasPersonalMarkings)
             .map((a) => a.id),
         );
-        const kept = prev.filter((id) => validSet.has(id));
-        if (kept.length > 0) return kept;
-        return Array.from(validSet);
+        return prev.filter((id) => validSet.has(id));
       });
     } else {
       abortRef.current = true;
@@ -194,6 +255,34 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
       setAbortRequested(false);
     }
   }, [isOpen, algorithmOptions, hasPersonalMarkings]);
+
+  useEffect(() => {
+    try {
+      const payload: SavedRatioPrefs = {
+        searchRounds: modalSearchRounds,
+        cutoffRound,
+        valStartRound,
+        valEndRound,
+        gamesPerRound: modalGamesPerRound,
+        unitMode: modalUnitMode,
+        combosPerRound: modalCombosPerRound,
+        selectedIds,
+      };
+      window.localStorage.setItem(`${RATIO_PREFS_STORAGE_PREFIX}${kind}`, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    kind,
+    modalSearchRounds,
+    cutoffRound,
+    valStartRound,
+    valEndRound,
+    modalGamesPerRound,
+    modalUnitMode,
+    modalCombosPerRound,
+    selectedIds,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -213,7 +302,6 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     if (opt.isPersonal && !hasPersonalMarkings) return;
     setSelectedIds((prev) => {
       if (prev.includes(opt.id)) {
-        if (prev.length <= 1) return prev;
         return prev.filter((x) => x !== opt.id);
       }
       return [...prev, opt.id];
@@ -224,18 +312,24 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     Math.min(latestRound, minValidCutoff + 5),
     Math.min(latestRound, cutoffRound || latestRound),
   );
-  const plannedHoldoutRounds = Math.max(0, latestRound - effectiveCutoffRound);
+  const plannedHoldoutRounds =
+    valStartRound > 0 && valEndRound >= valStartRound && valEndRound <= latestRound
+      ? valEndRound - valStartRound + 1
+      : 0;
 
   const runValidation = async (
     items: RatioResultCardItem[],
-    roundsToTest: number,
+    startRound: number,
+    endRound: number,
     cfg: RatioOptimizerSearchConfig,
   ) => {
-    if (!onValidateItems || items.length === 0) return;
+    if (!onValidateItems || items.length === 0 || endRound < startRound || startRound <= 0) return;
     setValidating(true);
     try {
-      const summaries = await onValidateItems(items, roundsToTest, cfg);
+      const roundsToTest = endRound - startRound + 1;
+      const summaries = await onValidateItems(items, roundsToTest, cfg, endRound);
       setValidationResults(summaries);
+      setLastValidatedRange({ start: startRound, end: endRound });
     } finally {
       setValidating(false);
     }
@@ -288,10 +382,9 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
       } else if (res.status === 'completed') {
         setCompleted(res);
         setLastSearchConfig(searchCfg);
-        const initialValRounds = plannedHoldoutRounds > 0 ? plannedHoldoutRounds : 20;
-        setValidationRounds(initialValRounds);
+        setLastValidatedRange(null);
         if (onValidateItems && plannedHoldoutRounds > 0) {
-          void runValidation(res.items, initialValRounds, searchCfg);
+          void runValidation(res.items, valStartRound, valEndRound, searchCfg);
         }
       }
     } finally {
@@ -306,7 +399,6 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   });
 
   void testRoundOptions;
-  const maxValRounds = Math.max(1, latestRound - minValidCutoff);
 
   return (
     <div
@@ -349,6 +441,12 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
             onChangeSearchRounds={setModalSearchRounds}
             cutoffRound={effectiveCutoffRound}
             onChangeCutoffRound={setCutoffRound}
+            valStartRound={valStartRound}
+            valEndRound={valEndRound}
+            onChangeValRange={(s, e) => {
+              setValStartRound(s);
+              setValEndRound(e);
+            }}
             latestRound={latestRound}
             drawDates={drawDates}
             disabled={running}
@@ -372,8 +470,8 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                 />
                 <div className="timeline-slider-ticks">
                   <span>5게임</span>
-                  <span>15게임</span>
-                  <span>30게임</span>
+                  <span>20게임</span>
+                  <span>35게임</span>
                   <span>50게임</span>
                 </div>
               </div>
@@ -416,11 +514,20 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                   onChange={(e) => setModalCombosPerRound(Number(e.target.value))}
                   aria-label="회차당 조합 수"
                 />
-                <div className="timeline-slider-ticks">
-                  <span>1조합</span>
-                  <span>5조합</span>
-                  <span>10조합</span>
-                  <span>15조합</span>
+                <div className="timeline-slider-ticks positioned">
+                  {[1, 5, 10, 15].map((v) => {
+                    const pct = ((v - 1) / 14) * 100;
+                    const edgeClass = v === 1 ? 'edge-start' : v === 15 ? 'edge-end' : '';
+                    return (
+                      <span
+                        key={v}
+                        className={`timeline-slider-tick-item ${edgeClass}`}
+                        style={{ left: `${pct}%` }}
+                      >
+                        {v}조합
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -434,20 +541,24 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
               <strong style={{ fontSize: 13 }}>
                 2. 조합에 포함할 알고리즘 ({effectiveSelected.length}/{algorithmOptions.length})
               </strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={running}
-                onClick={() =>
-                  setSelectedIds(
-                    algorithmOptions
-                      .filter((a) => !a.isPersonal || hasPersonalMarkings)
-                      .map((a) => a.id),
-                  )
-                }
-              >
-                전체 선택
-              </button>
+              {(() => {
+                const availableIds = algorithmOptions
+                  .filter((a) => !a.isPersonal || hasPersonalMarkings)
+                  .map((a) => a.id);
+                const isAllSelected =
+                  availableIds.length > 0 &&
+                  availableIds.every((id) => effectiveSelected.includes(id));
+                return (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={running || availableIds.length === 0}
+                    onClick={() => setSelectedIds(isAllSelected ? [] : availableIds)}
+                  >
+                    {isAllSelected ? '전체 해제' : '전체 선택'}
+                  </button>
+                );
+              })()}
             </div>
 
             <div className="optimizer-preset-grid">
@@ -572,73 +683,78 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                 </span>
               </div>
 
-              {onValidateItems && lastSearchConfig && (
-                <div className="optimizer-validation-bar">
-                  <div className="optimizer-validation-bar-head">
-                    <span className="row-wrap" style={{ gap: 6, fontSize: 12.5, fontWeight: 700, color: '#e0f2fe' }}>
-                      <FlaskConical size={14} color="#34d399" />
-                      찾은 비율로 원하는 최근 기간 바로 백테스트
-                    </span>
-                    <span className="timeline-slider-badge test">
-                      최근 {validationRounds}회 ({Math.max(1, latestRound - validationRounds + 1)}~{latestRound}회)
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    className="timeline-range-input test"
-                    min={1}
-                    max={Math.min(100, maxValRounds)}
-                    step={1}
-                    disabled={validating}
-                    value={Math.min(Math.min(100, maxValRounds), validationRounds)}
-                    onChange={(e) => setValidationRounds(Number(e.target.value))}
-                    aria-label="검증할 최근 회차 슬라이더"
-                  />
-                  <div className="optimizer-validation-controls">
-                    <div className="optimizer-quick-pills">
-                      {VALIDATION_QUICK_OPTIONS.filter((v) => v <= maxValRounds).map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          className={`optimizer-quick-pill ${validationRounds === v ? 'active' : ''}`}
-                          disabled={validating}
-                          onClick={() => {
-                            setValidationRounds(v);
-                            void runValidation(completed.items, v, lastSearchConfig);
-                          }}
-                        >
-                          {v}회
-                        </button>
-                      ))}
+              <div className="optimizer-results-section">
+                <div className="optimizer-results-banner">
+                  <div className="row-wrap" style={{ gap: 8 }}>
+                    <div className="optimizer-results-heading">
+                      <span className="optimizer-results-dot" />
+                      <strong>탐색 및 실전 검증 결과</strong>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      style={{ marginLeft: 'auto' }}
-                      disabled={validating}
-                      onClick={() =>
-                        void runValidation(completed.items, validationRounds, lastSearchConfig)
-                      }
-                    >
-                      {validating ? (
-                        <>
-                          <Loader2 size={13} className="spin-icon" /> 검증 중...
-                        </>
-                      ) : (
-                        <>
-                          <Play size={13} /> 최근 {validationRounds}회 검증 실행
-                        </>
-                      )}
-                    </button>
+                    <span className="tag tag-emerald" style={{ fontSize: 11.5 }}>
+                      총 {completed.items.length}개 추천
+                    </span>
                   </div>
+                  {onValidateItems && lastSearchConfig && (() => {
+                    const isValRangeDirty =
+                      plannedHoldoutRounds > 0 &&
+                      (!lastValidatedRange ||
+                        lastValidatedRange.start !== valStartRound ||
+                        lastValidatedRange.end !== valEndRound);
+                    return (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isValRangeDirty ? 'btn-amber' : 'btn-primary'}`}
+                        disabled={validating || plannedHoldoutRounds <= 0}
+                        onClick={() =>
+                          void runValidation(completed.items, valStartRound, valEndRound, lastSearchConfig)
+                        }
+                        title="위 타임라인에서 검증 구간을 조절한 뒤 클릭하면 백테스트만 다시 수행합니다"
+                      >
+                        {validating ? (
+                          <>
+                            <Loader2 size={13} className="spin-icon" /> 검증 중...
+                          </>
+                        ) : plannedHoldoutRounds > 0 ? (
+                          <>
+                            <Play size={13} />{' '}
+                            {isValRangeDirty
+                              ? `변경된 구간 재검증 (${valStartRound}~${valEndRound}회)`
+                              : `검증 다시 실행 (${valStartRound}~${valEndRound}회)`}
+                          </>
+                        ) : (
+                          '위 검증 막대에서 구간 지정 후 재검증'
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
-              )}
 
               {completed.items.map((item, idx) => {
-                const draftName =
-                  presetDrafts[idx] ?? `AI 추천 ${item.rank}위 (${item.summaryParts[0]?.label ?? '최적'})`;
                 const valSummary = validationResults?.[idx];
                 const applyTargetRounds = valSummary?.testedRounds ?? (plannedHoldoutRounds > 0 ? plannedHoldoutRounds : undefined);
+                const buildDefaultPresetName = (): string => {
+                  if (!lastSearchConfig) return `최적 비율 ${item.rank}순위`;
+                  const trainEnd = lastSearchConfig.cutoffRound;
+                  const trainStart = Math.max(1, trainEnd - lastSearchConfig.testRounds + 1);
+                  const parts: string[] = [`학습${trainStart}~${trainEnd}`];
+                  if (lastValidatedRange) {
+                    parts.push(`검증${lastValidatedRange.start}~${lastValidatedRange.end}`);
+                  } else if (valSummary && valSummary.testedRounds > 0) {
+                    const valEnd = valEndRound;
+                    const valStart = Math.max(1, valEnd - valSummary.testedRounds + 1);
+                    parts.push(`검증${valStart}~${valEnd}`);
+                  } else if (plannedHoldoutRounds > 0) {
+                    parts.push(`검증${valStartRound}~${valEndRound}`);
+                  }
+                  if (kind === 'lotto') {
+                    parts.push(`${lastSearchConfig.gamesPerRound}게임`);
+                  } else {
+                    const unitTag = lastSearchConfig.unitMode === 'singleTicket' ? '낱장' : '세트';
+                    parts.push(`${unitTag}${lastSearchConfig.combosPerRound}조합`);
+                  }
+                  return `${parts.join('·')} ${item.rank}순위`;
+                };
+                const draftName = presetDrafts[idx] ?? buildDefaultPresetName();
                 return (
                   <div key={item.rank} className="optimizer-result-card">
                     <div
@@ -652,10 +768,11 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                         <span
                           className={`tag ${item.tier === 1 ? 'tag-emerald' : 'tag-amber'}`}
                           style={{ fontSize: 11 }}
+                          title="탐색된 전체 후보의 평균 하위 당첨(4·5등 등) 건수 대비 안정성 지표입니다."
                         >
                           {item.tier === 1
-                            ? `기본 체력 평균 이상 (${item.baseHits}/${item.avgBaseHits.toFixed(1)})`
-                            : `기본 체력 평균 미만 (${item.baseHits}/${item.avgBaseHits.toFixed(1)})`}
+                            ? `소액 당첨 안정성 우수 · ${item.baseHits}건 (평균 ${item.avgBaseHits.toFixed(1)}건)`
+                            : `소액 당첨 평균 미만 · ${item.baseHits}건 (평균 ${item.avgBaseHits.toFixed(1)}건)`}
                         </span>
                       </div>
                       <button
@@ -679,15 +796,15 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                       ))}
                     </div>
 
-                    <div className="optimizer-metric-block">
-                      <span className="optimizer-metric-tag">
-                        학습 구간 ({lastSearchConfig?.cutoffRound ?? effectiveCutoffRound}회 기준 {lastSearchConfig?.testRounds ?? modalSearchRounds}회)
-                      </span>
-                      <div
-                        className="row-wrap"
-                        style={{ justifyContent: 'space-between', marginTop: 4, gap: 8 }}
-                      >
-                        <div className="row-wrap" style={{ gap: 4 }}>
+                    <div className={`optimizer-metrics-grid ${valSummary ? 'two-col' : ''}`}>
+                      <div className="optimizer-metric-block train">
+                        <div className="optimizer-metric-head">
+                          <span className="optimizer-metric-tag train">📘 학습 구간</span>
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            {Math.max(1, (lastSearchConfig?.cutoffRound ?? effectiveCutoffRound) - (lastSearchConfig?.testRounds ?? modalSearchRounds) + 1)}~{lastSearchConfig?.cutoffRound ?? effectiveCutoffRound}회 ({lastSearchConfig?.testRounds ?? modalSearchRounds}회)
+                          </span>
+                        </div>
+                        <div className="row-wrap" style={{ gap: 4, marginTop: 6 }}>
                           {item.rankSummaryPills.map((p) => (
                             <span
                               key={p.label}
@@ -697,27 +814,28 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                             </span>
                           ))}
                         </div>
-                        <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+                        <div className="optimizer-metric-finance">
                           <span className="muted">{item.totalCost.toLocaleString()}원</span>
                           {' → '}
                           <span style={{ color: item.totalPrize >= item.totalCost ? '#34d399' : '#38bdf8' }}>
                             {item.totalPrize.toLocaleString()}원
                           </span>{' '}
                           <span className="muted">({item.roiPct.toFixed(1)}%)</span>
-                        </span>
+                        </div>
                       </div>
-                    </div>
 
-                    {valSummary && (
-                      <div className="optimizer-metric-block validation">
-                        <span className="optimizer-metric-tag validation">
-                          🧪 실전 검증 (최근 {valSummary.testedRounds}회 · {Math.max(1, latestRound - valSummary.testedRounds + 1)}~{latestRound}회)
-                        </span>
-                        <div
-                          className="row-wrap"
-                          style={{ justifyContent: 'space-between', marginTop: 4, gap: 8 }}
-                        >
-                          <div className="row-wrap" style={{ gap: 4 }}>
+                      {valSummary && (
+                        <div className="optimizer-metric-block validation">
+                          <div className="optimizer-metric-head">
+                            <span className="optimizer-metric-tag validation">🧪 실전 검증</span>
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              {lastValidatedRange
+                                ? `${lastValidatedRange.start}~${lastValidatedRange.end}회`
+                                : `${Math.max(1, valEndRound - valSummary.testedRounds + 1)}~${valEndRound}회`}{' '}
+                              ({valSummary.testedRounds}회)
+                            </span>
+                          </div>
+                          <div className="row-wrap" style={{ gap: 4, marginTop: 6 }}>
                             {valSummary.rankSummaryPills.map((p) => (
                               <span
                                 key={p.label}
@@ -727,22 +845,22 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                               </span>
                             ))}
                           </div>
-                          <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+                          <div className="optimizer-metric-finance">
                             <span className="muted">{valSummary.totalCost.toLocaleString()}원</span>
                             {' → '}
                             <span style={{ color: valSummary.totalPrize >= valSummary.totalCost ? '#34d399' : '#38bdf8' }}>
                               {valSummary.totalPrize.toLocaleString()}원
                             </span>{' '}
                             <span className="muted">({valSummary.roiPct.toFixed(1)}%)</span>
-                          </span>
-                        </div>
-                        {valSummary.extraSummary && (
-                          <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                            {valSummary.extraSummary}
                           </div>
-                        )}
-                      </div>
-                    )}
+                          {valSummary.extraSummary && (
+                            <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+                              {valSummary.extraSummary}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
                     <div
                       className="row-wrap"
@@ -779,6 +897,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
@@ -787,10 +906,10 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
           <span className="muted" style={{ fontSize: 12 }}>
             기본 당첨(평균 이상) + 상위 등수 균형 기준 · 언제든 중단 가능
           </span>
-          <div className="row-wrap" style={{ gap: 8 }}>
+          <div className="row-wrap" style={{ gap: 10 }}>
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn optimizer-footer-btn"
               disabled={running}
               onClick={onClose}
             >
@@ -798,17 +917,17 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-primary optimizer-footer-btn"
               disabled={running || effectiveSelected.length === 0}
               onClick={() => void handleStart()}
             >
               {running ? (
                 <>
-                  <Loader2 size={14} className="spin-icon" /> 탐색 중...
+                  <Loader2 size={16} className="spin-icon" /> 탐색 중...
                 </>
               ) : (
                 <>
-                  <Play size={14} /> 최적 비율 탐색 시작
+                  <Play size={16} /> 최적 비율 탐색 시작
                 </>
               )}
             </button>

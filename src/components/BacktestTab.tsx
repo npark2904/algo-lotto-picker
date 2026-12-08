@@ -50,6 +50,7 @@ import {
   summarizePurchasePlan,
 } from '../utils/purchasePlan';
 import { LottoBall } from './LottoBall';
+import { NumericInput } from './NumericInput';
 import type { SlipNumberTab } from './SlipNumberModal';
 import { StrategyDropdown } from './StrategyDropdown';
 import type { OptimizerValidationSummary } from './OptimizerScopeFields';
@@ -448,18 +449,14 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               </select>
               {(customRoundsMode || !LOTTO_TEST_ROUND_OPTIONS.some((o) => o.value === testRounds)) && (
                 <span className="row-wrap" style={{ gap: 4 }}>
-                  <input
-                    type="number"
+                  <NumericInput
                     className="input-field"
                     style={{ width: 64, padding: '4px 6px', textAlign: 'center' }}
                     min={1}
                     max={maxSelectableRounds}
                     value={testRounds}
-                    onChange={(e) =>
-                      setTestRounds(
-                        Math.max(1, Math.min(maxSelectableRounds, Math.floor(Number(e.target.value) || 1))),
-                      )
-                    }
+                    defaultValue={1}
+                    onChangeValue={(val) => setTestRounds(val)}
                   />
                   <span className="muted">회</span>
                 </span>
@@ -978,7 +975,11 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             })),
           };
         }}
-        onValidateItems={async (items, validationRounds): Promise<OptimizerValidationSummary[]> => {
+        onValidateItems={async (items, validationRounds, valEndRound): Promise<OptimizerValidationSummary[]> => {
+          const targetDraws =
+            valEndRound && valEndRound < latestRound
+              ? allDraws.filter((d) => d.round <= valEndRound)
+              : allDraws;
           const summaries: OptimizerValidationSummary[] = [];
           for (let idx = 0; idx < items.length; idx += 1) {
             const item = items[idx];
@@ -993,7 +994,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               ),
             };
             const btRes = await runWalkForwardBacktestAsync({
-              allDraws,
+              allDraws: targetDraws,
               testRoundCount: validationRounds,
               gamesPerRound: planSummary.totalGames,
               includeBonus,
@@ -1155,12 +1156,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             })),
           };
         }}
-        onValidateItems={async (items, validationRounds, searchCfg): Promise<OptimizerValidationSummary[]> => {
+        onValidateItems={async (items, validationRounds, searchCfg, valEndRound): Promise<OptimizerValidationSummary[]> => {
+          const targetDraws =
+            valEndRound && valEndRound < latestRound
+              ? allDraws.filter((d) => d.round <= valEndRound)
+              : allDraws;
           const summaries: OptimizerValidationSummary[] = [];
           for (let idx = 0; idx < items.length; idx += 1) {
             const item = items[idx];
             const btRes = await runWalkForwardBacktestAsync({
-              allDraws,
+              allDraws: targetDraws,
               testRoundCount: validationRounds,
               gamesPerRound: searchCfg.gamesPerRound,
               includeBonus,

@@ -2,9 +2,13 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkCheck,
   BookmarkPlus,
+  Check,
   ChevronRight,
   Copy,
+  Edit3,
+  FolderOpen,
   Plus,
   Shield,
   Sliders,
@@ -28,6 +32,7 @@ import type {
   CombinationFilterConfig,
   CompositeEvaluation,
   CustomPreset,
+  FavoritePersonalPickSet,
   GeneratedTicket,
   LottoDraw,
   ManualPickRecord,
@@ -44,6 +49,7 @@ import type {
 import {
   extractUniqueNumbersFromGames,
   getPersonalNumberFrequencies,
+  MAX_FAVORITE_PICK_SETS,
   MAX_PERSONAL_GAMES_PER_SLIP,
   normalizePersonalInput,
 } from '../utils/personalInput';
@@ -64,6 +70,7 @@ import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
+import { NumericInput } from './NumericInput';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
 import {
   StrategyAdvancedPanel,
@@ -121,7 +128,7 @@ interface PredictorTabProps {
   onChangePersonalInput: (next: PersonalCondenserInput) => void;
   onChangePurchasePlan: (next: PurchasePlan) => void;
   onChangeFilterConfig: (next: CombinationFilterConfig) => void;
-  onSaveTickets: () => void;
+  onSaveTickets: (onSaved?: (savedCount: number) => void) => void;
 }
 
 type PickPaintMode = 'A' | 'B';
@@ -176,10 +183,20 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     slipIdx: number;
     tab: SlipNumberTab;
   } | null>(null);
+  const [favoriteModalOpen, setFavoriteModalOpen] = useState(false);
+  const [favoriteDraftName, setFavoriteDraftName] = useState('');
+  const [editingFavId, setEditingFavId] = useState<string | null>(null);
+  const [editingFavName, setEditingFavName] = useState('');
+
+  useBackOverlay(favoriteModalOpen, () => {
+    setFavoriteModalOpen(false);
+    setEditingFavId(null);
+  });
 
   const normalizedPersonal = normalizePersonalInput(personalInput);
   const gamesA = normalizedPersonal.gamesA ?? [];
   const gamesB = normalizedPersonal.gamesB ?? [];
+  const favoriteSets = normalizedPersonal.favoriteSets ?? [];
   const personalFreq = getPersonalNumberFrequencies(normalizedPersonal);
   const hasPersonalMarkings =
     personalFreq.uniqueA.length > 0 || personalFreq.uniqueB.length > 0;
@@ -1226,24 +1243,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             <div>
               <h2 className="step-hero-title">
                 <Target size={20} color="#fbbf24" /> 1단계: 불운 역전 마킹 (선택)
-                <span
-                  className={`tag ${
-                    entropyState.source === 'nist-hybrid' ? 'tag-emerald' : 'tag-blue'
-                  }`}
-                  title={
-                    entropyState.source === 'nist-hybrid'
-                      ? `NIST 물리 비콘 512bit 펄스(${entropyState.pulseTime ?? ''}) ⊕ OS 하드웨어 CSPRNG 결합`
-                      : '로컬 OS 하드웨어 CSPRNG'
-                  }
-                >
-                  <Shield size={11} />
-                  {entropyState.source === 'nist-hybrid'
-                    ? '진짜 난수 적용 (NIST+PC)'
-                    : 'PC 보안 난수 적용'}
-                </span>
               </h2>
               <p className="step-hero-desc">
-                직접 고른 번호(픽1·픽2)에서 일부만 남기고 나머지는 통계로 보완합니다. 필요 없으면 바로 다음으로 이동하세요.
+                직접 고른 번호(픽1·픽2)에서 일부만 남기고 나머지는 통계로 보완합니다. 입력하지
+                않으면 <strong>&apos;불운 역전&apos; 알고리즘</strong> 및 해당 알고리즘이 포함된
+                전략 프리셋·AI 최적화 기능은 사용할 수 없습니다.
               </p>
             </div>
           </div>
@@ -1256,7 +1260,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               이 단계는 그 <strong>불운한 적중 패턴을 역이용하는 기묘한 전략</strong>을 위한 곳입니다.
               1차(픽1)와 2차(픽2) 용지에 평소처럼 번호를 찍어두면, 각 용지에서{' '}
               <strong>딱 1~2개씩만 맞는다 가정하고 한 줄로 합쳐</strong> 나머지 자리를 통계 상위
-              번호로 채워드립니다.
+              번호로 채워드립니다. 특히{' '}
+              <strong>내가 자주 구매하지만 잘 당첨되지 않는 번호</strong>를 입력해 두는 것을 권장하며,
+              아래 자주 구매 번호 리스트(최대 {MAX_FAVORITE_PICK_SETS}세트)로 저장해 두고 언제든
+              불러올 수 있습니다.
             </p>
           </div>
 
@@ -1277,21 +1284,76 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             </div>
           )}
 
-          <div className="row-wrap" style={{ marginBottom: 12 }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${paintMode === 'A' ? 'btn-amber' : ''}`}
-              onClick={() => switchPaintMode('A')}
-            >
-              1차 마킹 용지 (픽1 · {gamesA.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${paintMode === 'B' ? 'btn-primary' : ''}`}
-              onClick={() => switchPaintMode('B')}
-            >
-              2차 후보 용지 (픽2 · {gamesB.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
-            </button>
+          <div
+            className="row-wrap"
+            style={{ marginBottom: 12, justifyContent: 'space-between', gap: 8 }}
+          >
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${paintMode === 'A' ? 'btn-amber' : ''}`}
+                onClick={() => switchPaintMode('A')}
+              >
+                1차 마킹 용지 (픽1 · {gamesA.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${paintMode === 'B' ? 'btn-primary' : ''}`}
+                onClick={() => switchPaintMode('B')}
+              >
+                2차 후보 용지 (픽2 · {gamesB.length}/{MAX_PERSONAL_GAMES_PER_SLIP}게임)
+              </button>
+            </div>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-emerald"
+                disabled={
+                  (gamesA.length === 0 && gamesB.length === 0) ||
+                  favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+                }
+                title={
+                  gamesA.length === 0 && gamesB.length === 0
+                    ? '픽1 또는 픽2 용지에 최소 1게임을 먼저 추가해 주세요.'
+                    : favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+                      ? `최대 ${MAX_FAVORITE_PICK_SETS}세트까지만 저장할 수 있습니다.`
+                      : '현재 마킹한 번호를 자주 구매 번호 리스트에 저장합니다.'
+                }
+                onClick={() => {
+                  if (gamesA.length === 0 && gamesB.length === 0) return;
+                  if (favoriteSets.length >= MAX_FAVORITE_PICK_SETS) return;
+                  const resolvedName = `자주 구매 #${favoriteSets.length + 1}`;
+                  const cloneGames = (list: PersonalPickGame[]) =>
+                    list.map((g) => ({
+                      ...g,
+                      numbers: [...g.numbers],
+                      ...(g.autoNumbers ? { autoNumbers: [...g.autoNumbers] } : {}),
+                    }));
+                  const newSet: FavoritePersonalPickSet = {
+                    id: `fav-${Date.now()}`,
+                    name: resolvedName,
+                    gamesA: cloneGames(gamesA),
+                    gamesB: cloneGames(gamesB),
+                    createdAt: new Date().toISOString(),
+                  };
+                  onChangePersonalInput({
+                    ...normalizedPersonal,
+                    favoriteSets: [newSet, ...favoriteSets],
+                  });
+                  flashToast(`'${resolvedName}' 세트를 자주 구매 번호 리스트에 저장했습니다.`);
+                }}
+              >
+                <BookmarkPlus size={13} /> 현재 번호 저장
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setFavoriteModalOpen(true)}
+              >
+                <FolderOpen size={13} /> 자주 구매 번호 불러오기 · 관리 ({favoriteSets.length}/
+                {MAX_FAVORITE_PICK_SETS})
+              </button>
+            </div>
           </div>
 
           <div className="grid-2" style={{ alignItems: 'start' }}>
@@ -1409,6 +1471,30 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                         : `6개 마킹 시 ${paintMode === 'A' ? '픽1' : '픽2'} 용지에 추가 (${draftNumbers.length}/6)`}
                   </button>
                 </div>
+              </div>
+              <div
+                style={{
+                  marginTop: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                }}
+              >
+                <span
+                  className={`tag ${
+                    entropyState.source === 'nist-hybrid' ? 'tag-emerald' : 'tag-blue'
+                  }`}
+                  title={
+                    entropyState.source === 'nist-hybrid'
+                      ? `NIST 물리 비콘 512bit 펄스(${entropyState.pulseTime ?? ''}) ⊕ OS 하드웨어 CSPRNG 결합`
+                      : '로컬 OS 하드웨어 CSPRNG'
+                  }
+                >
+                  <Shield size={11} />
+                  {entropyState.source === 'nist-hybrid'
+                    ? 'NIST 랜덤 사용'
+                    : 'PC 보안 난수 사용'}
+                </span>
               </div>
             </div>
 
@@ -1565,15 +1651,14 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                 <span>픽1(1차)에서 몇 개가 맞는다고 가정할까요?</span>
                 <div className="row-wrap">
-                  <input
-                    type="number"
+                  <NumericInput
                     className="input-field"
                     style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
                     min={1}
                     max={4}
                     value={normalizedPersonal.pickMinA}
-                    onChange={(e) => {
-                      const v = Math.max(1, Math.min(4, Number(e.target.value) || 1));
+                    defaultValue={1}
+                    onChangeValue={(v) => {
                       onChangePersonalInput({
                         ...normalizedPersonal,
                         pickMinA: v,
@@ -1582,18 +1667,14 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     }}
                   />
                   <span>~</span>
-                  <input
-                    type="number"
+                  <NumericInput
                     className="input-field"
                     style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
-                    min={1}
+                    min={normalizedPersonal.pickMinA}
                     max={4}
                     value={normalizedPersonal.pickMaxA}
-                    onChange={(e) => {
-                      const v = Math.max(
-                        normalizedPersonal.pickMinA,
-                        Math.min(4, Number(e.target.value) || 2),
-                      );
+                    defaultValue={Math.max(normalizedPersonal.pickMinA, 2)}
+                    onChangeValue={(v) => {
                       onChangePersonalInput({ ...normalizedPersonal, pickMaxA: v });
                     }}
                   />
@@ -1604,15 +1685,14 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <div className="row-wrap" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                 <span>픽2(2차)에서 몇 개가 맞는다고 가정할까요?</span>
                 <div className="row-wrap">
-                  <input
-                    type="number"
+                  <NumericInput
                     className="input-field"
                     style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
                     min={0}
                     max={4}
                     value={normalizedPersonal.pickMinB}
-                    onChange={(e) => {
-                      const v = Math.max(0, Math.min(4, Number(e.target.value) || 0));
+                    defaultValue={0}
+                    onChangeValue={(v) => {
                       onChangePersonalInput({
                         ...normalizedPersonal,
                         pickMinB: v,
@@ -1621,18 +1701,14 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     }}
                   />
                   <span>~</span>
-                  <input
-                    type="number"
+                  <NumericInput
                     className="input-field"
                     style={{ width: 46, padding: '3px 4px', textAlign: 'center' }}
-                    min={0}
+                    min={normalizedPersonal.pickMinB}
                     max={4}
                     value={normalizedPersonal.pickMaxB}
-                    onChange={(e) => {
-                      const v = Math.max(
-                        normalizedPersonal.pickMinB,
-                        Math.min(4, Number(e.target.value) || 2),
-                      );
+                    defaultValue={Math.max(normalizedPersonal.pickMinB, 2)}
+                    onChangeValue={(v) => {
                       onChangePersonalInput({ ...normalizedPersonal, pickMaxB: v });
                     }}
                   />
@@ -1857,14 +1933,17 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   type="button"
                   className="btn btn-emerald"
                   onClick={() => {
-                    onSaveTickets();
-                    const hasManual =
-                      personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
-                    flashToast(
-                      hasManual
-                        ? `${nextRound}회차 추천 조합이 저장되었고, 불운 역전 마킹 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
-                        : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.`,
-                    );
+                    onSaveTickets((savedCount) => {
+                      const hasManual =
+                        personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
+                      const partialText =
+                        savedCount < tickets.length ? ` (${savedCount}게임만 저장)` : '';
+                      flashToast(
+                        hasManual
+                          ? `${nextRound}회차 추천 조합이 저장되었고${partialText}, 불운 역전 마킹 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
+                          : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.${partialText}`,
+                      );
+                    });
                   }}
                 >
                   <BookmarkPlus size={14} /> 구매 번호로 저장
@@ -2019,6 +2098,288 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             setNumberModalState(null);
           }}
         />
+      )}
+
+      {favoriteModalOpen && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="자주 구매하는 번호 리스트 관리"
+          onClick={() => {
+            setFavoriteModalOpen(false);
+            setEditingFavId(null);
+          }}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(580px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <BookmarkCheck size={17} color="#fbbf24" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                  자주 구매하는 번호 리스트 ({favoriteSets.length}/{MAX_FAVORITE_PICK_SETS})
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setFavoriteModalOpen(false);
+                  setEditingFavId(null);
+                }}
+                aria-label="자주 구매 번호 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="strategy-modal-body stack-md" style={{ fontSize: 13 }}>
+              <div
+                className="stack-sm"
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#fde68a' }}>
+                  현재 마킹된 번호를 리스트에 저장 (픽1 {gamesA.length}게임 · 픽2 {gamesB.length}게임)
+                </div>
+                <div className="row-wrap" style={{ gap: 6 }}>
+                  <input
+                    type="text"
+                    className="input-field"
+                    style={{ flex: 1, minWidth: 160, padding: '6px 9px', fontSize: 12.5 }}
+                    placeholder={`세트 이름 (비우면 '자주 구매 #${favoriteSets.length + 1}')`}
+                    maxLength={40}
+                    value={favoriteDraftName}
+                    onChange={(e) => setFavoriteDraftName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-emerald"
+                    disabled={
+                      (gamesA.length === 0 && gamesB.length === 0) ||
+                      favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+                    }
+                    onClick={() => {
+                      if (gamesA.length === 0 && gamesB.length === 0) return;
+                      if (favoriteSets.length >= MAX_FAVORITE_PICK_SETS) return;
+                      const resolvedName =
+                        favoriteDraftName.trim() || `자주 구매 #${favoriteSets.length + 1}`;
+                      const cloneGames = (list: PersonalPickGame[]) =>
+                        list.map((g) => ({
+                          ...g,
+                          numbers: [...g.numbers],
+                          ...(g.autoNumbers ? { autoNumbers: [...g.autoNumbers] } : {}),
+                        }));
+                      const newSet: FavoritePersonalPickSet = {
+                        id: `fav-${Date.now()}`,
+                        name: resolvedName,
+                        gamesA: cloneGames(gamesA),
+                        gamesB: cloneGames(gamesB),
+                        createdAt: new Date().toISOString(),
+                      };
+                      onChangePersonalInput({
+                        ...normalizedPersonal,
+                        favoriteSets: [newSet, ...favoriteSets],
+                      });
+                      setFavoriteDraftName('');
+                      flashToast(`'${resolvedName}' 세트를 자주 구매 번호 리스트에 저장했습니다.`);
+                    }}
+                  >
+                    <BookmarkPlus size={13} /> 현재 번호 저장
+                  </button>
+                </div>
+                {favoriteSets.length >= MAX_FAVORITE_PICK_SETS && (
+                  <div className="muted" style={{ fontSize: 11.5, color: '#fda4af' }}>
+                    최대 {MAX_FAVORITE_PICK_SETS}세트까지 저장할 수 있습니다. 기존 세트를 삭제한 후
+                    새로 저장해 주세요.
+                  </div>
+                )}
+              </div>
+
+              {favoriteSets.length === 0 ? (
+                <div className="muted" style={{ padding: '18px 8px', textAlign: 'center', fontSize: 12.5 }}>
+                  아직 저장된 자주 구매 번호 세트가 없습니다.
+                  <br />
+                  1차(픽1) 또는 2차(픽2) 용지에 번호를 마킹한 뒤 위에서 저장해 보세요.
+                </div>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 340, overflowY: 'auto' }}>
+                  {favoriteSets.map((fav) => {
+                    const isEditing = editingFavId === fav.id;
+                    return (
+                      <div
+                        key={fav.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: 'var(--bg-root)',
+                          border: '1px solid var(--border-subtle)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
+                          {isEditing ? (
+                            <div className="row-wrap" style={{ flex: 1, gap: 6 }}>
+                              <input
+                                type="text"
+                                className="input-field"
+                                style={{ flex: 1, padding: '4px 8px', fontSize: 12.5 }}
+                                maxLength={40}
+                                value={editingFavName}
+                                onChange={(e) => setEditingFavName(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => {
+                                  const nextName = editingFavName.trim() || fav.name;
+                                  onChangePersonalInput({
+                                    ...normalizedPersonal,
+                                    favoriteSets: favoriteSets.map((item) =>
+                                      item.id === fav.id ? { ...item, name: nextName } : item,
+                                    ),
+                                  });
+                                  setEditingFavId(null);
+                                }}
+                              >
+                                <Check size={12} /> 저장
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setEditingFavId(null)}
+                              >
+                                취소
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="row-wrap" style={{ gap: 6 }}>
+                              <strong style={{ fontSize: 13 }}>{fav.name}</strong>
+                              <span className="tag tag-amber" style={{ fontSize: 10.5 }}>
+                                픽1 {fav.gamesA.length}게임
+                              </span>
+                              <span className="tag tag-blue" style={{ fontSize: 10.5 }}>
+                                픽2 {fav.gamesB.length}게임
+                              </span>
+                            </div>
+                          )}
+
+                          {!isEditing && (
+                            <div className="row-wrap" style={{ gap: 5 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => {
+                                  const cloneGames = (list: PersonalPickGame[]) =>
+                                    list.map((g) => ({
+                                      ...g,
+                                      numbers: [...g.numbers],
+                                      ...(g.autoNumbers ? { autoNumbers: [...g.autoNumbers] } : {}),
+                                    }));
+                                  const nextA = cloneGames(fav.gamesA);
+                                  const nextB = cloneGames(fav.gamesB);
+                                  onChangePersonalInput({
+                                    ...normalizedPersonal,
+                                    gamesA: nextA,
+                                    gamesB: nextB,
+                                    groupA: extractUniqueNumbersFromGames(nextA),
+                                    groupB: extractUniqueNumbersFromGames(nextB),
+                                  });
+                                  setDraftNumbers([]);
+                                  setDraftAutoNumbers([]);
+                                  setFavoriteModalOpen(false);
+                                  flashToast(`'${fav.name}' 자주 구매 번호를 불러왔습니다.`);
+                                }}
+                              >
+                                불러오기
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setEditingFavId(fav.id);
+                                  setEditingFavName(fav.name);
+                                }}
+                                aria-label={`${fav.name} 이름 수정`}
+                                title="이름 수정"
+                              >
+                                <Edit3 size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                onClick={() => {
+                                  onChangePersonalInput({
+                                    ...normalizedPersonal,
+                                    favoriteSets: favoriteSets.filter((item) => item.id !== fav.id),
+                                  });
+                                  flashToast(`'${fav.name}' 세트를 삭제했습니다.`);
+                                }}
+                                aria-label={`${fav.name} 삭제`}
+                                title="삭제"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="stack-sm" style={{ gap: 4, fontSize: 11.5 }}>
+                          {fav.gamesA.map((g, gIdx) => (
+                            <div key={`a-${g.id}-${gIdx}`} className="row-wrap" style={{ gap: 6 }}>
+                              <span className="muted" style={{ minWidth: 34 }}>
+                                픽1-{gIdx + 1}
+                              </span>
+                              <div className="balls-row" style={{ gap: 4 }}>
+                                {g.numbers.map((n) => (
+                                  <LottoBall key={n} num={n} size="sm" />
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                          {fav.gamesB.map((g, gIdx) => (
+                            <div key={`b-${g.id}-${gIdx}`} className="row-wrap" style={{ gap: 6 }}>
+                              <span className="muted" style={{ minWidth: 34 }}>
+                                픽2-{gIdx + 1}
+                              </span>
+                              <div className="balls-row" style={{ gap: 4 }}>
+                                {g.numbers.map((n) => (
+                                  <LottoBall key={n} num={n} size="sm" />
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="strategy-modal-footer">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setFavoriteModalOpen(false);
+                  setEditingFavId(null);
+                }}
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

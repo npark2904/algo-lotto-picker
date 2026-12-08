@@ -1,10 +1,12 @@
 import type {
+  FavoritePersonalPickSet,
   PersonalCondenserInput,
   PersonalPickFillType,
   PersonalPickGame,
 } from '../types/lotto';
 
 export const MAX_PERSONAL_GAMES_PER_SLIP = 5;
+export const MAX_FAVORITE_PICK_SETS = 20;
 
 const VALID_FILL_TYPES = new Set<PersonalPickFillType>(['manual', 'semi', 'auto']);
 
@@ -57,6 +59,34 @@ function normalizeGamesArray(
   return games;
 }
 
+function normalizeFavoriteSets(rawSets: unknown): FavoritePersonalPickSet[] {
+  if (!Array.isArray(rawSets)) return [];
+  const out: FavoritePersonalPickSet[] = [];
+  for (let i = 0; i < rawSets.length && out.length < MAX_FAVORITE_PICK_SETS; i += 1) {
+    const item = rawSets[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<FavoritePersonalPickSet>;
+    const gamesA = normalizeGamesArray(obj.gamesA, 'fav-a');
+    const gamesB = normalizeGamesArray(obj.gamesB, 'fav-b');
+    if (gamesA.length === 0 && gamesB.length === 0) continue;
+    const name =
+      typeof obj.name === 'string' && obj.name.trim()
+        ? obj.name.trim().slice(0, 40)
+        : `자주 구매 #${out.length + 1}`;
+    out.push({
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : `fav-${i + 1}`,
+      name,
+      gamesA,
+      gamesB,
+      createdAt:
+        typeof obj.createdAt === 'string' && obj.createdAt.trim()
+          ? obj.createdAt
+          : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
 export function extractUniqueNumbersFromGames(games: PersonalPickGame[]): number[] {
   const seen = new Set<number>();
   for (const g of games) {
@@ -81,6 +111,7 @@ export const DEFAULT_PERSONAL_INPUT: PersonalCondenserInput = {
   groupB: [],
   gamesA: [],
   gamesB: [],
+  favoriteSets: [],
   excluded: [],
   pickMinA: 1,
   pickMaxA: 2,
@@ -98,6 +129,7 @@ export function normalizePersonalInput(raw: unknown): PersonalCondenserInput {
       groupB: [],
       gamesA: [],
       gamesB: [],
+      favoriteSets: [],
       excluded: [],
     };
   }
@@ -159,6 +191,7 @@ export function normalizePersonalInput(raw: unknown): PersonalCondenserInput {
     groupB,
     gamesA,
     gamesB,
+    favoriteSets: normalizeFavoriteSets(obj.favoriteSets),
     excluded,
     pickMinA,
     pickMaxA,

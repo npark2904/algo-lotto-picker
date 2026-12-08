@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   BookmarkCheck,
   Download,
@@ -34,6 +35,7 @@ import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
 import { MobileStepNavigator } from './components/MobileStepNavigator';
+import { NumericInput } from './components/NumericInput';
 import { NoticeModal } from './components/NoticeModal';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
 import { PwaInstallGuideModal } from './components/PwaInstallGuideModal';
@@ -74,7 +76,7 @@ import {
   registerBackOverlay,
   useBackOverlay,
 } from './utils/backNavigation';
-import { DEFAULT_COMBINATION_FILTER } from './utils/combinatorics';
+import { DEFAULT_COMBINATION_FILTER, evaluateMatchRank } from './utils/combinatorics';
 import {
   DEFAULT_PERSONAL_INPUT,
   getPersonalNumberFrequencies,
@@ -184,7 +186,26 @@ export const App: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>({ preset: '1y' });
-  const [predictPeriodPreset, setPredictPeriodPreset] = useState<Exclude<PeriodPreset, 'custom'>>('1y');
+  const [predictPeriodPreset, setPredictPeriodPreset] = useState<Exclude<PeriodPreset, 'custom'>>(
+    () => {
+      try {
+        const saved = window.localStorage.getItem('lottopgc_predict_period_preset');
+        if (saved === '3m' || saved === '6m' || saved === '1y' || saved === '3y' || saved === 'all') {
+          return saved;
+        }
+      } catch {
+        // ignore
+      }
+      return '1y';
+    },
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('lottopgc_predict_period_preset', predictPeriodPreset);
+    } catch {
+      // ignore
+    }
+  }, [predictPeriodPreset]);
   const [includeBonus, setIncludeBonus] = useState(false);
 
   const [userState, setUserState] = useState<UserState>(() => createDefaultUserState());
@@ -195,7 +216,17 @@ export const App: React.FC = () => {
   );
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [saveLimitModal, setSaveLimitModal] = useState<{
+    mode: 'full' | 'partial';
+    round: number;
+    existingGames: number;
+    requestedGames: number;
+    remainingGames: number;
+    onConfirm?: () => void;
+  } | null>(null);
   const exitToastTimerRef = useRef<number | null>(null);
+
+  useBackOverlay(Boolean(saveLimitModal), () => setSaveLimitModal(null));
   const authOverlayUnregRef = useRef<(() => void) | null>(null);
   const [entropyState, setEntropyState] = useState<EntropyPayload>({
     source: 'local-hw',
@@ -910,16 +941,18 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSaveTickets = () => {
-    if (!authUser) {
-      openAuthModal('login');
-      return;
-    }
+  const MAX_LOTTO_GAMES_PER_ROUND = 100;
+
+  const executeSaveTickets = (limitCount?: number, onSaved?: (savedCount: number) => void) => {
+    const ticketsToSave =
+      limitCount !== undefined ? generatedTickets.slice(0, limitCount) : generatedTickets;
+    if (ticketsToSave.length === 0) return;
+
     const presetObj =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset) ||
       userState.customPresets.find((p) => p.id === userState.activePreset);
     const normalizedPlan = normalizePurchasePlan(userState.purchasePlan);
-    const slipGroups = groupTicketsBySlip(generatedTickets, normalizedPlan);
+    const slipGroups = groupTicketsBySlip(ticketsToSave, normalizedPlan);
     const slipLabels = slipGroups.map(
       (g) => g.strategyLabel?.trim() || presetObj?.label || '사용자 맞춤 복합',
     );
@@ -938,7 +971,7 @@ export const App: React.FC = () => {
         targetRound: nextRound,
         presetName: resolvedPresetName,
         purchasePlan: normalizedPlan,
-        tickets: generatedTickets,
+        tickets: ticketsToSave,
       },
       ...userState.savedTickets,
     ];
@@ -997,6 +1030,46 @@ export const App: React.FC = () => {
       savedTickets: nextSaved,
       manualPickHistory: nextManualHistory,
     });
+    onSaved?.(ticketsToSave.length);
+  };
+
+  const handleSaveTickets = (onSaved?: (savedCount: number) => void) => {
+    if (!authUser) {
+      openAuthModal('login');
+      return;
+    }
+
+    const existingGames = userState.savedTickets
+      .filter((s) => s.targetRound === nextRound)
+      .reduce((sum, s) => sum + s.tickets.length, 0);
+    const remainingGames = Math.max(0, MAX_LOTTO_GAMES_PER_ROUND - existingGames);
+
+    if (remainingGames === 0) {
+      setSaveLimitModal({
+        mode: 'full',
+        round: nextRound,
+        existingGames,
+        requestedGames: generatedTickets.length,
+        remainingGames: 0,
+      });
+      return;
+    }
+
+    if (generatedTickets.length > remainingGames) {
+      setSaveLimitModal({
+        mode: 'partial',
+        round: nextRound,
+        existingGames,
+        requestedGames: generatedTickets.length,
+        remainingGames,
+        onConfirm: () => {
+          executeSaveTickets(remainingGames, onSaved);
+        },
+      });
+      return;
+    }
+
+    executeSaveTickets(undefined, onSaved);
   };
 
   const blockedNow = !authUser && isRouteProtected(topMenu, infoSub);
@@ -1268,32 +1341,32 @@ export const App: React.FC = () => {
 
                 {periodFilter.preset === 'custom' && (
                   <div className="row-wrap" style={{ fontSize: 12, marginTop: 4 }}>
-                    <input
-                      type="number"
+                    <NumericInput
                       className="input-field"
                       style={{ width: 74, padding: '4px 6px', textAlign: 'center' }}
                       min={1}
                       max={latestRound || 2000}
                       value={periodFilter.startRound ?? 1}
-                      onChange={(e) =>
+                      defaultValue={1}
+                      onChangeValue={(val) =>
                         setPeriodFilter((prev) => ({
                           ...prev,
-                          startRound: Number(e.target.value) || 1,
+                          startRound: val,
                         }))
                       }
                     />
                     <span>~</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       className="input-field"
                       style={{ width: 74, padding: '4px 6px', textAlign: 'center' }}
                       min={1}
                       max={latestRound || 2000}
                       value={periodFilter.endRound ?? latestRound}
-                      onChange={(e) =>
+                      defaultValue={latestRound}
+                      onChangeValue={(val) =>
                         setPeriodFilter((prev) => ({
                           ...prev,
-                          endRound: Number(e.target.value) || latestRound,
+                          endRound: val,
                         }))
                       }
                     />
@@ -1428,12 +1501,24 @@ export const App: React.FC = () => {
                 <SavedTab
                   allDraws={allDraws}
                   savedTickets={userState.savedTickets}
-                  onDeleteTicketSet={(id) =>
+                  onDeleteTicketSet={(id) => {
+                    const target = userState.savedTickets.find((s) => s.id === id);
+                    if (target) {
+                      const actual = allDraws.find((d) => d.round === target.targetRound);
+                      const hasWinning = Boolean(
+                        actual &&
+                          target.tickets.some(
+                            (t) =>
+                              evaluateMatchRank(t.numbers, actual.numbers, actual.bonus).rank > 0,
+                          ),
+                      );
+                      if (hasWinning) return;
+                    }
                     persistUserState({
                       ...userState,
                       savedTickets: userState.savedTickets.filter((s) => s.id !== id),
-                    })
-                  }
+                    });
+                  }}
                 />
               )}
             </>
@@ -1505,6 +1590,107 @@ export const App: React.FC = () => {
         }}
         onClose={() => setInstallGuideOpen(false)}
       />
+
+      {saveLimitModal && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="회차당 구매 한도 안내"
+          onClick={() => setSaveLimitModal(null)}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(460px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <AlertTriangle size={17} color="#f59e0b" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                  {saveLimitModal.mode === 'full'
+                    ? '회차당 최대 구매 한도 초과'
+                    : '구매 한도 초과 · 가능 수량만 저장'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSaveLimitModal(null)}
+                aria-label="구매 한도 안내 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="strategy-modal-body" style={{ fontSize: 13 }}>
+              {saveLimitModal.mode === 'full' ? (
+                <>
+                  <div>
+                    로또는 한 회차에 최대 <strong>100게임(100,000원)</strong>까지만 구매할 수
+                    있습니다.
+                  </div>
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    현재 <strong>{saveLimitModal.round}회차</strong> 추첨 대기 중인 구매 번호가
+                    이미 <strong>{saveLimitModal.existingGames}게임</strong>(
+                    {(saveLimitModal.existingGames * 1000).toLocaleString()}원) 저장되어 있어 더
+                    이상 추가 저장할 수 없습니다.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    로또는 한 회차에 최대 <strong>100게임(100,000원)</strong>까지만 구매할 수
+                    있습니다.
+                  </div>
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    현재 <strong>{saveLimitModal.round}회차</strong> 추첨 대기 중인 게임이{' '}
+                    <strong>{saveLimitModal.existingGames}게임</strong>(
+                    {(saveLimitModal.existingGames * 1000).toLocaleString()}원) 있어, 요청하신{' '}
+                    <strong>{saveLimitModal.requestedGames}게임</strong> 중 가능한{' '}
+                    <strong style={{ color: '#6ee7b7' }}>
+                      {saveLimitModal.remainingGames}게임(
+                      {(saveLimitModal.remainingGames * 1000).toLocaleString()}원)
+                    </strong>
+                    만 구매 번호로 저장합니다. 진행하시겠습니까?
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="strategy-modal-footer">
+              {saveLimitModal.mode === 'full' ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setSaveLimitModal(null)}
+                >
+                  확인
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSaveLimitModal(null)}
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-emerald btn-sm"
+                    onClick={() => {
+                      const confirmFn = saveLimitModal.onConfirm;
+                      setSaveLimitModal(null);
+                      confirmFn?.();
+                    }}
+                  >
+                    {saveLimitModal.remainingGames}게임만 저장
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {exitToastVisible && (
         <div className="app-exit-toast" role="status" aria-live="polite">

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Sliders, X } from 'lucide-react';
+import { NumericInput } from '../../components/NumericInput';
 import { PREDICTOR_LIST, PREDICTOR_PRESETS } from '../algorithms/registry';
 import type {
   CustomPreset,
@@ -75,16 +76,14 @@ export const StrategyAdvancedPanel: React.FC<{
           <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
             <span>최근 추세 반감기(EMA)</span>
             <div className="row-wrap">
-              <input
-                type="number"
+              <NumericInput
                 className="input-field"
                 style={{ width: 64, padding: '3px 6px' }}
                 min={3}
                 max={40}
                 value={params.emaHalfLife}
-                onChange={(e) =>
-                  onChangeParams({ ...params, emaHalfLife: Number(e.target.value) || 12 })
-                }
+                defaultValue={12}
+                onChangeValue={(val) => onChangeParams({ ...params, emaHalfLife: val })}
               />
               <span className="muted">회차</span>
             </div>
@@ -113,47 +112,47 @@ export const StrategyAdvancedPanel: React.FC<{
             <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
               <span>6자리 합계 / 최대 중복</span>
               <div className="row-wrap" style={{ gap: 4 }}>
-                <input
-                  type="number"
+                <NumericInput
                   className="input-field"
                   style={{ width: 52, padding: '2px 5px' }}
                   min={0}
                   max={45}
                   value={filterConfig.minSum}
-                  onChange={(e) =>
+                  defaultValue={0}
+                  onChangeValue={(val) =>
                     onChangeFilterConfig({
                       ...filterConfig,
-                      minSum: Number(e.target.value) || 0,
+                      minSum: val,
                     })
                   }
                 />
                 <span>~</span>
-                <input
-                  type="number"
+                <NumericInput
                   className="input-field"
                   style={{ width: 52, padding: '2px 5px' }}
                   min={10}
                   max={54}
                   value={filterConfig.maxSum}
-                  onChange={(e) =>
+                  defaultValue={54}
+                  onChangeValue={(val) =>
                     onChangeFilterConfig({
                       ...filterConfig,
-                      maxSum: Number(e.target.value) || 54,
+                      maxSum: val,
                     })
                   }
                 />
                 <span>/ 중복≤</span>
-                <input
-                  type="number"
+                <NumericInput
                   className="input-field"
                   style={{ width: 46, padding: '2px 5px' }}
                   min={1}
                   max={6}
                   value={filterConfig.maxRepeatDigit}
-                  onChange={(e) =>
+                  defaultValue={3}
+                  onChangeValue={(val) =>
                     onChangeFilterConfig({
                       ...filterConfig,
-                      maxRepeatDigit: Number(e.target.value) || 3,
+                      maxRepeatDigit: val,
                     })
                   }
                 />

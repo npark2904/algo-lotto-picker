@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import type { LottoDraw, SavedTicketSet } from '../types/lotto';
 import { getBallColorTheme } from '../utils/ballColors';
 import { useBackOverlay } from '../utils/backNavigation';
@@ -118,9 +118,10 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                 : [];
               const setSummary = actual ? summarizeRankLabels(allMatchResults) : null;
               const expanded = isExpanded(set.id, setIdx);
+              const hasWinningTicket = Boolean(actual && setSummary && setSummary.wonCount > 0);
               const statusClass = !actual
                 ? 'status-pending'
-                : setSummary && setSummary.wonCount > 0
+                : hasWinningTicket
                   ? 'status-won'
                   : 'status-miss';
 
@@ -169,13 +170,25 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       <button
                         type="button"
                         className="btn btn-sm"
+                        disabled={hasWinningTicket}
+                        title={
+                          hasWinningTicket
+                            ? '당첨 내역이 있는 회차는 삭제할 수 없습니다.'
+                            : `${set.targetRound}회차 저장 세트 삭제`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (hasWinningTicket) return;
                           setConfirmDeleteSet(set);
                         }}
-                        aria-label={`${set.targetRound}회차 저장 세트 삭제`}
+                        aria-label={
+                          hasWinningTicket
+                            ? `${set.targetRound}회차 당첨 내역이 있어 삭제 불가`
+                            : `${set.targetRound}회차 저장 세트 삭제`
+                        }
                       >
-                        <Trash2 size={13} /> 삭제
+                        {hasWinningTicket ? <Lock size={13} /> : <Trash2 size={13} />}
+                        {hasWinningTicket ? '삭제 불가' : '삭제'}
                       </button>
                       <span className="muted" style={{ display: 'inline-flex', alignItems: 'center' }}>
                         {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}

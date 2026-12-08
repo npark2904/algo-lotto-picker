@@ -320,6 +320,7 @@ export function normalizePersonalInput(raw) {
     groupB: [],
     gamesA: [],
     gamesB: [],
+    favoriteSets: [],
     excluded: [],
     pickMinA: 1,
     pickMaxA: 2,
@@ -366,12 +367,38 @@ export function normalizePersonalInput(raw) {
   const pickMinB = clampInt(raw.pickMinB, 0, 4, 1);
   const pickMaxB = clampInt(raw.pickMaxB, pickMinB, 4, Math.max(pickMinB, 2));
 
+  const favoriteSets = [];
+  if (Array.isArray(raw.favoriteSets)) {
+    for (let i = 0; i < raw.favoriteSets.length && favoriteSets.length < 20; i += 1) {
+      const item = raw.favoriteSets[i];
+      if (!item || typeof item !== 'object') continue;
+      const favA = normalizePersonalGamesArray(item.gamesA, 'fav-a');
+      const favB = normalizePersonalGamesArray(item.gamesB, 'fav-b');
+      if (favA.length === 0 && favB.length === 0) continue;
+      const name =
+        typeof item.name === 'string' && item.name.trim()
+          ? item.name.trim().slice(0, 40)
+          : `자주 구매 #${favoriteSets.length + 1}`;
+      favoriteSets.push({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id : `fav-${i + 1}`,
+        name,
+        gamesA: favA,
+        gamesB: favB,
+        createdAt:
+          typeof item.createdAt === 'string' && item.createdAt.trim()
+            ? item.createdAt
+            : new Date().toISOString(),
+      });
+    }
+  }
+
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
     groupA,
     groupB,
     gamesA,
     gamesB,
+    favoriteSets,
     excluded,
     pickMinA,
     pickMaxA,

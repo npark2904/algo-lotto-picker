@@ -17,6 +17,7 @@ import {
 import { AppSwitcher } from '../components/AppSwitcher';
 import { AuthGatePanel } from '../components/AuthGatePanel';
 import { MobileStepNavigator } from '../components/MobileStepNavigator';
+import { NumericInput } from '../components/NumericInput';
 import { NoticeModal } from '../components/NoticeModal';
 import { PwaInstallGuideModal } from '../components/PwaInstallGuideModal';
 import { RightMenuDrawer } from '../components/RightMenuDrawer';
@@ -174,7 +175,26 @@ const App: React.FC = () => {
   const [predictStep, setPredictStep] = useState<PredictStep>(1);
 
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>({ preset: '1y' });
-  const [predictPeriodPreset, setPredictPeriodPreset] = useState<Exclude<PeriodPreset, 'custom'>>('1y');
+  const [predictPeriodPreset, setPredictPeriodPreset] = useState<Exclude<PeriodPreset, 'custom'>>(
+    () => {
+      try {
+        const saved = window.localStorage.getItem('lottopgc_p720_predict_period_preset');
+        if (saved === '3m' || saved === '6m' || saved === '1y' || saved === '3y' || saved === 'all') {
+          return saved;
+        }
+      } catch {
+        // ignore
+      }
+      return '1y';
+    },
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('lottopgc_p720_predict_period_preset', predictPeriodPreset);
+    } catch {
+      // ignore
+    }
+  }, [predictPeriodPreset]);
   const [includeBonus, setIncludeBonus] = useState(false);
   const [regenCounter, setRegenCounter] = useState(0);
   const [entropyState, setEntropyState] = useState<EntropyPayload>({
@@ -950,32 +970,32 @@ const App: React.FC = () => {
 
                 {periodFilter.preset === 'custom' && (
                   <div className="row-wrap" style={{ fontSize: 12, marginTop: 4 }}>
-                    <input
-                      type="number"
+                    <NumericInput
                       className="input-field"
                       style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
                       min={1}
                       max={latestRound || 1000}
                       value={periodFilter.startRound ?? 1}
-                      onChange={(e) =>
+                      defaultValue={1}
+                      onChangeValue={(val) =>
                         setPeriodFilter((prev) => ({
                           ...prev,
-                          startRound: Number(e.target.value) || 1,
+                          startRound: val,
                         }))
                       }
                     />
                     <span>~</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       className="input-field"
                       style={{ width: 68, padding: '4px 6px', textAlign: 'center' }}
                       min={1}
                       max={latestRound || 1000}
                       value={periodFilter.endRound ?? latestRound}
-                      onChange={(e) =>
+                      defaultValue={latestRound}
+                      onChangeValue={(val) =>
                         setPeriodFilter((prev) => ({
                           ...prev,
-                          endRound: Number(e.target.value) || latestRound,
+                          endRound: val,
                         }))
                       }
                     />
