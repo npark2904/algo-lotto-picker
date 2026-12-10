@@ -1,0 +1,145 @@
+# lottoPGC 개발 계획
+
+마지막 갱신: 2026-12-11
+
+## 현재 단계
+
+**Phase 7 — 화면 확인과 미해결 이슈 정리** (명세: [specs/PHASE7_UI_CHECK_AND_FIXES.md](specs/PHASE7_UI_CHECK_AND_FIXES.md))
+
+- Phase 1~6의 코드와 자동 테스트는 끝났다(테스트 144개, 검증 4종 통과).
+- 브라우저 확인은 하나도 하지 않았다. Phase 3~5의 화면 완료 기준이 남아 있다.
+- Phase 1~6 코드는 아직 커밋되지 않았다. 기준 커밋으로 남길지 사용자 결정을 기다린다.
+- 사용자가 할 일: [TESTING.md](TESTING.md) 순서대로 확인하고, 결과(통과/실패와 증상)를 알려 준다.
+
+---
+
+## 1. 목표
+
+- 로또 6/45 당첨 이력을 분석하고, 사용자가 정한 전략과 구매 계획에 맞춰 번호를 만들어 주는 웹 앱이다. 같은 저장소에서 연금복권 720+ 앱(`src/p720/`)도 빌드한다.
+- **핵심 지표: 당첨 회차 수.** 최근 30회차 백테스트에서 5등 이상(3개 이상 일치)이 1게임이라도 나온 회차의 수다.
+- **기대치**: 1~1,253회 실험에서 22종 점수 전략은 모두 무작위와 구별되지 않았다. 결과를 바꾸는 것은 번호 배치 구조(분산 배치)뿐이다. 30게임 기준 회차 당첨 확률이 11~14%에서 52~59%로 오른다. 이것은 "자주 소액 당첨"이 되도록 배치를 바꾸는 효과이고, 당첨 번호를 더 잘 맞히는 것이 아니다. 화면과 문서도 이 범위 안에서만 말한다.
+- **제품 원칙**: 결과에 영향을 주는 설정은 모두 무료 사용자가 직접 조작할 수 있다. PRO는 같은 설정을 자동으로 찾아 넣어 줄 뿐이다.
+
+## 2. 구조
+
+```
+src/
+  algorithms/   점수 알고리즘 8종, registry(목록·프리셋·저장 상태 보정),
+                spreadArrangement(분산 배치), ticketGenerator(PlanArranger), learningWindow
+  analytics/    backtest(인과 워크포워드), roundHitProbability, planRoundEvaluator,
+                ratioOptimizer(p720 공유), strategyOptimizer,
+                autoArrangement, autoSetup, algorithmScoreboard, adaptiveWeights
+  components/   마법사 4단계 카드(StrategyScore/Arrangement/SlipSettings/Backtest),
+                ProActionButton, AutoSetupModal, 최적화 모달(p720 공유)
+  hooks/        useArrangementMetric, useAutoArrangement, useAdaptiveStrategy
+  workers/      최적화기 Web Worker
+  utils/        purchasePlan(정규화), defaults, strategySnapshot, secureRng
+  p720/         연금복권 앱 (로또 작업에서 수정 금지)
+php/lotto/api, php/720pgc/api   운영 API (PHP 7.0 + SQLite): draws, sync, entropy, user-state
+server/*.mjs    개발 서버용 Node 미들웨어 (모의 API·모의 인증)
+scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
+.github/workflows/  주간 당첨 번호 동기화 (로또: 토 21:00 KST, 연금: 목 19:10 KST)
+```
+
+- 빌드 타깃: `APP_TARGET`으로 고른다. lotto(기본, `/lotto/`)와 720pgc(`/720pgc/`)가 있다.
+- 배포: `npm.cmd run build:release`로 `release/`를 만들고, `npm.cmd run deploy:ftp`로 닷홈에 올린다. 배포는 사용자가 요청할 때만 한다.
+- 자세한 설명: [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md)
+
+## 3. 기술 선택
+
+| 영역 | 선택 | 이유 | 메모 |
+|---|---|---|---|
+| 프론트엔드 | React 18 + TypeScript(strict) + Vite 6 | 문서화된 근거 없음 | 차트는 SVG로 직접 그림, 아이콘은 lucide-react |
+| 무거운 계산 | Web Worker | 최적화기 탐색이 수 초~수십 초 걸려 화면이 멈추지 않게 하려고 | 비율 탐색(분산 배치)은 약 28초 |
+| 테스트 | Vitest 2, node 환경 | 문서화된 근거 없음 | `src/__tests__/*.test.ts`만 실행, 컴포넌트 테스트 없음 |
+| 운영 서버 | PHP 7.0 + SQLite, 닷홈 FTP 배포 | 문서화된 근거 없음. 호스팅(닷홈) 제약으로 추정 | PHP 7.0 문법만 허용, DB 스키마 변경 금지 |
+| 개발 서버 | Vite + Node 22 ESM 미들웨어 | 운영 PHP 없이 로컬에서 API·인증을 흉내 내려고 | `server/authMockService.mjs`가 모의 인증 |
+| 인증 | 공용 인증 서버 `dothome-auth` 연동 | 여러 앱이 회원을 공유 | PRO 판정은 화면에서만 (서버 강제는 범위 밖) |
+| 번호 생성 난수 | `crypto.getRandomValues`와 NIST Beacon을 XOR | 문서화된 근거 없음 | 테스트·백테스트·분산 배치는 재현을 위해 시드 고정 |
+| 당첨 번호 동기화 | GitHub Actions가 운영 API의 `sync`를 호출 | 서버에 cron이 없어도 매주 갱신하려고(추정) | 빌드·배포는 하지 않음 |
+| 명령 실행 | `npm.cmd` | PowerShell 실행 정책 때문 | `&&` 대신 명령을 하나씩 실행 |
+
+## 4. 단계별 할 일
+
+체크 기준: 완료 기준을 실제로 확인한 항목만 체크한다. 화면 확인 항목은 사용자가 확인한 뒤 체크한다.
+
+### Phase 0 — 개발 문서 체계 ✅
+- [x] CLAUDE.md, PLAN, WORKLOG, specs, TESTING 작성
+- 완료 기준: 다섯 문서가 있고, 현재 단계와 다음 할 일이 문서만 보고 파악된다.
+
+### Phase 1 — 분산 배치 엔진, 당첨 회차 지표, 서버 필드 보존 ✅ (코드)
+명세: [HANDOFF 3절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE1_REPORT](phase_reports/PHASE1_REPORT.md)
+- [x] `ArrangementConfig`, 당첨 회차 지표(`winCount`, `hitRounds`, `nullStats`) 타입과 정규화
+- [x] 서버 정규화(PHP, Node)에서 고정수·제외수·배치 설정이 사라지는 버그 수정
+- [x] 분산 배치(`spreadArrangement.ts`), 회차 당첨 확률(`roundHitProbability.ts`)
+- [ ] PHP 정규화 실행 확인 (로컬에 PHP가 없어 정적 검사만 함) → Phase 8
+- 완료 기준: 무작위 점수·고유 30게임·풀 45에서 회차 당첨 확률 55% 이상(실측 58.5%). 실데이터 최근 200회에서 분산 45% 이상(실측 55%), 집중 25% 이하(실측 14%). 100회차 백테스트가 5초 안(실측 0.9초).
+
+### Phase 2 — 버그 B1·B2·B5·B6·B7 ✅
+명세: [HANDOFF 4절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE2_REPORT](phase_reports/PHASE2_REPORT.md)
+- [x] B1 참고 기간 반영, B5 용지별 가중 평균, B6 마킹 없으면 불운 역전 제외, B7 기본 파라미터 통일
+- [x] B2 검증 구간 캐시 키·적용 함수 (자동 테스트 없음, 화면 확인은 Phase 7)
+- 완료 기준: B1·B5·B6 단위 테스트 통과. B2는 모달에서 본 검증 수치와 적용 직후 화면 수치가 같다.
+
+### Phase 3 — 마법사 4단계 통합과 수동 도구 (코드 ✅, 화면 미확인)
+명세: [HANDOFF 5절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE3_REPORT](phase_reports/PHASE3_REPORT.md)
+- [x] 5단계 → 4단계, 백테스트를 구매 계획 기준 하나로 통합
+- [x] 번호 배치 카드(풀 크기 슬라이더, 확률 지표), 검증 카드(당첨 회차, 비교 목록), 다시 섞기
+- [x] 같은 설정이면 검증 카드 결과 = `runWalkForwardBacktest` 결과 (테스트)
+- [ ] 4단계 흐름이 데스크톱과 모바일에서 끝까지 동작 (화면 확인)
+- [ ] 게임 수를 바꾸면 지표가 다시 계산됨 (화면 확인)
+- [ ] 새로고침 후 배치 설정·고정수·제외수 유지 (화면 확인)
+
+### Phase 4 — PRO 자동화 (코드 ✅, 화면 미확인)
+명세: [HANDOFF 7절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE4_REPORT](phase_reports/PHASE4_REPORT.md)
+- [x] 최적화기 조합 생성 경로 통일, 동치 테스트 (`optimizerPlanEquivalence.test.ts`)
+- [x] 자동 전략 찾기, 자동 용지별 배분, 자동 배치 맞춤, 원클릭 자동 설정, 잠금 버튼
+- [ ] PRO 계정: 네 버튼이 동작하고 결과가 수동 컨트롤에 반영됨 (화면 확인)
+- [ ] 비PRO 계정: 버튼이 잠금이고 눌러도 설정이 바뀌지 않음 (화면 확인)
+- [ ] p720의 두 최적화 모달이 예전 제목·동작 그대로 (화면 확인)
+
+### Phase 5 — 새 알고리즘, 성적표, 자동 적응 (코드 ✅, 화면 미확인)
+명세: [HANDOFF 8절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE5_REPORT](phase_reports/PHASE5_REPORT.md)
+- [x] `windowRule`, `analogSegment` 알고리즘과 테스트 (점수 범위·결정성·50ms 이내)
+- [x] 알고리즘 성적표(무료), 성적표대로 맞추기·매주 자동 적응(PRO)
+- [ ] 성적표·자동 적응 화면 동작 (화면 확인)
+- 명세와 다른 구현: 자동 적응 결과를 `weights`·`enabledMap`에 저장한다(보고서 3절 1항).
+
+### Phase 6 — 기존 문서 갱신 ✅
+- [x] PROJECT_OVERVIEW, ALGORITHM_ARCHITECTURE, ALGORITHM_EXTENSION_GUIDE 갱신
+
+### Phase 7 — 화면 확인과 미해결 이슈 정리 ← 현재
+명세: [specs/PHASE7_UI_CHECK_AND_FIXES.md](specs/PHASE7_UI_CHECK_AND_FIXES.md)
+- [ ] Phase 1~6 미커밋 코드를 기준 커밋으로 남길지 사용자 결정 (결정되면 커밋)
+- [ ] 사용자가 [TESTING.md](TESTING.md) 1~6절을 확인하고 결과 전달
+- [ ] 화면 확인에서 나온 실패 수정
+- [ ] 자동 용지별 배분: 검증은 `customParams`를 유지하고 적용은 지우는 불일치 해소
+- [ ] 비교 목록: 실행 중 설정을 바꾸면 결과와 스냅샷이 어긋나는 문제 해소
+- 완료 기준: TESTING.md 1~6절이 모두 통과로 보고되고, 위 두 이슈에 테스트가 있으며, 검증 4종이 통과한다. Phase 3~5의 화면 체크박스가 모두 체크된다.
+
+### Phase 8 — 운영 배포와 운영 확인
+명세: 시작 전에 작성
+- [ ] PHP 정규화 실행 확인 (로컬 PHP 설치 또는 운영 서버에서)
+- [ ] `build:release` → 사용자 승인 → `deploy:ftp`
+- [ ] 운영에서 저장 후 새로고침 시 고정수·제외수·배치 설정 유지 확인 (TESTING.md 7절)
+- [ ] 다음 주간 동기화 워크플로 실행 결과 확인
+- 완료 기준: 운영 URL에서 TESTING.md 7절이 통과하고, 동기화 후 최신 회차가 반영된다.
+
+### 후보 (범위 미정, 결정 전)
+- 메인 청크 크기 관리 (현재 약 483kB, 경고 기준 500kB)
+- 덜 사는 조합을 고르는 고배당 옵션, 점수의 시간 감쇠, 유사 과거 구간 비교 화면 (`last_chat.md`의 제안)
+- p720에 같은 기능 적용, PRO 서버 강제·결제 흐름 (HANDOFF 10절에서 범위 밖으로 둠)
+
+## 5. 위험
+
+| 위험 | 영향 | 대응 |
+|---|---|---|
+| 화면 확인을 한 번도 하지 않음 | 마법사·PRO 버튼·p720 모달이 실제로 깨져 있을 수 있음 | Phase 7에서 TESTING.md로 확인 |
+| PHP 정규화가 실행 검증되지 않음 | 운영에서 저장 후 고정수·제외수·배치가 사라질 수 있음 | Phase 8에서 운영 확인. 로컬 PHP가 있으면 먼저 확인 |
+| 기존 사용자의 번호가 분산 배치로 바뀜 | 이전과 다른 번호가 나와 혼란 | 의도된 변경. 화면 설명 문구 확인 |
+| 같은 시드에서도 분산 배치 결과가 Phase 1과 다름 | 저장해 둔 비교 결과가 재현되지 않을 수 있음 | Phase 4 보고서 3.2에 기록됨. 추가 조치 없음 |
+| 자동 배치 맞춤이 몬테카를로 오차에 민감 | 같은 조건에서 권장 풀 크기가 흔들림(5게임에서 일부 시드 24) | 테스트는 중앙값으로 판정. 화면에서 흔들림이 크면 표본 수 조정 검토 |
+| 최적화기 탐색 시간 | 비율 탐색(분산) 약 28초, 프리셋이 늘면 더 길어짐 | 시간 가드 유지, 3배 넘게 느려지면 멈추고 보고 |
+| 미커밋 변경이 큼 (약 60개 파일) | 되돌리기·비교가 어려움 | Phase 7 첫 항목에서 기준 커밋 결정 |
+| 기대치 차이 | 사용자 기대("당첨률 향상")와 실제 효과("자주 소액 당첨 배치")가 다름 | 화면 문구 금지어 유지, 목표 절에 명시 |
+| PRO 판정이 화면에서만 이뤄짐 | 브라우저 조작으로 PRO 기능 사용 가능 | 현재는 무료로도 같은 설정이 가능해 영향 작음. 유료화 전 서버 강제 필요 |
