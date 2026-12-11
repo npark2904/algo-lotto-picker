@@ -1,5 +1,6 @@
 import type {
   AlgorithmParams,
+  ArrangementConfig,
   CombinationFilterConfig,
   GeneratedTicket,
   PredictorEnabledMap,
@@ -9,11 +10,14 @@ import type {
   SlipGroupKey,
   SlipPlan,
 } from '../types/lotto';
+import { DEFAULT_PARAMS } from './defaults';
 
 export const MAX_SLIPS = 20;
 export const MAX_GAMES_PER_SLIP = 5;
 export const MAX_FIXED_PER_SLIP = 5;
 export const MAX_EXCLUDED_PER_SLIP = 20;
+export const MIN_POOL_SIZE = 15;
+export const MAX_POOL_SIZE = 45;
 export const SLIP_GROUP_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
 export const ROW_LETTERS = SLIP_GROUP_KEYS;
 
@@ -126,6 +130,8 @@ const PREDICTOR_IDS: readonly PredictorId[] = [
   'emaMomentum',
   'markovSynergy',
   'hurstSpectral',
+  'windowRule',
+  'analogSegment',
   'personalCondenser',
 ] as const;
 
@@ -219,14 +225,14 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
   const customParams =
     overrides.customParams && typeof overrides.customParams === 'object'
       ? {
-          tolerancePct: Number(overrides.customParams.tolerancePct ?? 2.5),
+          tolerancePct: Number(overrides.customParams.tolerancePct ?? DEFAULT_PARAMS.tolerancePct),
           convergenceWindowOverride:
             overrides.customParams.convergenceWindowOverride === null ||
             overrides.customParams.convergenceWindowOverride === undefined
               ? null
               : Number(overrides.customParams.convergenceWindowOverride),
-          emaHalfLife: Number(overrides.customParams.emaHalfLife ?? 10),
-          markovBlend: Number(overrides.customParams.markovBlend ?? 0.5),
+          emaHalfLife: Number(overrides.customParams.emaHalfLife ?? DEFAULT_PARAMS.emaHalfLife),
+          markovBlend: Number(overrides.customParams.markovBlend ?? DEFAULT_PARAMS.markovBlend),
         }
       : undefined;
   const customFilterConfig =
@@ -267,6 +273,60 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
   };
 }
 
+/** Sum over slips of the number of distinct group letters (rows sharing a letter are one game). */
+export function countDistinctGames(plan: PurchasePlan): number {
+  let total = 0;
+  for (const slip of plan.slips ?? []) {
+    total += getSlipGroupStats(slip.rows ?? []).length;
+  }
+  return total;
+}
+
+/**
+ * Smallest pool that keeps >= 90% of the best round-hit probability for this many distinct games
+ * (doc/HANDOFF_PRO_AUTOMATION.md §3.2, §6).
+ */
+export function recommendedPoolSize(distinctGames: number): number {
+  if (distinctGames <= 5) return 18;
+  if (distinctGames <= 15) return 28;
+  if (distinctGames <= 25) return 32;
+  if (distinctGames <= 40) return 36;
+  return 40;
+}
+
+function normalizeArrangement(raw: unknown, slips: SlipPlan[]): ArrangementConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as { mode?: unknown; poolSize?: unknown; auto?: unknown };
+  if (obj.mode !== 'spread' && obj.mode !== 'concentrated') return undefined;
+  const poolSize = clampInt(
+    obj.poolSize,
+    MIN_POOL_SIZE,
+    MAX_POOL_SIZE,
+    recommendedPoolSize(countDistinctGames({ slips })),
+  );
+  return {
+    mode: obj.mode,
+    poolSize,
+    ...(typeof obj.auto === 'boolean' ? { auto: obj.auto } : {}),
+  };
+}
+
+/**
+ * Fills a default arrangement (spread, recommended pool) only when the plan has none.
+ * Call at the App level only; normalizePurchasePlan deliberately never adds one.
+ */
+export function ensureArrangement(plan: PurchasePlan): PurchasePlan {
+  if (plan.arrangement) return plan;
+  return {
+    ...plan,
+    arrangement: {
+      mode: 'spread',
+      poolSize: recommendedPoolSize(countDistinctGames(plan)),
+      auto: false,
+    },
+  };
+}
+
 interface LegacyPurchasePlan {
   totalBudget?: number;
   sameGamesPerSet?: number;
@@ -276,7 +336,7 @@ interface LegacyPurchasePlan {
 
 export function normalizePurchasePlan(raw: unknown): PurchasePlan {
   if (raw && typeof raw === 'object') {
-    const obj = raw as { slips?: unknown } & LegacyPurchasePlan;
+    const obj = raw as { slips?: unknown; arrangement?: unknown } & LegacyPurchasePlan;
 
     if (Array.isArray(obj.slips) && obj.slips.length > 0) {
       const normalizedSlips = obj.slips.slice(0, MAX_SLIPS).map((item, idx) => {
@@ -299,7 +359,8 @@ export function normalizePurchasePlan(raw: unknown): PurchasePlan {
           excludedNumbers: s.excludedNumbers,
         });
       });
-      return { slips: normalizedSlips };
+      const arrangement = normalizeArrangement(obj.arrangement, normalizedSlips);
+      return arrangement ? { slips: normalizedSlips, arrangement } : { slips: normalizedSlips };
     }
 
     if (typeof obj.totalBudget === 'number' && Number.isFinite(obj.totalBudget)) {
@@ -451,4 +512,19 @@ export function groupTicketsBySlip(
         tickets: list,
       };
     });
+}
+
+/** Every slip on the current strategy: what applying a ratio does to the plan. */
+export function resetSlipStrategies(plan: PurchasePlan): PurchasePlan {
+  return {
+    ...plan,
+    slips: plan.slips.map((slip) => ({
+      ...slip,
+      presetId: 'current',
+      customWeights: undefined,
+      customEnabled: undefined,
+      customParams: undefined,
+      customFilterConfig: undefined,
+    })),
+  };
 }

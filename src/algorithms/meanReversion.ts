@@ -9,6 +9,7 @@ export const meanReversionPredictor: LottoPredictor = {
   description:
     '도출된 평균 수렴 주기(W*) 내에서 이론 평균 대비 과소 출현한 결손도와 번호별 평균 복귀 소요 회차 도달 임박도를 결합합니다.',
   defaultWeight: 35,
+  periodUsage: { kind: 'full' },
 
   evaluate(ctx: PredictorContext): PredictorResult {
     const sourceDraws = ctx.allDraws.length > 0 ? ctx.allDraws : ctx.filteredDraws;

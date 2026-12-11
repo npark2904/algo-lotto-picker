@@ -564,6 +564,71 @@ function lotto_default_purchase_plan() {
     ];
 }
 
+// Mirrors sanitizeNumberList in src/utils/purchasePlan.ts: 1~45 integers, unique, ascending, at most $maxCount.
+function lotto_sanitize_slip_number_list($raw, $maxCount, $forbidden) {
+    if (!is_array($raw)) {
+        return null;
+    }
+    $seen = [];
+    foreach ($raw as $item) {
+        if (!is_numeric($item)) {
+            continue;
+        }
+        $n = (int) floor((float) $item);
+        if ($n < 1 || $n > 45) {
+            continue;
+        }
+        if (in_array($n, $forbidden, true)) {
+            continue;
+        }
+        $seen[$n] = true;
+        if (count($seen) >= $maxCount) {
+            break;
+        }
+    }
+    if (count($seen) === 0) {
+        return null;
+    }
+    $out = array_keys($seen);
+    sort($out);
+    return $out;
+}
+
+// Mirrors recommendedPoolSize in src/utils/purchasePlan.ts
+function lotto_recommended_pool_size($distinctGames) {
+    if ($distinctGames <= 5) return 18;
+    if ($distinctGames <= 15) return 28;
+    if ($distinctGames <= 25) return 32;
+    if ($distinctGames <= 40) return 36;
+    return 40;
+}
+
+function lotto_normalize_arrangement($raw, $slips) {
+    if (!is_array($raw) || !isset($raw['mode'])) {
+        return null;
+    }
+    if ($raw['mode'] !== 'spread' && $raw['mode'] !== 'concentrated') {
+        return null;
+    }
+    $distinctGames = 0;
+    foreach ($slips as $slip) {
+        $distinctGames += count(array_unique($slip['rows']));
+    }
+    $out = [
+        'mode' => $raw['mode'],
+        'poolSize' => lotto_clamp_int(
+            isset($raw['poolSize']) ? $raw['poolSize'] : null,
+            15,
+            45,
+            lotto_recommended_pool_size($distinctGames)
+        ),
+    ];
+    if (isset($raw['auto']) && is_bool($raw['auto'])) {
+        $out['auto'] = $raw['auto'];
+    }
+    return $out;
+}
+
 function lotto_normalize_purchase_plan($raw) {
     if (!is_array($raw) || !isset($raw['slips']) || !is_array($raw['slips']) || count($raw['slips']) === 0) {
         return lotto_default_purchase_plan();
@@ -584,6 +649,9 @@ function lotto_normalize_purchase_plan($raw) {
         $slip = [
             'id' => (isset($s['id']) && is_string($s['id']) && trim($s['id']) !== '') ? $s['id'] : ('slip-' . $idx),
             'rows' => $rows,
+            'allowSameNumbersWithOtherSets' => isset($s['allowSameNumbersWithOtherSets'])
+                ? (bool) $s['allowSameNumbersWithOtherSets']
+                : false,
             'presetId' => (isset($s['presetId']) && is_string($s['presetId']) && trim($s['presetId']) !== '')
                 ? $s['presetId']
                 : 'current',
@@ -600,10 +668,31 @@ function lotto_normalize_purchase_plan($raw) {
         if (isset($s['customFilterConfig']) && is_array($s['customFilterConfig'])) {
             $slip['customFilterConfig'] = $s['customFilterConfig'];
         }
+        $fixedNumbers = lotto_sanitize_slip_number_list(
+            isset($s['fixedNumbers']) ? $s['fixedNumbers'] : null,
+            5,
+            []
+        );
+        if ($fixedNumbers !== null) {
+            $slip['fixedNumbers'] = $fixedNumbers;
+        }
+        $excludedNumbers = lotto_sanitize_slip_number_list(
+            isset($s['excludedNumbers']) ? $s['excludedNumbers'] : null,
+            20,
+            $fixedNumbers !== null ? $fixedNumbers : []
+        );
+        if ($excludedNumbers !== null) {
+            $slip['excludedNumbers'] = $excludedNumbers;
+        }
         $slips[] = $slip;
     }
 
-    return ['slips' => $slips];
+    $plan = ['slips' => $slips];
+    $arrangement = lotto_normalize_arrangement(isset($raw['arrangement']) ? $raw['arrangement'] : null, $slips);
+    if ($arrangement !== null) {
+        $plan['arrangement'] = $arrangement;
+    }
+    return $plan;
 }
 
 function lotto_default_user_state() {
@@ -618,6 +707,8 @@ function lotto_default_user_state() {
             'emaMomentum' => 15,
             'markovSynergy' => 15,
             'hurstSpectral' => 0,
+            'windowRule' => 0,
+            'analogSegment' => 0,
             'personalCondenser' => 10,
         ],
         'personalInput' => lotto_normalize_personal_input(null),

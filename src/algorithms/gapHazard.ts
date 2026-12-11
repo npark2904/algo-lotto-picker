@@ -1,5 +1,6 @@
 import { drawContainsNumber } from '../analytics/frequency';
 import type { LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
+import { resolveLearningDraws } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export const gapHazardPredictor: LottoPredictor = {
@@ -9,9 +10,13 @@ export const gapHazardPredictor: LottoPredictor = {
   description:
     '각 번호가 당첨된 뒤 다음 당첨까지 걸린 간격을 분석해 오래 쉬고 있어 나올 때가 된 번호를 찾습니다.',
   defaultWeight: 25,
+  periodUsage: { kind: 'window', minRounds: 156 },
 
   evaluate(ctx: PredictorContext): PredictorResult {
+    // gap distribution: learning window only; current gap: full history
     const draws = ctx.allDraws.length > 0 ? ctx.allDraws : ctx.filteredDraws;
+    const windowDraws = resolveLearningDraws(ctx, 156);
+    const windowStart = Math.max(0, draws.length - windowDraws.length);
     const raw: Record<number, number> = {};
     const reasons: Record<number, string> = {};
 
@@ -21,7 +26,7 @@ export const gapHazardPredictor: LottoPredictor = {
 
       for (let i = 0; i < draws.length; i += 1) {
         if (drawContainsNumber(draws[i], num, ctx.includeBonus)) {
-          if (lastIdx !== -1) {
+          if (lastIdx !== -1 && lastIdx >= windowStart) {
             gaps.push(i - lastIdx - 1);
           }
           lastIdx = i;
@@ -46,7 +51,7 @@ export const gapHazardPredictor: LottoPredictor = {
 
       raw[num] = cdf * 0.65 + localHazard * 0.35;
       reasons[num] =
-        `현재 ${currentGap}회 미출현 (역대 평균 간격 ${avgGap.toFixed(1)}회, 상위 ${Math.round((1 - cdf) * 100)}%)`;
+        `현재 ${currentGap}회 미출현 (학습 구간 평균 간격 ${avgGap.toFixed(1)}회, 상위 ${Math.round((1 - cdf) * 100)}%)`;
     }
 
     return {

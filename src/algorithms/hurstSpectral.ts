@@ -58,6 +58,7 @@ export const hurstSpectralPredictor: LottoPredictor = {
   description:
     '과거 당첨 흐름의 국면 전환을 자동으로 포착하고 번호 간 복합 공명 신호를 입체적으로 결합해 다음 번호를 예측합니다.',
   defaultWeight: 0,
+  periodUsage: { kind: 'full' },
 
   evaluate(ctx: PredictorContext): PredictorResult {
     const source = ctx.allDraws.length > 0 ? ctx.allDraws : ctx.filteredDraws;

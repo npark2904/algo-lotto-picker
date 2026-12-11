@@ -42,7 +42,8 @@ export interface OptimizerResultCardItem {
   tier: 1 | 2;
   baseHits: number;
   avgBaseHits: number;
-  rankSummaryPills: { label: string; count: number; highlight?: boolean }[];
+  /** `text`, when given, is shown instead of "label count". */
+  rankSummaryPills: { label: string; count: number; highlight?: boolean; text?: string }[];
   extraSummary: string;
 }
 
@@ -50,6 +51,8 @@ export type OptimizerRunResponse =
   | {
       status: 'completed';
       mode: 'independent' | 'exhaustive' | 'beam_local';
+      /** Optional: shown instead of the label of `mode`. */
+      modeLabel?: string;
       evaluatedCount: number;
       totalPermutations: number;
       avgBaseHits: number;
@@ -93,8 +96,15 @@ interface StrategyOptimizerModalProps {
     rankIndex: number,
     presetIds: string[],
     validatedRounds?: number,
+    valEndRound?: number,
   ) => void;
   onClose: () => void;
+  /** Optional: replaces the title "AI 최적 전략 조합 찾기". */
+  titleOverride?: string;
+  /** Optional: shown above the slip / candidate count line. */
+  subtitleOverride?: string;
+  /** Optional: replaces the footer's ranking-rule note. */
+  footerNoteOverride?: string;
 }
 
 const PHASE_LABELS: Record<OptimizerProgressState['phase'], string> = {
@@ -145,6 +155,9 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
   onValidateItems,
   onApplyCombo,
   onClose,
+  titleOverride,
+  subtitleOverride,
+  footerNoteOverride,
 }) => {
   const minValidCutoff = computeMinValidCutoff(latestRound);
   const enabledPresets = presetOptions.filter((p) => !p.disabled);
@@ -370,7 +383,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
       className="strategy-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="AI 최적 전략 조합 찾기"
+      aria-label={titleOverride ?? 'AI 최적 전략 조합 찾기'}
       onClick={() => {
         if (!running) onClose();
       }}
@@ -383,7 +396,12 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
           <div className="row-wrap" style={{ gap: 8 }}>
             <Sparkles size={18} color="#38bdf8" />
             <div>
-              <h3 style={{ margin: 0, fontSize: 16 }}>AI 최적 전략 조합 찾기</h3>
+              <h3 style={{ margin: 0, fontSize: 16 }}>{titleOverride ?? 'AI 최적 전략 조합 찾기'}</h3>
+              {subtitleOverride && (
+                <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  {subtitleOverride}
+                </div>
+              )}
               <div className="muted" style={{ fontSize: 12 }}>
                 {unitCount}개 {unitName} · 후보 프리셋 {selectedIds.length}개 (이론상 {permsDisplay}조합)
               </div>
@@ -583,7 +601,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
                 className="row-wrap"
                 style={{ justifyContent: 'space-between', fontSize: 12 }}
               >
-                <span className="tag tag-blue">{MODE_LABELS[completed.mode]}</span>
+                <span className="tag tag-blue">{completed.modeLabel ?? MODE_LABELS[completed.mode]}</span>
                 <span className="muted">
                   탐색 {completed.evaluatedCount.toLocaleString()}건 · 평균 기본당첨{' '}
                   {completed.avgBaseHits.toFixed(1)}건 · {formatDurationCompact(completed.elapsedMs)}
@@ -639,6 +657,12 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
               {completed.items.map((item, idx) => {
                 const valSummary = validationResults?.[idx];
                 const applyTargetRounds = valSummary?.testedRounds ?? (plannedHoldoutRounds > 0 ? plannedHoldoutRounds : undefined);
+                // last round of the validated range, so the caller can re-run on the same range (optional arg)
+                const applyValEndRound = valSummary
+                  ? (lastValidatedRange?.end ?? valEndRound)
+                  : plannedHoldoutRounds > 0
+                    ? valEndRound
+                    : undefined;
                 return (
                   <div key={item.rank} className="optimizer-result-card">
                     <div
@@ -663,7 +687,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
                         type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() => {
-                          onApplyCombo(idx, item.presetIds, applyTargetRounds);
+                          onApplyCombo(idx, item.presetIds, applyTargetRounds, applyValEndRound);
                           onClose();
                         }}
                       >
@@ -694,7 +718,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
                               key={p.label}
                               className={`optimizer-stat-pill ${p.highlight ? 'hi' : ''}`}
                             >
-                              {p.label} {p.count}
+                              {p.text ?? `${p.label} ${p.count}`}
                             </span>
                           ))}
                         </div>
@@ -722,7 +746,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
                                 key={p.label}
                                 className={`optimizer-stat-pill ${p.highlight ? 'hi' : ''}`}
                               >
-                                {p.label} {p.count}
+                                {p.text ?? `${p.label} ${p.count}`}
                               </span>
                             ))}
                           </div>
@@ -752,7 +776,7 @@ export const StrategyOptimizerModal: React.FC<StrategyOptimizerModalProps> = ({
 
         <div className="strategy-modal-footer">
           <span className="muted" style={{ fontSize: 12 }}>
-            기본 당첨(평균 이상) + 상위 등수 균형 기준 · 언제든 중단 가능
+            {footerNoteOverride ?? '기본 당첨(평균 이상) + 상위 등수 균형 기준 · 언제든 중단 가능'}
           </span>
           <div className="row-wrap" style={{ gap: 10 }}>
             <button

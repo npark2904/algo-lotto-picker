@@ -1,13 +1,4 @@
-import {
-  Ban,
-  BarChart3,
-  Crown,
-  FlaskConical,
-  Loader2,
-  Pin,
-  Play,
-  X,
-} from 'lucide-react';
+import { BarChart3, FlaskConical, ListPlus, Loader2, Play, Trash2, Undo2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   getPresetDisplayLabel,
@@ -17,6 +8,7 @@ import {
   stripPersonalCondenser,
   usesPersonalCondenser,
 } from '../algorithms/registry';
+import { ADAPTIVE_PRESET_ID } from '../analytics/adaptiveWeights';
 import { runWalkForwardBacktestAsync } from '../analytics/backtest';
 import type { LottoOptimizedRatioResult } from '../analytics/ratioOptimizer';
 import {
@@ -30,7 +22,6 @@ import {
 import type {
   AlgorithmParams,
   BacktestResult,
-  BacktestRoundDetail,
   CombinationFilterConfig,
   CustomPreset,
   LottoDraw,
@@ -41,30 +32,42 @@ import type {
   PredictorId,
   PredictorWeights,
   PurchasePlan,
+  TunedApplyOptions,
 } from '../types/lotto';
 import { useBackOverlay } from '../utils/backNavigation';
 import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
+import { normalizePurchasePlan, resetSlipStrategies, summarizePurchasePlan } from '../utils/purchasePlan';
 import {
-  formatSlipGroupsSummary,
-  normalizePurchasePlan,
-  summarizePurchasePlan,
-} from '../utils/purchasePlan';
-import { LottoBall } from './LottoBall';
+  captureStrategySnapshot,
+  describeArrangement,
+  type StrategySnapshot,
+} from '../utils/strategySnapshot';
+import { BacktestDetailModal } from './BacktestDetailModal';
 import { NumericInput } from './NumericInput';
-import type { SlipNumberTab } from './SlipNumberModal';
-import { StrategyDropdown } from './StrategyDropdown';
 import type { OptimizerValidationSummary } from './OptimizerScopeFields';
-import {
-  RatioOptimizerModal,
-  type RatioOptimizerRunResponse,
-} from './RatioOptimizerModal';
-import {
-  StrategyOptimizerModal,
-  type OptimizerRunResponse,
-} from './StrategyOptimizerModal';
+import type { RatioOptimizerRunResponse } from './RatioOptimizerModal';
+import { SlipSettingsCard } from './SlipSettingsCard';
+import type { SlipNumberTab } from './SlipNumberModal';
+import type { OptimizerRunResponse } from './StrategyOptimizerModal';
+
+/**
+ * Algorithms ticked by default in "자동 전략 찾기": the two research algorithms (default weight 0)
+ * stay off so the 5% grid does not grow from 5 to 7 dimensions unless the user asks for it.
+ */
+const RATIO_SEARCH_DEFAULT_IDS: string[] = PREDICTOR_LIST.map((p) => p.id).filter(
+  (id) => id !== 'windowRule' && id !== 'analogSegment',
+);
+
+// The two PRO search modals live in their own chunk: they stay mounted (closed) so their state
+// survives between opens, but their code loads after the main bundle.
+const StrategyOptimizerModal = React.lazy(() =>
+  import('./StrategyOptimizerModal').then((m) => ({ default: m.StrategyOptimizerModal })),
+);
+const RatioOptimizerModal = React.lazy(() =>
+  import('./RatioOptimizerModal').then((m) => ({ default: m.RatioOptimizerModal })),
+);
 
 interface BacktestTabProps {
-  mode: 'tuning' | 'apply';
   isPremium?: boolean;
   allDraws: LottoDraw[];
   includeBonus: boolean;
@@ -88,7 +91,13 @@ interface BacktestTabProps {
     weights: PredictorWeights,
     enabledMap: PredictorEnabledMap,
     presetLabel?: string,
+    options?: TunedApplyOptions,
   ) => void;
+  /** The ratio optimizer is opened from the strategy card, so its open state lives in the parent. */
+  ratioOptimizerOpen: boolean;
+  onCloseRatioOptimizer: () => void;
+  /** Comparison list: go back to the settings of a stored result. */
+  onRestoreSettings: (snapshot: StrategySnapshot) => void;
 }
 
 const LOTTO_TEST_ROUND_OPTIONS = [
@@ -98,8 +107,61 @@ const LOTTO_TEST_ROUND_OPTIONS = [
   { value: 100, label: '최근 100회차' },
 ];
 
+const MAX_COMPARISON_ITEMS = 8;
+
+interface ComparisonItem {
+  id: string;
+  name: string;
+  rangeStart: number;
+  rangeEnd: number;
+  testedRounds: number;
+  hitRounds: number;
+  totalWins: number;
+  topPct: number | null;
+  snapshot: StrategySnapshot;
+}
+
+function countWins(result: BacktestResult): number {
+  const r = result.rankCounts;
+  return r.rank1 + r.rank2 + r.rank3 + r.rank4 + r.rank5;
+}
+
+/** "상위 c%" of the hit-round count against random draws, clamped to 1~99. */
+function toTopPct(result: BacktestResult): number | null {
+  if (!result.nullStats) return null;
+  return Math.max(1, Math.min(99, Math.round(100 * (1 - result.nullStats.percentile))));
+}
+
+/** Optimizer result pill: rounds with at least one win out of the tested rounds. */
+function hitRoundsPill(result: BacktestResult) {
+  return {
+    label: '당첨 회차',
+    count: result.hitRounds,
+    highlight: true,
+    text: `당첨 회차 ${result.hitRounds}/${result.testedRounds}`,
+  };
+}
+
+/** Validation line: what random draws would give for the same games. */
+function nullStatsSummary(result: BacktestResult): string {
+  if (!result.nullStats) return '';
+  const top = toTopPct(result);
+  return `무작위 기대 ${result.nullStats.expectedHitRounds.toFixed(1)}회${top !== null ? ` · 상위 ${top}%` : ''}`;
+}
+
+const AUTO_SEARCH_FOOTER = '당첨 회차가 많은 순 · 같으면 소액 당첨 안정성 순 · 언제든 중단 가능';
+
+function resultRangeOf(result: BacktestResult | null): { start: number; end: number } | null {
+  if (!result || result.details.length === 0) return null;
+  const rounds = result.details.map((d) => d.round);
+  return { start: Math.min(...rounds), end: Math.max(...rounds) };
+}
+
+/**
+ * Step 3 lower half: per-slip settings card, validation card (always the real purchase plan),
+ * comparison list and the two optimizer modals.
+ */
 export const BacktestTab: React.FC<BacktestTabProps> = ({
-  mode,
   isPremium = false,
   allDraws,
   includeBonus,
@@ -120,14 +182,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   onToggleSlipAllowDuplicate,
   onApplyOptimizedStrategies,
   onApplyTunedWeights,
+  ratioOptimizerOpen,
+  onCloseRatioOptimizer,
+  onRestoreSettings,
 }) => {
-  const isTuningMode = mode === 'tuning';
   const [testRounds, setTestRounds] = useState(30);
-  const [gamesPerRound, setGamesPerRound] = useState(5);
   const [result, setResult] = useState<BacktestResult | null>(null);
+  const [resultSnapshot, setResultSnapshot] = useState<StrategySnapshot | null>(null);
+  const [comparison, setComparison] = useState<ComparisonItem[]>([]);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [optimizerOpen, setOptimizerOpen] = useState(false);
-  const [ratioOptimizerOpen, setRatioOptimizerOpen] = useState(false);
   const [lastOptimizedResults, setLastOptimizedResults] = useState<LottoOptimizedComboResult[]>([]);
   const [lastRatioResults, setLastRatioResults] = useState<LottoOptimizedRatioResult[]>([]);
   const [lastStrategyCutoff, setLastStrategyCutoff] = useState<number>(0);
@@ -136,18 +200,13 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   const [running, setRunning] = useState(false);
   const [customRoundsMode, setCustomRoundsMode] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [hoveredTop15, setHoveredTop15] = useState<{
-    row: BacktestRoundDetail;
-    top: number;
-    left: number;
-  } | null>(null);
   const runIdRef = useRef(0);
   const validatedStrategyCacheRef = useRef<Map<string, BacktestResult>>(new Map());
   const validatedRatioCacheRef = useRef<Map<string, BacktestResult>>(new Map());
 
   useBackOverlay(detailModalOpen, () => setDetailModalOpen(false));
   useBackOverlay(optimizerOpen, () => setOptimizerOpen(false));
-  useBackOverlay(ratioOptimizerOpen, () => setRatioOptimizerOpen(false));
+  useBackOverlay(ratioOptimizerOpen, onCloseRatioOptimizer);
 
   useEffect(() => {
     return () => {
@@ -155,24 +214,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (!hoveredTop15) return;
-    const clearHover = () => setHoveredTop15(null);
-    window.addEventListener('scroll', clearHover, true);
-    window.addEventListener('resize', clearHover);
-    return () => {
-      window.removeEventListener('scroll', clearHover, true);
-      window.removeEventListener('resize', clearHover);
-    };
-  }, [hoveredTop15]);
-
-  useEffect(() => {
-    if (!detailModalOpen) {
-      setHoveredTop15(null);
-    }
-  }, [detailModalOpen]);
-
   const currentPresetLabel =
+    (activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '') ||
     PREDICTOR_PRESETS.find((p) => p.id === activePreset)?.label ||
     customPresets.find((cp) => cp.id === activePreset)?.label ||
     '현재 조정 비율';
@@ -184,10 +227,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   const effectiveBaseStrategy = !hasStep1PersonalPicks
     ? stripPersonalCondenser(weights, enabledMap)
     : { weights, enabledMap };
-  const personalIncluded = Boolean(
-    effectiveBaseStrategy.enabledMap.personalCondenser &&
-      (effectiveBaseStrategy.weights.personalCondenser ?? 0) > 0,
-  );
+  // the chosen strategy includes personalCondenser (before it is left out for lack of markings)
+  const personalIncluded = usesPersonalCondenser(weights, enabledMap);
 
   const normalizedPlan = normalizePurchasePlan(purchasePlan);
   const planSlips = normalizedPlan.slips;
@@ -196,6 +237,19 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     1,
     allDraws.length - Math.min(60, Math.max(20, Math.floor(allDraws.length * 0.25))),
   );
+
+  // Snapshot of the settings that produced the shown result. Taken after the render that shows it,
+  // so settings applied together with a result (optimizer apply) are already in the props.
+  useEffect(() => {
+    if (!result) {
+      setResultSnapshot(null);
+      return;
+    }
+    setResultSnapshot(
+      captureStrategySnapshot({ weights, enabledMap, activePreset, purchasePlan: normalizedPlan }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
 
   const resolveEffectiveSlips = (targetSlips = normalizedPlan.slips) =>
     !hasStep1PersonalPicks
@@ -231,6 +285,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     enabledMap?: PredictorEnabledMap;
     slips?: typeof normalizedPlan.slips;
     notice?: string | null;
+    /** Run on draws up to this round (validation range of an optimizer result). */
+    endRound?: number;
   }) => {
     const myRunId = runIdRef.current + 1;
     runIdRef.current = myRunId;
@@ -244,11 +300,14 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
       const effectiveEnabled = override?.enabledMap ?? effectiveBaseStrategy.enabledMap;
       const effectiveSlips = resolveEffectiveSlips(override?.slips ?? normalizedPlan.slips);
 
+      const endRound = override?.endRound;
+      const runDraws =
+        endRound && endRound < latestRound ? allDraws.filter((d) => d.round <= endRound) : allDraws;
       const res = await runWalkForwardBacktestAsync(
         {
-          allDraws,
+          allDraws: runDraws,
           testRoundCount: targetRounds,
-          gamesPerRound: isTuningMode ? gamesPerRound : planSummary.totalGames,
+          gamesPerRound: planSummary.totalGames,
           includeBonus,
           periodPreset,
           weights: { ...effectiveWeights },
@@ -257,8 +316,15 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           filter: { ...filterConfig },
           personalInput,
           manualPickHistory,
-          purchasePlan: isTuningMode ? undefined : { slips: effectiveSlips },
+          // always the real purchase plan: slips, groups, fixed/excluded numbers and arrangement
+          purchasePlan: {
+            slips: effectiveSlips,
+            ...(normalizedPlan.arrangement ? { arrangement: normalizedPlan.arrangement } : {}),
+          },
           customPresets,
+          computeNullStats: true,
+          // a ratio override (e.g. applying a search result) is a fixed ratio, never adaptive
+          adaptive: !override?.weights && activePreset === ADAPTIVE_PRESET_ID,
         },
         (done, total) => {
           if (runIdRef.current === myRunId) {
@@ -277,148 +343,75 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     }
   };
 
-  const totalWinningCount = result
-    ? result.rankCounts.rank1 +
-      result.rankCounts.rank2 +
-      result.rankCounts.rank3 +
-      result.rankCounts.rank4 +
-      result.rankCounts.rank5
-    : 0;
+  const describeValidationRange = (endRound: number, rounds: number) =>
+    endRound >= latestRound
+      ? `최근 ${rounds}회차(${Math.max(1, endRound - rounds + 1)}~${endRound}회)`
+      : `${Math.max(1, endRound - rounds + 1)}~${endRound}회`;
+
+  const resultRange = resultRangeOf(result);
+  const totalWinningCount = result ? countWins(result) : 0;
+  const topPct = result ? toTopPct(result) : null;
+
+  const slipLabels = new Set(planSlips.map((s) => s.presetId ?? 'current'));
+  const comparisonName = `${slipLabels.size > 1 ? '용지별 전략' : currentPresetLabel} · ${describeArrangement(
+    normalizedPlan.arrangement,
+  )}`;
+
+  const addToComparison = () => {
+    if (!result || !resultRange || !resultSnapshot) return;
+    const strategyName =
+      new Set(resultSnapshot.slipStrategies.map((s) => s.presetId ?? 'current')).size > 1
+        ? '용지별 전략'
+        : (resultSnapshot.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '') ||
+          PREDICTOR_PRESETS.find((p) => p.id === resultSnapshot.activePreset)?.label ||
+          customPresets.find((cp) => cp.id === resultSnapshot.activePreset)?.label ||
+          '현재 조정 비율';
+    const item: ComparisonItem = {
+      id: `cmp-${Date.now()}`,
+      name: `${strategyName} · ${describeArrangement(resultSnapshot.arrangement)}`,
+      rangeStart: resultRange.start,
+      rangeEnd: resultRange.end,
+      testedRounds: result.testedRounds,
+      hitRounds: result.hitRounds,
+      totalWins: countWins(result),
+      topPct: toTopPct(result),
+      snapshot: resultSnapshot,
+    };
+    setComparison((prev) => [item, ...prev].slice(0, MAX_COMPARISON_ITEMS));
+  };
 
   return (
-    <div className="stack-md">
+    <>
+      <SlipSettingsCard
+        isPremium={isPremium}
+        planSlips={planSlips}
+        planSummary={planSummary}
+        weights={weights}
+        enabledMap={enabledMap}
+        currentPresetLabel={currentPresetLabel}
+        customPresets={customPresets}
+        resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
+        hasStep1PersonalPicks={hasStep1PersonalPicks}
+        onSelectSlipStrategy={onSelectSlipStrategy}
+        onOpenSlipCustomModal={onOpenSlipCustomModal}
+        onOpenSlipNumberModal={onOpenSlipNumberModal}
+        onToggleSlipAllowDuplicate={onToggleSlipAllowDuplicate}
+        onOpenComboOptimizer={() => setOptimizerOpen(true)}
+        comboOptimizerDisabled={running}
+      />
+
       <div className="card">
         <div className="card-header bt-card-header">
           <div>
-            <h2 className={isTuningMode ? 'card-title' : 'step-hero-title'}>
-              <FlaskConical size={isTuningMode ? 16 : 20} color="#38bdf8" style={{ flexShrink: 0 }} />
-              {isTuningMode ? '알고리즘 성능 테스트' : '4단계: 전략 적용 및 검증'}
+            <h2 className="step-hero-title">
+              <FlaskConical size={20} color="#38bdf8" style={{ flexShrink: 0 }} />
+              검증
             </h2>
-            <p className={isTuningMode ? 'card-subtitle' : 'step-hero-desc'}>
-              {isTuningMode
-                ? '현재 조정한 알고리즘 비율로 과거 회차 당첨률과 금액을 테스트합니다.'
-                : '용지별 전략과 고정수·제외수를 지정해 실제 구매 계획 성과를 검증합니다.'}
+            <p className="step-hero-desc">
+              지금의 구매 계획(용지·그룹·고정수·제외수·번호 배치)으로 과거 회차를 모의실험합니다.
             </p>
           </div>
         </div>
-
-        {!isTuningMode && (
-          <div className="bt-slip-config-section">
-            <div className="bt-slip-config-head">
-              <div>
-                <strong style={{ fontSize: 13, color: '#e2e8f0' }}>
-                  용지별 전략 · 고정수 · 제외수 설정
-                </strong>
-                <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
-                  총 {planSummary.slipCount}장 · {planSummary.totalGames}게임 (
-                  {planSummary.totalBudget.toLocaleString()}원)
-                </span>
-              </div>
-            </div>
-
-            <div className="plan-slips-grid">
-              {planSlips.map((slip, sIdx) => {
-                const hasExplicitPreset = Boolean(slip.presetId && slip.presetId !== 'current');
-                const effectivePresetId = hasExplicitPreset
-                  ? (slip.presetId as string)
-                  : resolvedDefaultSlipPresetId;
-                const effectiveCustomWeights = hasExplicitPreset
-                  ? slip.customWeights
-                  : (slip.customWeights ?? weights);
-                const effectiveCustomEnabled = hasExplicitPreset
-                  ? slip.customEnabled
-                  : (slip.customEnabled ?? enabledMap);
-                const fixedCnt = slip.fixedNumbers?.length ?? 0;
-                const excludedCnt = slip.excludedNumbers?.length ?? 0;
-
-                return (
-                  <div key={slip.id} className="plan-slip bt-plan-slip-compact">
-                    <div className="plan-slip-header">
-                      <div className="row-wrap" style={{ gap: 8 }}>
-                        <span className="plan-slip-num">{sIdx + 1}</span>
-                        <div>
-                          <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
-                            로또 6/45 · {sIdx + 1}번째 용지
-                          </div>
-                          <div style={{ fontSize: 11, opacity: 0.92 }}>
-                            구매 {slip.rows.length}게임 · {(slip.rows.length * 1000).toLocaleString()}
-                            원
-                          </div>
-                        </div>
-                      </div>
-                      <span className="bt-slip-group-pill">
-                        {formatSlipGroupsSummary(slip.rows)}
-                      </span>
-                    </div>
-
-                    <div className="plan-slip-strategy">
-                      <span className="plan-slip-strategy-label">적용 전략</span>
-                      <StrategyDropdown
-                        value={effectivePresetId}
-                        onChange={(nextId) => onSelectSlipStrategy(sIdx, nextId)}
-                        onOpenCustom={() => onOpenSlipCustomModal(sIdx)}
-                        currentWeights={weights}
-                        currentEnabled={enabledMap}
-                        currentPresetLabel={currentPresetLabel}
-                        customPresets={customPresets}
-                        slipCustomWeights={effectiveCustomWeights}
-                        slipCustomEnabled={effectiveCustomEnabled}
-                        includeCurrentOption={false}
-                        hasPersonalMarkings={hasStep1PersonalPicks}
-                        ariaLabel={`${sIdx + 1}번째 용지 적용 전략`}
-                        variant="paper"
-                      />
-                    </div>
-
-                    <div className="plan-slip-numbers-bar bt-slip-numbers-compact">
-                      <button
-                        type="button"
-                        className={`plan-slip-num-pill ${fixedCnt > 0 ? 'has-fixed' : ''}`}
-                        onClick={() => onOpenSlipNumberModal(sIdx, 'fixed')}
-                        title="이 용지에 무조건 포함할 고정수 설정"
-                      >
-                        <Pin size={12} style={{ flexShrink: 0 }} />
-                        <span>고정수 {fixedCnt > 0 ? slip.fixedNumbers!.join(',') : '없음'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`plan-slip-num-pill ${excludedCnt > 0 ? 'has-excluded' : ''}`}
-                        onClick={() => onOpenSlipNumberModal(sIdx, 'excluded')}
-                        title="이 용지에서 완전히 제외할 번호 설정"
-                      >
-                        <Ban size={12} style={{ flexShrink: 0 }} />
-                        <span>
-                          제외수 {excludedCnt > 0 ? slip.excludedNumbers!.join(',') : '없음'}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="dup-switch-row paper">
-                      <span className="dup-switch-label">다른 세트와 같은 번호 허용</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={Boolean(slip.allowSameNumbersWithOtherSets)}
-                        aria-label={`${sIdx + 1}번째 용지 다른 세트와 같은 번호 허용`}
-                        className={`dup-switch-btn ${slip.allowSameNumbersWithOtherSets ? 'on' : 'off'}`}
-                        onClick={() =>
-                          onToggleSlipAllowDuplicate(sIdx, !slip.allowSameNumbersWithOtherSets)
-                        }
-                      >
-                        <span className="dup-switch-track">
-                          <span className="dup-switch-thumb" />
-                        </span>
-                        <span className="dup-switch-state">
-                          {slip.allowSameNumbersWithOtherSets ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
         <div className="bt-run-toolbar">
           <div className="row-wrap" style={{ gap: 10 }}>
@@ -463,95 +456,34 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               )}
             </label>
 
-            {isTuningMode ? (
-              <label className="row-wrap" style={{ fontSize: 12 }}>
-                <span>회차당 게임:</span>
-                <select
-                  className="input-field"
-                  value={gamesPerRound}
-                  onChange={(e) => setGamesPerRound(Number(e.target.value))}
-                >
-                  <option value={5}>5게임</option>
-                  <option value={10}>10게임</option>
-                  <option value={15}>15게임</option>
-                  <option value={20}>20게임</option>
-                  <option value={25}>25게임</option>
-                  <option value={30}>30게임</option>
-                  <option value={35}>35게임</option>
-                  <option value={40}>40게임</option>
-                  <option value={45}>45게임</option>
-                  <option value={50}>50게임</option>
-                </select>
-              </label>
-            ) : (
-              <span className="tag tag-blue" style={{ fontSize: 12 }}>
-                구매 계획 기준 · 회차당 {planSummary.totalGames}게임 ({planSummary.slipCount}장)
-              </span>
-            )}
+            <span className="tag tag-blue" style={{ fontSize: 12 }}>
+              구매 계획 기준 · 회차당 {planSummary.totalGames}게임 ({planSummary.slipCount}장) ·{' '}
+              {describeArrangement(normalizedPlan.arrangement)}
+            </span>
           </div>
 
-          <div className="row-wrap" style={{ gap: 8 }}>
-            {isPremium &&
-              (isTuningMode ? (
-                <button
-                  type="button"
-                  className="btn btn-premium"
-                  disabled={running}
-                  onClick={() => setRatioOptimizerOpen(true)}
-                  title="5% 단위 최적 알고리즘 비율을 백테스트로 탐색합니다 (프리미엄)"
-                >
-                  <Crown size={14} color="#fbbf24" />
-                  AI 최적 비율 찾기
-                  <span className="premium-pill">PRO</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-premium"
-                  disabled={running}
-                  onClick={() => setOptimizerOpen(true)}
-                  title="용지별 최적의 프리셋 조합을 백테스트로 탐색합니다 (프리미엄)"
-                >
-                  <Crown size={14} color="#fbbf24" />
-                  AI 최적 조합 찾기
-                  <span className="premium-pill">PRO</span>
-                </button>
-              ))}
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={running}
-              onClick={() => void handleRun()}
-            >
-              {running ? (
-                <>
-                  <Loader2 size={14} className="spin-icon" /> 계산 중...
-                  {progress && progress.total > 0 ? ` (${progress.done}/${progress.total}회)` : ''}
-                </>
-              ) : (
-                <>
-                  <Play size={14} /> 백테스트 실행
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={running}
+            onClick={() => void handleRun()}
+          >
+            {running ? (
+              <>
+                <Loader2 size={14} className="spin-icon" /> 계산 중...
+                {progress && progress.total > 0 ? ` (${progress.done}/${progress.total}회)` : ''}
+              </>
+            ) : (
+              <>
+                <Play size={14} /> 백테스트 실행
+              </>
+            )}
+          </button>
         </div>
 
         {personalIncluded && !hasStep1PersonalPicks && (
-          <div
-            style={{
-              marginBottom: 12,
-              padding: '8px 12px',
-              borderRadius: 8,
-              background: 'rgba(245, 158, 11, 0.08)',
-              border: '1px solid rgba(245, 158, 11, 0.25)',
-              fontSize: 11.5,
-              color: '#fde68a',
-              lineHeight: 1.5,
-            }}
-          >
-            ※ 번호 뽑기 1단계에서 마킹한 불운 역전 번호가 없어, 백테스트 시 회차별 랜덤 마킹 번호를
-            기준으로 모의실험을 진행합니다.
+          <div className="bt-personal-notice">
+            ※ 마킹한 번호가 없어 불운 역전 알고리즘을 빼고 모의실험합니다.
           </div>
         )}
 
@@ -562,21 +494,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         )}
 
         {running && (
-          <div
-            style={{
-              marginBottom: 14,
-              padding: '12px 14px',
-              borderRadius: 10,
-              background: 'rgba(59, 130, 246, 0.1)',
-              border: '1px solid rgba(59, 130, 246, 0.35)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              fontSize: 12,
-              color: '#bfdbfe',
-            }}
-          >
+          <div className="bt-progress-box">
             <div className="row-wrap" style={{ gap: 8 }}>
               <Loader2 size={15} className="spin-icon" />
               <strong>
@@ -588,22 +506,10 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               </strong>
             </div>
             {progress && progress.total > 0 && (
-              <div
-                style={{
-                  width: 140,
-                  height: 7,
-                  borderRadius: 999,
-                  background: 'rgba(15, 23, 42, 0.7)',
-                  overflow: 'hidden',
-                }}
-              >
+              <div className="bt-progress-track">
                 <div
-                  style={{
-                    width: `${Math.round((progress.done / progress.total) * 100)}%`,
-                    height: '100%',
-                    background: 'linear-gradient(90deg, #3b82f6, #22d3ee)',
-                    transition: 'width 0.12s ease',
-                  }}
+                  className="bt-progress-fill"
+                  style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
                 />
               </div>
             )}
@@ -616,11 +522,46 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           </div>
         ) : (
           <div className="stack-md">
+            {resultRange && (
+              <div className="row-wrap bt-range-bar" style={{ gap: 8, fontSize: 12 }}>
+                <span className="tag tag-blue">
+                  검증 구간 {resultRange.start}~{resultRange.end}회
+                </span>
+                {resultRange.end < latestRound && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={running}
+                    onClick={() => void handleRun({ testRounds: result.testedRounds })}
+                  >
+                    최신 회차 기준으로 다시 실행
+                  </button>
+                )}
+              </div>
+            )}
             <div className="bt-summary-box">
               <div className="bt-summary-main">
                 <div>
-                  <div className="kpi-label">당첨 등수 횟수 (총 {result.totalGames}게임)</div>
-                  <div className="bt-summary-total">{totalWinningCount}회 당첨</div>
+                  <div className="kpi-label">당첨 회차 (5등 이상 1게임 이상)</div>
+                  <div className="bt-summary-total">
+                    {result.hitRounds} / {result.testedRounds}회
+                  </div>
+                  {result.nullStats && (
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                      무작위 추첨 기준 기대 {result.nullStats.expectedHitRounds.toFixed(1)}회
+                      {topPct !== null ? ` · 상위 ${topPct}%` : ''}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="kpi-label">당첨 횟수 (총 {result.totalGames}게임)</div>
+                  <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4 }}>
+                    {totalWinningCount}회{' '}
+                    <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                      무작위 기대 {result.expectedWinsRandom.toFixed(1)}회
+                    </span>
+                  </div>
                 </div>
 
                 <div>
@@ -638,260 +579,123 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 </div>
 
                 <div className="bt-rank-chips">
-                  <span className="bt-rank-chip">
-                    <span className="muted">1등</span>
-                    <strong>{result.rankCounts.rank1}</strong>
-                  </span>
-                  <span className="bt-rank-chip">
-                    <span className="muted">2등</span>
-                    <strong>{result.rankCounts.rank2}</strong>
-                  </span>
-                  <span className="bt-rank-chip">
-                    <span className="muted">3등</span>
-                    <strong>{result.rankCounts.rank3}</strong>
-                  </span>
-                  <span className="bt-rank-chip">
-                    <span className="muted">4등</span>
-                    <strong>{result.rankCounts.rank4}</strong>
-                  </span>
-                  <span className="bt-rank-chip">
-                    <span className="muted">5등</span>
-                    <strong>{result.rankCounts.rank5}</strong>
-                  </span>
+                  {(
+                    [
+                      ['1등', result.rankCounts.rank1],
+                      ['2등', result.rankCounts.rank2],
+                      ['3등', result.rankCounts.rank3],
+                      ['4등', result.rankCounts.rank4],
+                      ['5등', result.rankCounts.rank5],
+                    ] as const
+                  ).map(([label, count]) => (
+                    <span key={label} className="bt-rank-chip">
+                      <span className="muted">{label}</span>
+                      <strong>{count}</strong>
+                    </span>
+                  ))}
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setDetailModalOpen(true)}
-              >
-                <BarChart3 size={15} /> 자세히 보기
-              </button>
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!resultSnapshot || comparison.length >= MAX_COMPARISON_ITEMS}
+                  title={
+                    comparison.length >= MAX_COMPARISON_ITEMS
+                      ? `비교 목록은 최대 ${MAX_COMPARISON_ITEMS}개입니다. 항목을 지운 뒤 담으세요.`
+                      : `${comparisonName} 결과를 비교 목록에 담습니다.`
+                  }
+                  onClick={addToComparison}
+                >
+                  <ListPlus size={15} /> 비교에 담기
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setDetailModalOpen(true)}
+                >
+                  <BarChart3 size={15} /> 자세히 보기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {comparison.length > 0 && (
+          <div className="bt-compare">
+            <div className="bt-compare-head">
+              <strong>비교 목록</strong>
+              <span className="muted">
+                {comparison.length}/{MAX_COMPARISON_ITEMS} · 새로고침하면 사라집니다
+              </span>
+            </div>
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>설정</th>
+                    <th>구간</th>
+                    <th>당첨 회차</th>
+                    <th>당첨 횟수</th>
+                    <th>무작위 대비</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {comparison.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.name}</td>
+                      <td>
+                        {item.rangeStart}~{item.rangeEnd}회
+                      </td>
+                      <td>
+                        <strong>{item.hitRounds}</strong>
+                        <span className="muted"> / {item.testedRounds}</span>
+                      </td>
+                      <td>{item.totalWins}회</td>
+                      <td>{item.topPct !== null ? `상위 ${item.topPct}%` : '—'}</td>
+                      <td>
+                        <div className="row-wrap" style={{ gap: 4, justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onRestoreSettings(item.snapshot)}
+                            title="가중치·활성 여부·프리셋·번호 배치·용지별 전략을 이 결과를 낸 설정으로 되돌립니다."
+                          >
+                            <Undo2 size={13} /> 이 설정 적용
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-label={`${item.name} 비교 항목 삭제`}
+                            onClick={() =>
+                              setComparison((prev) => prev.filter((c) => c.id !== item.id))
+                            }
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
       </div>
 
-      {detailModalOpen && result && (
-        <div
-          className="strategy-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="과거 회차 모의실험 상세 결과"
-          onClick={() => setDetailModalOpen(false)}
-        >
-          <div
-            className="strategy-modal-card"
-            style={{ width: 'min(920px, 100%)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="strategy-modal-header">
-              <div>
-                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
-                  과거 회차 모의실험 상세 결과
-                </h3>
-                <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>
-                  전체 지표 및 회차별 적중 내역 (후보 15개 수치에 마우스를 올리면 후보 번호를
-                  확인할 수 있습니다)
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setDetailModalOpen(false)}
-                aria-label="상세 결과 팝업 닫기"
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            <div className="strategy-modal-body">
-              <div className="grid-4">
-                <div className="kpi-card">
-                  <div className="kpi-label">총 구매 / 당첨 금액</div>
-                  <div className="kpi-value" style={{ fontSize: 15, color: '#34d399' }}>
-                    {result.totalPrize.toLocaleString()}원
-                  </div>
-                  <div className="kpi-note">
-                    구매 {result.totalCost.toLocaleString()}원 · 회수율 {result.roiPct.toFixed(1)}%
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">게임당 평균 적중</div>
-                  <div className="kpi-value" style={{ color: '#38bdf8' }}>
-                    {result.avgMatchesPerGame.toFixed(3)}개
-                  </div>
-                  <div className="kpi-note">
-                    완전 무작위(0.80개) 대비 {result.liftPct >= 0 ? '+' : ''}
-                    {result.liftPct.toFixed(1)}%
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">추천 후보 15개 중 실제 포함</div>
-                  <div className="kpi-value">{result.avgTop15PoolHits.toFixed(2)}개</div>
-                  <div className="kpi-note">무작위 기대치 2.00개 (6 × 15/45)</div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">당첨 등수 (총 {result.totalGames}게임)</div>
-                  <div className="kpi-value" style={{ color: '#34d399' }}>
-                    {totalWinningCount}회
-                  </div>
-                  <div className="kpi-note">
-                    1·2등 {result.rankCounts.rank1}/{result.rankCounts.rank2} · 3·4·5등{' '}
-                    {result.rankCounts.rank3}/{result.rankCounts.rank4}/{result.rankCounts.rank5}
-                  </div>
-                </div>
-              </div>
-
-              <div
-                className="data-table-wrap"
-                style={{ maxHeight: 400, overflowY: 'auto' }}
-                onScroll={() => setHoveredTop15(null)}
-              >
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>회차</th>
-                      <th>실제 당첨 번호</th>
-                      <th>후보 15개 포함</th>
-                      <th>최고 적중 성적</th>
-                      <th>최고 적중 조합 미리보기</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.details.map((row) => {
-                      const actualSet = new Set(row.actualNumbers);
-                      const bestIdx = row.bestLineIndex ?? 0;
-                      const bestLine = row.generatedLines[bestIdx] ?? row.generatedLines[0] ?? [];
-                      const showPopover = (el: HTMLElement) => {
-                        const rect = el.getBoundingClientRect();
-                        const popWidth = 324;
-                        const popHeight = 178;
-                        const left = Math.min(
-                          Math.max(12, rect.left - 80),
-                          window.innerWidth - popWidth - 12,
-                        );
-                        const top =
-                          rect.bottom + 8 + popHeight > window.innerHeight
-                            ? Math.max(12, rect.top - popHeight - 8)
-                            : rect.bottom + 8;
-                        setHoveredTop15({ row, top, left });
-                      };
-                      return (
-                        <tr key={row.round}>
-                          <td>
-                            <strong>{row.round}회</strong>
-                            <div className="muted" style={{ fontSize: 11 }}>
-                              {row.date}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="balls-row">
-                              {row.actualNumbers.map((n) => (
-                                <LottoBall key={n} num={n} size="sm" />
-                              ))}
-                            </div>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="bt-top15-trigger"
-                              onMouseEnter={(e) => showPopover(e.currentTarget)}
-                              onMouseLeave={() => setHoveredTop15(null)}
-                              onFocus={(e) => showPopover(e.currentTarget)}
-                              onBlur={() => setHoveredTop15(null)}
-                            >
-                              {row.top15PoolHits} / 6
-                            </button>
-                          </td>
-                          <td>
-                            <span
-                              className={`tag ${row.bestMatches >= 3 ? 'tag-emerald' : 'tag-blue'}`}
-                            >
-                              {row.bestRankLabel}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="balls-row" style={{ gap: 6 }}>
-                              {row.generatedLines.length > 1 && (
-                                <span
-                                  className="muted"
-                                  style={{ fontSize: 11, fontWeight: 700, minWidth: 24 }}
-                                >
-                                  #{bestIdx + 1}
-                                </span>
-                              )}
-                              {bestLine.map((n) => {
-                                const isHit = actualSet.has(n);
-                                const isBonus = n === row.actualBonus;
-                                return (
-                                  <LottoBall
-                                    key={n}
-                                    num={n}
-                                    size="sm"
-                                    highlight={isHit}
-                                    bonusHighlight={isBonus}
-                                    dimmed={!isHit && !isBonus}
-                                  />
-                                );
-                              })}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="strategy-modal-footer">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setDetailModalOpen(false)}
-              >
-                닫기
-              </button>
-            </div>
-          </div>
-        </div>
+      {result && (
+        <BacktestDetailModal
+          open={detailModalOpen}
+          result={result}
+          totalWinningCount={totalWinningCount}
+          onClose={() => setDetailModalOpen(false)}
+        />
       )}
 
-      {hoveredTop15 && (
-        <div
-          className="bt-top15-popover"
-          role="tooltip"
-          style={{ top: hoveredTop15.top, left: hoveredTop15.left }}
-        >
-          <div className="bt-top15-popover-head">
-            <strong>
-              {hoveredTop15.row.round}회 추천 후보 15개 ({hoveredTop15.row.top15PoolHits} / 6개 포함)
-            </strong>
-          </div>
-          <p className="bt-top15-popover-desc">
-            알고리즘 점수 상위 15개 번호 중 실제 당첨번호가 몇 개 포함되었는지 보여줍니다.
-          </p>
-          <div className="bt-top15-popover-balls">
-            {hoveredTop15.row.top15Numbers.map((n) => {
-              const isHit = hoveredTop15.row.actualNumbers.includes(n);
-              const isBonus = n === hoveredTop15.row.actualBonus;
-              return (
-                <LottoBall
-                  key={n}
-                  num={n}
-                  size="sm"
-                  highlight={isHit}
-                  bonusHighlight={isBonus}
-                  dimmed={!isHit && !isBonus}
-                />
-              );
-            })}
-          </div>
-        </div>
-      )}
-
+      <React.Suspense fallback={null}>
       <StrategyOptimizerModal
         isOpen={optimizerOpen}
         unitName="용지"
@@ -916,6 +720,9 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             ),
           };
         })}
+        titleOverride="자동 용지별 배분"
+        subtitleOverride="과거 구간에서 성적이 가장 좋았던 용지별 전략 조합을 찾고, 다른 구간에서 다시 확인합니다. 과거 성적은 다음 추첨 결과와 무관할 수 있습니다."
+        footerNoteOverride={AUTO_SEARCH_FOOTER}
         onRunSearch={async (
           selectedPresetIds,
           selectedTestRounds,
@@ -951,7 +758,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           setLastStrategyCutoff(cutoffRound);
           return {
             status: 'completed',
-            mode: out.mode,
+            mode: out.mode === 'spread_local' ? 'beam_local' : out.mode,
+            ...(out.mode === 'spread_local' ? { modeLabel: '분산 배치 기준 용지별 순차 개선' } : {}),
             evaluatedCount: out.evaluatedCount,
             totalPermutations: out.totalPermutations,
             avgBaseHits: out.avgBaseHits,
@@ -965,6 +773,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               baseHits: r.baseHits,
               avgBaseHits: r.avgBaseHits,
               rankSummaryPills: [
+                hitRoundsPill(r.backtestResult),
                 { label: '1등', count: r.backtestResult.rankCounts.rank1, highlight: r.backtestResult.rankCounts.rank1 > 0 },
                 { label: '2등', count: r.backtestResult.rankCounts.rank2, highlight: r.backtestResult.rankCounts.rank2 > 0 },
                 { label: '3등', count: r.backtestResult.rankCounts.rank3, highlight: r.backtestResult.rankCounts.rank3 > 0 },
@@ -984,6 +793,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           for (let idx = 0; idx < items.length; idx += 1) {
             const item = items[idx];
             const candPlan: PurchasePlan = {
+              ...(normalizedPlan.arrangement ? { arrangement: normalizedPlan.arrangement } : {}),
               slips: resolveEffectiveSlips(
                 normalizedPlan.slips.map((slip, sIdx) => ({
                   ...slip,
@@ -1007,38 +817,49 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               manualPickHistory,
               purchasePlan: candPlan,
               customPresets,
+              computeNullStats: true,
             });
             if (btRes) {
-              validatedStrategyCacheRef.current.set(`${idx}:${validationRounds}`, btRes);
+              validatedStrategyCacheRef.current.set(
+                `${idx}:${validationRounds}:${valEndRound ?? latestRound}`,
+                btRes,
+              );
               summaries.push({
                 testedRounds: btRes.testedRounds,
                 totalCost: btRes.totalCost,
                 totalPrize: btRes.totalPrize,
                 roiPct: btRes.roiPct,
                 rankSummaryPills: [
+                  hitRoundsPill(btRes),
                   { label: '1등', count: btRes.rankCounts.rank1, highlight: btRes.rankCounts.rank1 > 0 },
                   { label: '2등', count: btRes.rankCounts.rank2, highlight: btRes.rankCounts.rank2 > 0 },
                   { label: '3등', count: btRes.rankCounts.rank3, highlight: btRes.rankCounts.rank3 > 0 },
                   { label: '4등', count: btRes.rankCounts.rank4 },
                   { label: '5등', count: btRes.rankCounts.rank5 },
                 ],
-                extraSummary: `평균 일치 ${btRes.avgMatchesPerGame.toFixed(2)}개 · 후보15 평균 ${btRes.avgTop15PoolHits.toFixed(2)}개`,
+                extraSummary: [nullStatsSummary(btRes), `평균 일치 ${btRes.avgMatchesPerGame.toFixed(2)}개`]
+                  .filter(Boolean)
+                  .join(' · '),
               });
             }
           }
           return summaries;
         }}
-        onApplyCombo={(rankIdx, presetIds, validatedRounds) => {
+        onApplyCombo={(rankIdx, presetIds, validatedRounds, valEndRound) => {
           onApplyOptimizedStrategies(presetIds);
           const matched = lastOptimizedResults[rankIdx];
           if (validatedRounds && validatedRounds > 0) {
             setTestRounds(validatedRounds);
             setCustomRoundsMode(!LOTTO_TEST_ROUND_OPTIONS.some((o) => o.value === validatedRounds));
-            const cached = validatedStrategyCacheRef.current.get(`${rankIdx}:${validatedRounds}`);
+            const valEnd = valEndRound && valEndRound < latestRound ? valEndRound : latestRound;
+            const cached = validatedStrategyCacheRef.current.get(
+              `${rankIdx}:${validatedRounds}:${valEnd}`,
+            );
+            const rangeText = describeValidationRange(valEnd, validatedRounds);
             const notice =
               lastStrategyCutoff > 0 && lastStrategyCutoff < latestRound
-                ? `${lastStrategyCutoff}회차까지 학습해 찾은 최적 조합을 적용하고, 최근 ${validatedRounds}회차 검증 결과를 반영했습니다.`
-                : `선택한 최적 조합을 적용하고 최근 ${validatedRounds}회차 검증 결과를 반영했습니다.`;
+                ? `${lastStrategyCutoff}회차까지 학습해 찾은 최적 조합을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
+                : `선택한 최적 조합을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
             if (cached) {
               setResult(cached);
               setHoldoutNotice(notice);
@@ -1053,6 +874,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 testRounds: validatedRounds,
                 slips: nextSlips,
                 notice,
+                endRound: valEnd,
               });
             }
           } else if (lastStrategyCutoff > 0 && lastStrategyCutoff < latestRound) {
@@ -1081,9 +903,19 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           label: p.shortName,
           isPersonal: p.id === 'personalCondenser',
         }))}
-        defaultTestRounds={testRounds}
+        defaultTestRounds={50}
+        defaultValidationRounds={30}
+        defaultSelectedIds={RATIO_SEARCH_DEFAULT_IDS}
         testRoundOptions={LOTTO_TEST_ROUND_OPTIONS}
-        defaultGamesPerRound={gamesPerRound}
+        defaultGamesPerRound={planSummary.totalGames}
+        titleOverride="자동 전략 찾기"
+        subtitleOverride="과거 구간에서 성적이 가장 좋았던 알고리즘 비율을 찾고, 다른 구간에서 다시 확인합니다. 과거 성적은 다음 추첨 결과와 무관할 수 있습니다."
+        footerNoteOverride={AUTO_SEARCH_FOOTER}
+        planSummaryNote={`용지 ${planSlips.length}장 · ${planSummary.totalGames}게임 · ${describeArrangement(
+          normalizedPlan.arrangement,
+        )} — 모든 용지가 찾은 비율을 쓴다고 보고 계산합니다.`}
+        applyNote="적용하면 기본 전략 비율이 바뀌고, 모든 용지의 전략이 '현재 전략'으로 돌아갑니다."
+        showNoValidationNote
         onRunSearch={async (
           selectedAlgorithmIds,
           searchConfig,
@@ -1098,7 +930,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             {
               allDraws: scopedDraws,
               testRoundCount: searchConfig.testRounds,
-              gamesPerRound: searchConfig.gamesPerRound,
+              gamesPerRound: planSummary.totalGames,
               includeBonus,
               periodPreset,
               params: { ...params },
@@ -1106,6 +938,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               personalInput,
               manualPickHistory,
               selectedPredictorIds: selectedAlgorithmIds as PredictorId[],
+              purchasePlan: normalizedPlan,
             },
             onProg,
             shouldAbort,
@@ -1135,6 +968,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               totalPrize: r.backtestResult.totalPrize,
               roiPct: r.backtestResult.roiPct,
               rankSummaryPills: [
+                hitRoundsPill(r.backtestResult),
                 {
                   label: '1등',
                   count: r.backtestResult.rankCounts.rank1,
@@ -1164,10 +998,12 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           const summaries: OptimizerValidationSummary[] = [];
           for (let idx = 0; idx < items.length; idx += 1) {
             const item = items[idx];
+            void searchCfg;
+            // the plan as it will be after applying: every slip on the found ratio
             const btRes = await runWalkForwardBacktestAsync({
               allDraws: targetDraws,
               testRoundCount: validationRounds,
-              gamesPerRound: searchCfg.gamesPerRound,
+              gamesPerRound: planSummary.totalGames,
               includeBonus,
               periodPreset,
               weights: item.weights as PredictorWeights,
@@ -1176,40 +1012,54 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               filter: { ...filterConfig },
               personalInput,
               manualPickHistory,
+              purchasePlan: resetSlipStrategies(normalizedPlan),
               customPresets: [],
+              computeNullStats: true,
             });
             if (btRes) {
-              validatedRatioCacheRef.current.set(`${idx}:${validationRounds}`, btRes);
+              validatedRatioCacheRef.current.set(
+                `${idx}:${validationRounds}:${valEndRound ?? latestRound}`,
+                btRes,
+              );
               summaries.push({
                 testedRounds: btRes.testedRounds,
                 totalCost: btRes.totalCost,
                 totalPrize: btRes.totalPrize,
                 roiPct: btRes.roiPct,
                 rankSummaryPills: [
+                  hitRoundsPill(btRes),
                   { label: '1등', count: btRes.rankCounts.rank1, highlight: btRes.rankCounts.rank1 > 0 },
                   { label: '2등', count: btRes.rankCounts.rank2, highlight: btRes.rankCounts.rank2 > 0 },
                   { label: '3등', count: btRes.rankCounts.rank3, highlight: btRes.rankCounts.rank3 > 0 },
                   { label: '4등', count: btRes.rankCounts.rank4 },
                   { label: '5등', count: btRes.rankCounts.rank5 },
                 ],
-                extraSummary: `평균 일치 ${btRes.avgMatchesPerGame.toFixed(2)}개 · 후보15 평균 ${btRes.avgTop15PoolHits.toFixed(2)}개`,
+                extraSummary: [nullStatsSummary(btRes), `평균 일치 ${btRes.avgMatchesPerGame.toFixed(2)}개`]
+                  .filter(Boolean)
+                  .join(' · '),
               });
             }
           }
           return summaries;
         }}
-        onApplyRatio={(rankIdx, presetLabel, validatedRounds) => {
+        onApplyRatio={(rankIdx, presetLabel, validatedRounds, valEndRound) => {
           const matched = lastRatioResults[rankIdx];
           if (!matched) return;
-          onApplyTunedWeights(matched.weights, matched.enabledMap, presetLabel);
+          onApplyTunedWeights(matched.weights, matched.enabledMap, presetLabel, {
+            resetSlipStrategies: true,
+          });
           if (validatedRounds && validatedRounds > 0) {
             setTestRounds(validatedRounds);
             setCustomRoundsMode(!LOTTO_TEST_ROUND_OPTIONS.some((o) => o.value === validatedRounds));
-            const cached = validatedRatioCacheRef.current.get(`${rankIdx}:${validatedRounds}`);
+            const valEnd = valEndRound && valEndRound < latestRound ? valEndRound : latestRound;
+            const cached = validatedRatioCacheRef.current.get(
+              `${rankIdx}:${validatedRounds}:${valEnd}`,
+            );
+            const rangeText = describeValidationRange(valEnd, validatedRounds);
             const notice =
               lastRatioCutoff > 0 && lastRatioCutoff < latestRound
-                ? `${lastRatioCutoff}회차까지 학습해 찾은 최적 비율을 적용하고, 최근 ${validatedRounds}회차 검증 결과를 반영했습니다.`
-                : `선택한 최적 비율을 적용하고 최근 ${validatedRounds}회차 검증 결과를 반영했습니다.`;
+                ? `${lastRatioCutoff}회차까지 학습해 찾은 최적 비율을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
+                : `선택한 최적 비율을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
             if (cached) {
               setResult(cached);
               setHoldoutNotice(notice);
@@ -1218,7 +1068,9 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 testRounds: validatedRounds,
                 weights: matched.weights,
                 enabledMap: matched.enabledMap,
+                slips: resetSlipStrategies(normalizedPlan).slips,
                 notice,
+                endRound: valEnd,
               });
             }
           } else if (lastRatioCutoff > 0 && lastRatioCutoff < latestRound) {
@@ -1233,8 +1085,9 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             setResult(matched.backtestResult);
           }
         }}
-        onClose={() => setRatioOptimizerOpen(false)}
+        onClose={onCloseRatioOptimizer}
       />
-    </div>
+      </React.Suspense>
+    </>
   );
 };

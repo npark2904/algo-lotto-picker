@@ -13,6 +13,8 @@ import { hurstSpectralPredictor } from './hurstSpectral';
 import { markovSynergyPredictor } from './markovSynergy';
 import { meanReversionPredictor } from './meanReversion';
 import { personalCondenserPredictor } from './personalCondenser';
+import { analogSegmentPredictor } from './analogSegment';
+import { windowRulePredictor } from './windowRule';
 
 /**
  * Plugin-style predictor registry.
@@ -24,6 +26,8 @@ export const PREDICTOR_LIST: LottoPredictor[] = [
   emaMomentumPredictor,
   markovSynergyPredictor,
   hurstSpectralPredictor,
+  windowRulePredictor,
+  analogSegmentPredictor,
   personalCondenserPredictor,
 ];
 
@@ -33,6 +37,8 @@ export const PREDICTOR_MAP: Record<PredictorId, LottoPredictor> = {
   emaMomentum: emaMomentumPredictor,
   markovSynergy: markovSynergyPredictor,
   hurstSpectral: hurstSpectralPredictor,
+  windowRule: windowRulePredictor,
+  analogSegment: analogSegmentPredictor,
   personalCondenser: personalCondenserPredictor,
 };
 
@@ -57,6 +63,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 0,
       markovSynergy: 0,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -65,6 +73,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: false,
       markovSynergy: false,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -79,6 +89,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 0,
       markovSynergy: 0,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -87,6 +99,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: false,
       markovSynergy: false,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -101,6 +115,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 100,
       markovSynergy: 0,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -109,6 +125,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: false,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -123,6 +141,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 0,
       markovSynergy: 100,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -131,6 +151,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: false,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -145,6 +167,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 0,
       markovSynergy: 0,
       hurstSpectral: 100,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -153,6 +177,60 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: false,
       markovSynergy: false,
       hurstSpectral: true,
+      windowRule: false,
+      analogSegment: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-windowRule',
+    label: '구간 규칙 학습 단독',
+    description: '설정한 기간에서 학습한 출현 규칙 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      hurstSpectral: 0,
+      windowRule: 100,
+      analogSegment: 0,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      hurstSpectral: false,
+      windowRule: true,
+      analogSegment: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-analogSegment',
+    label: '유사 구간 탐색 단독',
+    description: '지금과 닮은 과거 구간 직후의 출현 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 100,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      hurstSpectral: false,
+      windowRule: false,
+      analogSegment: true,
       personalCondenser: false,
     },
   },
@@ -167,6 +245,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 0,
       markovSynergy: 0,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 100,
     },
     enabled: {
@@ -175,6 +255,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: false,
       markovSynergy: false,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: true,
     },
   },
@@ -189,6 +271,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 15,
       markovSynergy: 15,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 10,
     },
     enabled: {
@@ -197,6 +281,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: true,
     },
   },
@@ -211,6 +297,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 5,
       markovSynergy: 10,
       hurstSpectral: 50,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -219,6 +307,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: true,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -232,6 +322,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 5,
       markovSynergy: 10,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -240,6 +332,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
@@ -253,6 +347,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 10,
       markovSynergy: 10,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 25,
     },
     enabled: {
@@ -261,6 +357,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: true,
     },
   },
@@ -274,6 +372,8 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: 35,
       markovSynergy: 15,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -282,10 +382,36 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     },
   },
 ];
+
+/**
+ * Saved weights from before an algorithm existed lack its key: fill every missing (or invalid)
+ * weight with 0 so sliders, ratios and the engine all read a number.
+ */
+export function completePredictorWeights(
+  weights: Partial<Record<string, unknown>> | null | undefined,
+): PredictorWeights {
+  const out = {} as PredictorWeights;
+  for (const p of PREDICTOR_LIST) {
+    const v = Number(weights?.[p.id]);
+    out[p.id] = Number.isFinite(v) ? v : 0;
+  }
+  return out;
+}
+
+/** Same as completePredictorWeights for on/off maps: a missing key means off. */
+export function completeEnabledMap(
+  enabled: Partial<Record<string, unknown>> | null | undefined,
+): PredictorEnabledMap {
+  const out = {} as PredictorEnabledMap;
+  for (const p of PREDICTOR_LIST) out[p.id] = enabled?.[p.id] === true;
+  return out;
+}
 
 export function evaluateCompositeFromResults(
   results: Partial<Record<PredictorId, PredictorResult>>,

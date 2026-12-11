@@ -59,6 +59,8 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   emaMomentum: 15,
   markovSynergy: 15,
   hurstSpectral: 0,
+  windowRule: 0,
+  analogSegment: 0,
   personalCondenser: 10,
 };
 
@@ -68,6 +70,8 @@ const ALL_ENABLED: PredictorEnabledMap = {
   emaMomentum: true,
   markovSynergy: true,
   hurstSpectral: false,
+  windowRule: false,
+  analogSegment: false,
   personalCondenser: true,
 };
 
@@ -442,12 +446,12 @@ describe('LottoPGC analytics and algorithms', () => {
 
     const evalConv = evaluateComposite(
       ctx,
-      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, hurstSpectral: 0, personalCondenser: 0 },
+      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, hurstSpectral: 0, windowRule: 0, analogSegment: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
     const evalHot = evaluateComposite(
       ctx,
-      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, hurstSpectral: 0, personalCondenser: 0 },
+      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, hurstSpectral: 0, windowRule: 0, analogSegment: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
 
@@ -806,6 +810,8 @@ describe('LottoPGC analytics and algorithms', () => {
             emaMomentum: 0,
             markovSynergy: 0,
             hurstSpectral: 0,
+            windowRule: 0,
+            analogSegment: 0,
             personalCondenser: 0,
           },
           customEnabled: {
@@ -814,6 +820,8 @@ describe('LottoPGC analytics and algorithms', () => {
             emaMomentum: false,
             markovSynergy: false,
             hurstSpectral: false,
+            windowRule: false,
+            analogSegment: false,
             personalCondenser: false,
           },
           customParams: {
@@ -904,6 +912,8 @@ describe('LottoPGC analytics and algorithms', () => {
       emaMomentum: 40,
       markovSynergy: 35,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 35,
     };
     const partialEnabled: PredictorEnabledMap = {
@@ -912,6 +922,8 @@ describe('LottoPGC analytics and algorithms', () => {
       emaMomentum: true,
       markovSynergy: true,
       hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
       personalCondenser: false,
     };
 
@@ -993,7 +1005,7 @@ describe('LottoPGC analytics and algorithms', () => {
     expect(progressUpdates[progressUpdates.length - 1]).toBe(20);
   });
 
-  it('tracks exact bestLineIndex matching bestMatches/bestRankLabel and applies Step 1 or fallback random personal picks', () => {
+  it('tracks exact bestLineIndex matching bestMatches/bestRankLabel and applies Step 1 picks (no picks → personalCondenser left out)', () => {
     const personalOnly = PREDICTOR_PRESETS.find((p) => p.id === 'only-personalCondenser')!;
     const params = {
       tolerancePct: 2.5,
@@ -1002,7 +1014,7 @@ describe('LottoPGC analytics and algorithms', () => {
       markovBlend: 0.7,
     };
 
-    const randomFallbackRes = runWalkForwardBacktest({
+    const noMarkingRes = runWalkForwardBacktest({
       allDraws: draws.slice(0, 120),
       testRoundCount: 15,
       gamesPerRound: 5,
@@ -1013,7 +1025,7 @@ describe('LottoPGC analytics and algorithms', () => {
       filter: DEFAULT_COMBINATION_FILTER,
     });
 
-    for (const detail of randomFallbackRes.details) {
+    for (const detail of noMarkingRes.details) {
       const bestLine = detail.generatedLines[detail.bestLineIndex];
       expect(bestLine).toBeDefined();
       const actualSet = new Set(detail.actualNumbers);
@@ -1049,7 +1061,7 @@ describe('LottoPGC analytics and algorithms', () => {
     });
 
     expect(step1Res.details.length).toBe(15);
-    expect(step1Res.details).not.toEqual(randomFallbackRes.details);
+    expect(step1Res.details).not.toEqual(noMarkingRes.details);
     for (const detail of step1Res.details) {
       const bestLine = detail.generatedLines[detail.bestLineIndex];
       expect(bestLine).toBeDefined();
@@ -1306,6 +1318,8 @@ describe('LottoPGC analytics and algorithms', () => {
             emaMomentum: 0,
             markovSynergy: 0,
             hurstSpectral: 75,
+            windowRule: 0,
+            analogSegment: 0,
             personalCondenser: 0,
           },
           customEnabled: {
@@ -1314,6 +1328,8 @@ describe('LottoPGC analytics and algorithms', () => {
             emaMomentum: false,
             markovSynergy: false,
             hurstSpectral: true,
+            windowRule: false,
+            analogSegment: false,
             personalCondenser: false,
           },
         },

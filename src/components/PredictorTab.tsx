@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Plus,
   Shield,
+  Shuffle,
   Sliders,
   Sparkles,
   Target,
@@ -23,9 +24,9 @@ import {
   isPresetDisabledWithoutPersonal,
   PREDICTOR_LIST,
   PREDICTOR_PRESETS,
-  stripPersonalCondenser,
-  usesPersonalCondenser,
 } from '../algorithms/registry';
+import type { AutoSetupCandidate } from '../analytics/autoSetup';
+import { AutoSetupModal } from './AutoSetupModal';
 import type { EntropyPayload } from '../services/dataClient';
 import type {
   AlgorithmParams,
@@ -45,6 +46,7 @@ import type {
   PurchasePlan,
   SlipGroupKey,
   SlipPlan,
+  TunedApplyOptions,
 } from '../types/lotto';
 import {
   extractUniqueNumbersFromGames,
@@ -55,7 +57,9 @@ import {
 } from '../utils/personalInput';
 import {
   canonicalizeSlipRows,
+  countDistinctGames,
   createSlipPlan,
+  ensureArrangement,
   formatSlipGroupsSummary,
   getNextGroupKey,
   getSlipGroupStats,
@@ -67,26 +71,27 @@ import {
 } from '../utils/purchasePlan';
 import { useBackOverlay } from '../utils/backNavigation';
 import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
-import { computeStrategyRatios } from '../utils/strategyRatio';
+import { ArrangementCard, type ArrangementMetric } from './ArrangementCard';
+import { AutoArrangementPanel } from './AutoArrangementPanel';
+import { ProActionButton } from './ProActionButton';
+import type { AdaptiveStrategyControls } from '../hooks/useAdaptiveStrategy';
+import type { AutoArrangementControls } from '../hooks/useAutoArrangement';
+import { ADAPTIVE_PRESET_ID } from '../analytics/adaptiveWeights';
 import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
 import { NumericInput } from './NumericInput';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
+import { StrategyScoreCard } from './StrategyScoreCard';
+import type { StrategySnapshot } from '../utils/strategySnapshot';
 import {
-  StrategyAdvancedPanel,
   StrategyEditorModal,
   type StrategyDraftConfig,
 } from './StrategyEditorModal';
 
-export type PredictStep = 1 | 2 | 3 | 4 | 5;
+/** Candidate id of "the current ratio" in the one-click setup. */
+const AUTO_SETUP_CURRENT_ID = '__current__';
 
-const PREDICT_PERIOD_OPTIONS: { id: Exclude<PeriodPreset, 'custom'>; label: string }[] = [
-  { id: '3m', label: '최근 3개월' },
-  { id: '6m', label: '최근 6개월' },
-  { id: '1y', label: '최근 1년' },
-  { id: '3y', label: '최근 3년' },
-  { id: 'all', label: '전체' },
-];
+export type PredictStep = 1 | 2 | 3 | 4;
 
 interface PredictorTabProps {
   step: PredictStep;
@@ -123,12 +128,22 @@ interface PredictorTabProps {
     weights: PredictorWeights,
     enabledMap: PredictorEnabledMap,
     presetLabel?: string,
+    options?: TunedApplyOptions,
   ) => void;
   onChangeParams: (next: AlgorithmParams) => void;
   onChangePersonalInput: (next: PersonalCondenserInput) => void;
   onChangePurchasePlan: (next: PurchasePlan) => void;
   onChangeFilterConfig: (next: CombinationFilterConfig) => void;
   onSaveTickets: (onSaved?: (savedCount: number) => void) => void;
+  /** Round-hit probability of the current final games (computed in App, debounced). */
+  arrangementMetric: ArrangementMetric | null;
+  /** PRO "자동 배치 맞춤" (fit and options). */
+  autoArrangement: AutoArrangementControls;
+  adaptiveStrategy: AdaptiveStrategyControls;
+  /** Step 4: rebuild the spread arrangement with another seed. */
+  onReshuffle: () => void;
+  /** Comparison list: restore the settings behind a stored result. */
+  onRestoreSettings: (snapshot: StrategySnapshot) => void;
 }
 
 type PickPaintMode = 'A' | 'B';
@@ -166,16 +181,20 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   onChangePurchasePlan,
   onChangeFilterConfig,
   onSaveTickets,
+  arrangementMetric,
+  autoArrangement,
+  adaptiveStrategy,
+  onReshuffle,
+  onRestoreSettings,
 }) => {
   const [paintMode, setPaintMode] = useState<PickPaintMode>('A');
   const [draftNumbers, setDraftNumbers] = useState<number[]>([]);
   const [draftAutoNumbers, setDraftAutoNumbers] = useState<number[]>([]);
   const [selectedNum, setSelectedNum] = useState<number>(evaluation.topNumbers[0] || 1);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showScoreBoard, setShowScoreBoard] = useState(false);
-  const [newPresetName, setNewPresetName] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [step1Toast, setStep1Toast] = useState<string | null>(null);
+  const [ratioOptimizerOpen, setRatioOptimizerOpen] = useState(false);
+  const [autoSetupOpen, setAutoSetupOpen] = useState(false);
   const [step2Notice, setStep2Notice] = useState<string | null>(null);
   const [customModalSlipIdx, setCustomModalSlipIdx] = useState<number | null>(null);
   const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
@@ -200,16 +219,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const personalFreq = getPersonalNumberFrequencies(normalizedPersonal);
   const hasPersonalMarkings =
     personalFreq.uniqueA.length > 0 || personalFreq.uniqueB.length > 0;
-  const effectiveTuningStrategy = !hasPersonalMarkings
-    ? stripPersonalCondenser(weights, enabledMap)
-    : { weights, enabledMap };
-
-  const singlePresets = PREDICTOR_PRESETS.filter((p) => p.category === 'single');
-  const comboPresets = PREDICTOR_PRESETS.filter((p) => p.category !== 'single');
-  const step2RatioInfo = computeStrategyRatios(
-    effectiveTuningStrategy.weights,
-    effectiveTuningStrategy.enabledMap,
-  );
   const activePresetObj =
     PREDICTOR_PRESETS.find((p) => p.id === activePreset) ||
     customPresets.find((cp) => cp.id === activePreset);
@@ -227,15 +236,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const flashStep2Notice = (msg: string) => {
     setStep2Notice(msg);
     setTimeout(() => setStep2Notice(null), 2600);
-  };
-
-  const handleSaveNewPreset = () => {
-    const trimmed = newPresetName.trim();
-    if (!trimmed) return;
-    onAddCustomPreset(trimmed);
-    setNewPresetName('');
-    setStep1Toast(`'${trimmed}' 사용자 정의 프리셋이 저장되었습니다.`);
-    setTimeout(() => setStep1Toast(null), 2800);
   };
 
   const flashToast = (msg: string) => {
@@ -377,11 +377,27 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   };
 
   const normalizedPlan = normalizePurchasePlan(purchasePlan);
+  const currentArrangement = normalizedPlan.arrangement ?? ensureArrangement(normalizedPlan).arrangement!;
+
+  /** One-click setup candidates: built-in presets usable now, the user's presets, the current ratio. */
+  const buildAutoSetupCandidates = (): AutoSetupCandidate[] => [
+    ...PREDICTOR_PRESETS.filter(
+      (p) => !isPresetDisabledWithoutPersonal(p.id, p.weights, p.enabled, hasPersonalMarkings),
+    ).map((p) => ({
+      id: p.id,
+      label: getPresetDisplayLabel(p.id, p.label, hasPersonalMarkings),
+      weights: p.weights,
+      enabled: p.enabled,
+    })),
+    ...customPresets.map((p) => ({ id: p.id, label: p.label, weights: p.weights, enabled: p.enabled })),
+    { id: AUTO_SETUP_CURRENT_ID, label: '현재 비율', weights, enabled: enabledMap },
+  ];
+  const isSpreadArrangement = normalizedPlan.arrangement?.mode === 'spread';
   const planSlips = normalizedPlan.slips;
   const planSummary = summarizePurchasePlan(normalizedPlan);
 
   const commitSlips = (nextSlips: SlipPlan[]) => {
-    onChangePurchasePlan({ slips: nextSlips });
+    onChangePurchasePlan({ ...normalizedPlan, slips: nextSlips });
   };
 
   const addSlip = () => {
@@ -570,7 +586,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   };
 
   const goToFinalStep = () => {
-    onChangeStep(5);
+    onChangeStep(4);
   };
 
   const maxComposite = Math.max(...Object.values(evaluation.compositeScores), 1);
@@ -601,23 +617,15 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           className={`wizard-step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}
           onClick={() => onChangeStep(3)}
         >
-          3단계 · 전략 · 알고리즘 튜닝
+          3단계 · 전략 · 검증
         </button>
         <ChevronRight size={14} className="muted" />
         <button
           type="button"
-          className={`wizard-step-chip ${step === 4 ? 'active' : step > 4 ? 'done' : ''}`}
+          className={`wizard-step-chip ${step === 4 ? 'active' : ''}`}
           onClick={() => onChangeStep(4)}
         >
-          4단계 · 전략 적용/검증
-        </button>
-        <ChevronRight size={14} className="muted" />
-        <button
-          type="button"
-          className={`wizard-step-chip ${step === 5 ? 'active' : ''}`}
-          onClick={() => onChangeStep(5)}
-        >
-          5단계 · 최종 추천 번호
+          4단계 · 최종 추천 번호
         </button>
       </div>
 
@@ -834,317 +842,122 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 3: Strategy & Algorithm Tuning + Unapplied Backtest */}
+      {/* STEP 3: Strategy & validation (score strategy → arrangement → per-slip settings → validation) */}
       {step === 3 && (
         <div className="step2-stack">
-          <div className="card">
+          <div className="card step-hero-card">
             <div className="card-header">
               <div>
                 <h2 className="step-hero-title">
-                  <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 알고리즘 튜닝
+                  <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 검증
                 </h2>
                 <p className="step-hero-desc">
-                  알고리즘이 참고할 데이터 기간과 비율을 조정하고, 아래 테스트로 검증한 뒤 프리셋으로 저장하세요.
+                  점수 전략과 번호 배치를 정하고, 지금의 구매 계획으로 과거 회차를 모의실험해 확인하세요.
+                  자동 설정은 배치 맞춤 → 전략 비교 → 검증을 한 번에 실행합니다.
                 </p>
               </div>
-            </div>
-
-          <div className="stack-sm" style={{ marginBottom: 12 }}>
-            <div className="row-wrap" style={{ gap: 6 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 118 }}>
-                알고리즘 참고 기간:
-              </span>
-              {PREDICT_PERIOD_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`btn btn-sm ${predictPeriodPreset === opt.id ? 'btn-primary' : ''}`}
-                  onClick={() => onChangePredictPeriodPreset(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="row-wrap" style={{ gap: 6 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
-                단일 알고리즘:
-              </span>
-              {singlePresets.map((preset) => {
-                const disabledByPersonal =
-                  !hasPersonalMarkings && usesPersonalCondenser(preset.weights, preset.enabled);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={disabledByPersonal}
-                    className={`btn btn-sm ${
-                      !disabledByPersonal && activePreset === preset.id ? 'btn-primary' : ''
-                    }`}
-                    title={
-                      disabledByPersonal
-                        ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
-                        : preset.description
-                    }
-                    onClick={() => onSelectPreset(preset.id)}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="row-wrap" style={{ gap: 6 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 700, minWidth: 96 }}>
-                복합 추천:
-              </span>
-              {comboPresets.map((preset) => {
-                const disabledByPersonal = isPresetDisabledWithoutPersonal(
-                  preset.id,
-                  preset.weights,
-                  preset.enabled,
-                  hasPersonalMarkings,
-                );
-                const displayLabel = getPresetDisplayLabel(
-                  preset.id,
-                  preset.label,
-                  hasPersonalMarkings,
-                );
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={disabledByPersonal}
-                    className={`btn btn-sm ${
-                      !disabledByPersonal && activePreset === preset.id ? 'btn-primary' : ''
-                    }`}
-                    title={
-                      disabledByPersonal
-                        ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
-                        : !hasPersonalMarkings && preset.id === 'balanced'
-                          ? '1단계 마킹이 없어 불운 역전을 제외하고 적용됩니다'
-                          : preset.description
-                    }
-                    onClick={() => onSelectPreset(preset.id)}
-                  >
-                    {displayLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {customPresets.length > 0 && (
-            <div className="row-wrap" style={{ marginBottom: 12 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>
-                내 저장 프리셋:
-              </span>
-              {customPresets.map((cp) => {
-                const disabledByPersonal =
-                  !hasPersonalMarkings && usesPersonalCondenser(cp.weights, cp.enabled);
-                return (
-                  <div
-                    key={cp.id}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      borderRadius: 9,
-                      opacity: disabledByPersonal ? 0.5 : 1,
-                      border:
-                        !disabledByPersonal && activePreset === cp.id
-                          ? '1px solid rgba(52, 211, 153, 0.55)'
-                          : '1px solid var(--border-subtle)',
-                      background:
-                        !disabledByPersonal && activePreset === cp.id
-                          ? 'rgba(16, 185, 129, 0.16)'
-                          : 'var(--bg-surface-2)',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      disabled={disabledByPersonal}
-                      className="btn btn-sm"
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color:
-                          !disabledByPersonal && activePreset === cp.id
-                            ? '#6ee7b7'
-                            : 'var(--text-primary)',
-                      }}
-                      title={
-                        disabledByPersonal
-                          ? '1단계에서 불운 역전 번호를 마킹해야 사용할 수 있습니다'
-                          : undefined
-                      }
-                      onClick={() => onSelectPreset(cp.id)}
-                    >
-                      {cp.label}
-                    </button>
-                    <button
-                      type="button"
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--text-muted)',
-                        cursor: 'pointer',
-                        padding: '4px 7px 4px 2px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                      }}
-                      title={`${cp.label} 삭제`}
-                      onClick={() => onDeleteCustomPreset(cp.id)}
-                      aria-label={`${cp.label} 삭제`}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {step1Toast && (
-            <div
-              style={{
-                marginBottom: 12,
-                padding: '8px 12px',
-                borderRadius: 8,
-                background: 'rgba(16, 185, 129, 0.14)',
-                border: '1px solid rgba(16, 185, 129, 0.35)',
-                color: '#6ee7b7',
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-            >
-              {step1Toast}
-            </div>
-          )}
-
-          <div className="grid-2">
-            {PREDICTOR_LIST.map((pred) => {
-              const lockedByStep1 = pred.id === 'personalCondenser' && !hasPersonalMarkings;
-              const isOn = !lockedByStep1 && Boolean(effectiveTuningStrategy.enabledMap[pred.id]);
-              const weight = lockedByStep1 ? 0 : (effectiveTuningStrategy.weights[pred.id] ?? 0);
-              const eff = step2RatioInfo.items.find((i) => i.id === pred.id)?.effectivePct ?? 0;
-              return (
-                <div
-                  key={pred.id}
-                  className={`algo-row ${lockedByStep1 ? 'algo-row-disabled' : ''}`}
-                  style={{ marginBottom: 0 }}
-                >
-                  <div className="algo-row-top">
-                    <label
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 7,
-                        cursor: lockedByStep1 ? 'not-allowed' : 'pointer',
-                        fontWeight: 700,
-                        fontSize: 13,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={lockedByStep1}
-                        checked={isOn}
-                        onChange={() => {
-                          if (!lockedByStep1) onTogglePredictor(pred.id);
-                        }}
-                      />
-                      {pred.shortName}
-                    </label>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 700,
-                        color: lockedByStep1 ? '#fbbf24' : '#93c5fd',
-                      }}
-                    >
-                      {lockedByStep1
-                        ? '1단계 미마킹 · 비활성화'
-                        : !isOn
-                          ? 'OFF'
-                          : step2RatioInfo.rawSum !== 100 && weight > 0
-                            ? `${weight}% (실제 ${eff}%)`
-                            : `${weight}%`}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                    {pred.description}
-                  </div>
-                  <div className="algo-slider-wrap">
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={5}
-                      disabled={!isOn || lockedByStep1}
-                      value={weight}
-                      onChange={(e) => {
-                        if (!lockedByStep1) onChangeWeight(pred.id, Number(e.target.value));
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            className="row-wrap"
-            style={{
-              marginTop: 14,
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: 'var(--bg-surface-2)',
-              border: '1px solid var(--border-subtle)',
-              justifyContent: 'space-between',
-            }}
-          >
-            <span style={{ fontSize: 12, fontWeight: 600 }}>
-              현재 조정한 알고리즘 ON/OFF 및 비율을 나만의 프리셋으로 저장:
-            </span>
-            <div className="row-wrap">
-              <input
-                type="text"
-                className="input-field"
-                style={{ width: 200, padding: '5px 10px', fontSize: 12 }}
-                placeholder="프리셋 이름 (예: 내 수렴 50% 전략)"
-                value={newPresetName}
-                onChange={(e) => setNewPresetName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSaveNewPreset();
-                  }
-                }}
+              <ProActionButton
+                label="원클릭 자동 설정"
+                isPremium={isPremium}
+                onClick={() => setAutoSetupOpen(true)}
+                manualHint="아래 점수 전략·번호 배치 카드와 검증 카드"
+                title="과거 구간에서 성적이 좋았던 배치와 전략을 찾아 넣습니다"
               />
-              <button
-                type="button"
-                className="btn btn-sm btn-emerald"
-                disabled={!newPresetName.trim()}
-                onClick={handleSaveNewPreset}
-              >
-                <Plus size={14} /> 사용자 프리셋 추가
-              </button>
             </div>
           </div>
 
-          <div style={{ marginTop: 12 }}>
-            <StrategyAdvancedPanel
+          {isPremium && autoSetupOpen && (
+            <AutoSetupModal
+              isOpen={autoSetupOpen}
+              allDraws={allDraws}
+              includeBonus={includeBonus}
+              periodPreset={predictPeriodPreset}
               params={params}
-              onChangeParams={onChangeParams}
               filterConfig={filterConfig}
-              onChangeFilterConfig={onChangeFilterConfig}
-              convergedWindow={convergedWindow}
-              isOpen={showAdvanced}
-              onToggle={() => setShowAdvanced((v) => !v)}
+              personalInput={personalInput}
+              manualPickHistory={manualPickHistory}
+              customPresets={customPresets}
+              purchasePlan={normalizedPlan}
+              candidates={buildAutoSetupCandidates()}
+              computeArrangement={() => autoArrangement.compute(0.9)}
+              onApply={(outcome, showFinal) => {
+                const chosen = outcome.setup.chosen;
+                onApplyTunedWeights(chosen.weights, chosen.enabled, undefined, {
+                  resetSlipStrategies: true,
+                  arrangement: {
+                    mode: 'spread',
+                    poolSize: outcome.arrangement.poolSize,
+                    auto: currentArrangement.auto ?? false,
+                  },
+                  // the current ratio is applied as a fixed ratio: adaptive mode ends here
+                  activePreset:
+                    chosen.id === AUTO_SETUP_CURRENT_ID
+                      ? activePreset === ADAPTIVE_PRESET_ID
+                        ? 'custom'
+                        : activePreset
+                      : chosen.id,
+                });
+                setAutoSetupOpen(false);
+                if (showFinal) onChangeStep(4);
+              }}
+              onClose={() => setAutoSetupOpen(false)}
             />
-          </div>
-          </div>
+          )}
+
+          <StrategyScoreCard
+            isPremium={isPremium}
+            predictPeriodPreset={predictPeriodPreset}
+            onChangePredictPeriodPreset={onChangePredictPeriodPreset}
+            hasPersonalMarkings={hasPersonalMarkings}
+            weights={weights}
+            enabledMap={enabledMap}
+            activePreset={activePreset}
+            customPresets={customPresets}
+            params={params}
+            filterConfig={filterConfig}
+            convergedWindow={convergedWindow}
+            onSelectPreset={onSelectPreset}
+            onAddCustomPreset={(label) => onAddCustomPreset(label)}
+            onDeleteCustomPreset={onDeleteCustomPreset}
+            onChangeWeight={onChangeWeight}
+            onTogglePredictor={onTogglePredictor}
+            onChangeParams={onChangeParams}
+            onChangeFilterConfig={onChangeFilterConfig}
+            onOpenRatioOptimizer={() => setRatioOptimizerOpen(true)}
+            allDraws={allDraws}
+            includeBonus={includeBonus}
+            adaptive={adaptiveStrategy}
+          />
+
+          <ArrangementCard
+            arrangement={currentArrangement}
+            distinctGames={countDistinctGames(normalizedPlan)}
+            metric={arrangementMetric}
+            onChange={(next) => onChangePurchasePlan({ ...normalizedPlan, arrangement: next })}
+            headerAction={
+              <ProActionButton
+                label="자동 배치 맞춤"
+                isPremium={isPremium}
+                disabled={currentArrangement.mode !== 'spread' || autoArrangement.running}
+                disabledHint={currentArrangement.mode !== 'spread' ? '분산 배치에서 쓸 수 있습니다' : undefined}
+                onClick={autoArrangement.run}
+                manualHint="풀 크기 슬라이더(아래 확률을 보며)"
+                title="게임 수·고정수·제외수·필터를 반영해 풀 크기를 계산해 넣습니다"
+              />
+            }
+          >
+            {isPremium && (
+              <AutoArrangementPanel
+                controls={autoArrangement}
+                arrangement={currentArrangement}
+                onChangeAuto={(auto) =>
+                  onChangePurchasePlan({ ...normalizedPlan, arrangement: { ...currentArrangement, auto } })
+                }
+              />
+            )}
+          </ArrangementCard>
 
           <BacktestTab
-            mode="tuning"
             isPremium={isPremium}
             allDraws={allDraws}
             includeBonus={includeBonus}
@@ -1167,70 +980,17 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             }
             onApplyOptimizedStrategies={applyOptimizedStrategies}
             onApplyTunedWeights={onApplyTunedWeights}
+            ratioOptimizerOpen={ratioOptimizerOpen}
+            onCloseRatioOptimizer={() => setRatioOptimizerOpen(false)}
+            onRestoreSettings={onRestoreSettings}
           />
 
           <div className="wizard-footer">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => onChangeStep(2)}
-            >
+            <button type="button" className="btn" onClick={() => onChangeStep(2)}>
               <ArrowLeft size={16} /> 이전 (2단계)
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(4)}
-            >
+            <button type="button" className="btn btn-primary" onClick={goToFinalStep}>
               다음 (4단계) <ArrowRight size={16} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 4: Strategy Application & Validation */}
-      {step === 4 && (
-        <div className="step2-stack">
-          <BacktestTab
-            mode="apply"
-            isPremium={isPremium}
-            allDraws={allDraws}
-            includeBonus={includeBonus}
-            periodPreset={predictPeriodPreset}
-            weights={weights}
-            enabledMap={enabledMap}
-            activePreset={activePreset}
-            customPresets={customPresets}
-            params={params}
-            filterConfig={filterConfig}
-            personalInput={personalInput}
-            manualPickHistory={manualPickHistory}
-            purchasePlan={purchasePlan}
-            resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
-            onSelectSlipStrategy={handleSelectSlipStrategy}
-            onOpenSlipCustomModal={openSlipCustomModal}
-            onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
-            onToggleSlipAllowDuplicate={(slipIdx, allow) =>
-              updateSlip(slipIdx, { allowSameNumbersWithOtherSets: allow })
-            }
-            onApplyOptimizedStrategies={applyOptimizedStrategies}
-            onApplyTunedWeights={onApplyTunedWeights}
-          />
-
-          <div className="wizard-footer">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => onChangeStep(3)}
-            >
-              <ArrowLeft size={16} /> 이전 (3단계)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={goToFinalStep}
-            >
-              다음 (5단계) <ArrowRight size={16} />
             </button>
           </div>
         </div>
@@ -1755,20 +1515,34 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 5: Final Recommended Tickets */}
-      {step === 5 && (
+      {/* STEP 4: Final Recommended Tickets */}
+      {step === 4 && (
         <div className="stack-md">
           <div className="card">
             <div className="card-header">
               <div>
                 <h2 className="step-hero-title">
-                  <Sparkles size={20} color="#22d3ee" /> 5단계: {nextRound}회차 최종 추천 번호
-                  <span className="tag tag-emerald">최고점 순위 조합</span>
+                  <Sparkles size={20} color="#22d3ee" /> 4단계: {nextRound}회차 최종 추천 번호
+                  <span className="tag tag-emerald">
+                    {isSpreadArrangement
+                      ? `분산 배치 · 상위 ${normalizedPlan.arrangement?.poolSize}개`
+                      : '최고점 순위 조합'}
+                  </span>
                 </h2>
                 <p className="step-hero-desc">
-                  4단계에서 지정한 용지별 전략 기준으로 계산된 최종 추천 번호입니다.
+                  3단계에서 정한 전략·번호 배치·용지별 설정으로 계산된 최종 추천 번호입니다.
                 </p>
               </div>
+              {isSpreadArrangement && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onReshuffle}
+                  title="같은 설정으로 번호 배치를 다시 섞어 다른 조합을 보여 줍니다."
+                >
+                  <Shuffle size={14} /> 다시 섞기
+                </button>
+              )}
             </div>
 
             {toastMsg && (
@@ -1921,9 +1695,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <button
                 type="button"
                 className="btn"
-                onClick={() => onChangeStep(4)}
+                onClick={() => onChangeStep(3)}
               >
-                <ArrowLeft size={16} /> 이전 (4단계)
+                <ArrowLeft size={16} /> 이전 (3단계)
               </button>
               <div className="row-wrap">
                 <button type="button" className="btn" onClick={copyAllTickets}>

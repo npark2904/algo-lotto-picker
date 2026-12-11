@@ -1,4 +1,9 @@
-import { evaluateComposite, PREDICTOR_PRESETS } from '../algorithms/registry';
+import { balancedFallback, computeAdaptiveWeights } from './adaptiveWeights';
+import {
+  evaluateComposite,
+  PREDICTOR_PRESETS,
+  stripPersonalCondenser,
+} from '../algorithms/registry';
 import { generateTickets, type SlipEvaluationInput } from '../algorithms/ticketGenerator';
 import type {
   AlgorithmParams,
@@ -19,10 +24,15 @@ import type {
 } from '../types/lotto';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
-import { normalizePurchasePlan } from '../utils/purchasePlan';
+import { getSlipGroupStats, normalizePurchasePlan } from '../utils/purchasePlan';
 import { analyzeConvergence } from './convergence';
 import { filterDrawsByPeriod } from './frequency';
 import { analyzePersonalLuck } from './personalLuck';
+import {
+  estimateRoundHitProbability,
+  poissonBinomialPercentile,
+  SINGLE_GAME_WIN_PROB,
+} from './roundHitProbability';
 
 const GROUP_ROW_KEYS: readonly SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'] as const;
 
@@ -57,6 +67,16 @@ export interface BacktestOptions {
   manualPickHistory?: ManualPickRecord[];
   purchasePlan?: PurchasePlan;
   customPresets?: CustomPreset[];
+  /**
+   * When on, estimates each round's hit probability under random draws (2,000 samples) and fills
+   * `nullHitProb` / `nullStats`. Off by default; keep it off inside optimizer loops.
+   */
+  computeNullStats?: boolean;
+  /**
+   * "매주 자동 적응": slips that follow the root strategy use weights recomputed every round from
+   * that round's history (computeAdaptiveWeights), instead of `weights` / `enabledMap`.
+   */
+  adaptive?: boolean;
 }
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
@@ -72,45 +92,25 @@ const EMPTY_PERSONAL: PersonalCondenserInput = {
   hedgeLines: 5,
 };
 
-function createSeededRand(seedInit: number): () => number {
-  let s = seedInit >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/**
+ * Marking used for the personalCondenser in a backtest round. Same rule as live generation
+ * (App: stripPersonalCondenser when there is no Step 1 marking): the current marking, or null when
+ * there is none, in which case the algorithm is left out. Manual pick history only feeds the luck
+ * statistics (records strictly before the round); a record for the tested round itself is never used,
+ * because it may have been entered after that draw.
+ */
+export function resolveRoundMarking(
+  normalizedPersonal: PersonalCondenserInput,
+): PersonalCondenserInput | null {
+  const { uniqueA, uniqueB } = getPersonalNumberFrequencies(normalizedPersonal);
+  return uniqueA.length > 0 || uniqueB.length > 0 ? { ...normalizedPersonal, enabled: true } : null;
 }
 
-export function createRoundRandomPersonalInput(
-  round: number,
-  excluded: number[],
+/** Personal input when the personalCondenser is left out: no marking, but keep Step 1 excluded numbers. */
+export function personalInputWithoutMarking(
+  normalizedPersonal: PersonalCondenserInput,
 ): PersonalCondenserInput {
-  const excludedSet = new Set(excluded);
-  const pool: number[] = [];
-  for (let n = 1; n <= 45; n += 1) {
-    if (!excludedSet.has(n)) pool.push(n);
-  }
-  const rand = createSeededRand(Math.imul(round, 2654435761) ^ 0x9e3779b9);
-  for (let i = pool.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rand() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  const picked = pool.slice(0, Math.min(6, pool.length)).sort((a, b) => a - b);
-  return {
-    ...EMPTY_PERSONAL,
-    enabled: true,
-    groupA: picked,
-    gamesA: [
-      {
-        id: `bt-rand-${round}`,
-        numbers: picked,
-        fillType: 'auto',
-        autoNumbers: picked,
-      },
-    ],
-    excluded: [...excluded],
-  };
+  return { ...EMPTY_PERSONAL, excluded: [...normalizedPersonal.excluded] };
 }
 
 function rankQuality(res: ReturnType<typeof evaluateMatchRank>): number {
@@ -136,6 +136,8 @@ interface BacktestAccumState {
   details: BacktestRoundDetail[];
   totalMatches: number;
   totalTop15Hits: number;
+  hitRounds: number;
+  nullHitProbs: number[];
 }
 
 function initBacktestContext(opts: BacktestOptions) {
@@ -161,6 +163,8 @@ function initBacktestContext(opts: BacktestOptions) {
     details: [],
     totalMatches: 0,
     totalTop15Hits: 0,
+    hitRounds: 0,
+    nullHitProbs: [],
   };
   return {
     sorted,
@@ -181,6 +185,8 @@ function resolveSlipStrategyForBacktest(
   enabled: PredictorEnabledMap;
   params: AlgorithmParams;
   filterConfig: CombinationFilterConfig;
+  /** True when the slip follows the root strategy ('current' or an unknown preset id). */
+  usesRoot: boolean;
 } {
   const customPresets = opts.customPresets ?? [];
   const slipParams = slip.customParams ?? opts.params;
@@ -193,6 +199,7 @@ function resolveSlipStrategyForBacktest(
       enabled: slip.customEnabled,
       params: slipParams,
       filterConfig: slipFilter,
+      usesRoot: false,
     };
   }
 
@@ -207,6 +214,7 @@ function resolveSlipStrategyForBacktest(
         enabled: found.enabled,
         params: slipParams,
         filterConfig: slipFilter,
+        usesRoot: false,
       };
     }
   }
@@ -217,6 +225,7 @@ function resolveSlipStrategyForBacktest(
     enabled: opts.enabledMap,
     params: slipParams,
     filterConfig: slipFilter,
+    usesRoot: true,
   };
 }
 
@@ -233,19 +242,40 @@ function stepBacktestRound(
     preset: opts.periodPreset ?? '1y',
   });
 
-  const slipConfigs = btPlan.slips.map((slip) => resolveSlipStrategyForBacktest(slip, opts));
-  const anyPersonalUsed = slipConfigs.some(
+  let slipConfigs = btPlan.slips.map((slip) => resolveSlipStrategyForBacktest(slip, opts));
+  if (opts.adaptive && slipConfigs.some((cfg) => cfg.usesRoot)) {
+    // recomputed from this round's history only (draws before the target)
+    const adaptive = computeAdaptiveWeights({
+      allDraws: history,
+      periodPreset: opts.periodPreset ?? '1y',
+      params: opts.params,
+      includeBonus: opts.includeBonus,
+      fallback: balancedFallback(),
+    });
+    slipConfigs = slipConfigs.map((cfg) =>
+      cfg.usesRoot ? { ...cfg, weights: adaptive.weights, enabled: adaptive.enabled } : cfg,
+    );
+  }
+  let anyPersonalUsed = slipConfigs.some(
     (cfg) => Boolean(cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0),
   );
 
   const normalizedPersonal = normalizePersonalInput(opts.personalInput);
-  const { uniqueA, uniqueB } = getPersonalNumberFrequencies(normalizedPersonal);
-  const hasStep1Picks = uniqueA.length > 0 || uniqueB.length > 0;
-  const roundPersonalInput = anyPersonalUsed
-    ? hasStep1Picks
-      ? { ...normalizedPersonal, enabled: true }
-      : createRoundRandomPersonalInput(target.round, normalizedPersonal.excluded)
-    : EMPTY_PERSONAL;
+  const roundMarking = anyPersonalUsed
+    ? resolveRoundMarking(normalizedPersonal)
+    : null;
+  // Step 1 excluded numbers always apply, as in live generation
+  let roundPersonalInput: PersonalCondenserInput = personalInputWithoutMarking(normalizedPersonal);
+  if (anyPersonalUsed && roundMarking) {
+    roundPersonalInput = roundMarking;
+  } else if (anyPersonalUsed) {
+    // same rule as live generation: without a marking the personalCondenser is left out
+    slipConfigs = slipConfigs.map((cfg) => {
+      const cleaned = stripPersonalCondenser(cfg.weights, cfg.enabled);
+      return { ...cfg, weights: cleaned.weights, enabled: cleaned.enabledMap };
+    });
+    anyPersonalUsed = false;
+  }
 
   const pastManualPicks = anyPersonalUsed
     ? (opts.manualPickHistory ?? []).filter((rec) => rec.targetRound < target.round)
@@ -319,11 +349,24 @@ function stepBacktestRound(
     includeBonus: opts.includeBonus,
     purchasePlan: btPlan,
     slipEvaluations,
+    arrangementSeed: target.round,
   });
 
+  // first slip's top 15 is shown; the hit count is each slip's own top 15, weighted by its distinct games
   const top15Numbers = baseEval.topNumbers.slice(0, 15).sort((a, b) => a - b);
-  const top15Set = new Set(top15Numbers);
-  const top15Hits = target.numbers.filter((n) => top15Set.has(n)).length;
+  let weightedHits = 0;
+  let weightSum = 0;
+  btPlan.slips.forEach((slip, sIdx) => {
+    const ev = slipEvaluations[sIdx]?.evaluation ?? baseEval;
+    const slipTop = new Set(ev.topNumbers.slice(0, 15));
+    const hits = target.numbers.filter((n) => slipTop.has(n)).length;
+    const w = getSlipGroupStats(slip.rows).length;
+    weightedHits += hits * w;
+    weightSum += w;
+  });
+  const top15Hits =
+    weightSum > 0 ? Number((weightedHits / weightSum).toFixed(4)) : 0;
+  const top15MultiStrategy = new Set(slipEvaluations.map((e) => e.evaluation)).size > 1;
   state.totalTop15Hits += top15Hits;
 
   let bestMatches = 0;
@@ -332,10 +375,12 @@ function stepBacktestRound(
   let bestLineIndex = 0;
   const roundCost = tickets.length * 1000;
   let roundPrize = 0;
+  let winCount = 0;
 
   tickets.forEach((t, lineIdx) => {
     const res = evaluateMatchRank(t.numbers, target.numbers, target.bonus);
     state.totalMatches += res.matchCount;
+    if (res.rank !== 0) winCount += 1;
     if (res.rank === 1) {
       state.rankCounts.rank1 += 1;
       roundPrize += target.firstPrizeAmount || 0;
@@ -366,6 +411,15 @@ function stepBacktestRound(
 
   state.totalCost += roundCost;
   state.totalPrize += roundPrize;
+  if (winCount > 0) state.hitRounds += 1;
+
+  let nullHitProb: number | undefined;
+  if (opts.computeNullStats) {
+    const distinct = new Map<string, number[]>();
+    for (const t of tickets) distinct.set(t.numbers.join(','), t.numbers);
+    nullHitProb = estimateRoundHitProbability(Array.from(distinct.values()), 2000, target.round);
+    state.nullHitProbs.push(nullHitProb);
+  }
 
   state.details.push({
     round: target.round,
@@ -377,9 +431,12 @@ function stepBacktestRound(
     bestLineIndex,
     top15PoolHits: top15Hits,
     top15Numbers,
+    ...(top15MultiStrategy ? { top15FirstSlipOnly: true } : {}),
     generatedLines: tickets.map((t) => t.numbers),
     roundCost,
     roundPrize,
+    winCount,
+    ...(nullHitProb !== undefined ? { nullHitProb } : {}),
   });
 }
 
@@ -400,6 +457,8 @@ function finalizeBacktestResult(
       randomExpectedPerGame: 0.8,
       liftPct: 0,
       avgTop15PoolHits: 0,
+      hitRounds: 0,
+      expectedWinsRandom: 0,
       rankCounts: state.rankCounts,
       details: [],
     };
@@ -410,6 +469,16 @@ function finalizeBacktestResult(
   const randomExpectedPerGame = 6 * (6 / 45); // 0.80
   const liftPct = ((avgMatchesPerGame - randomExpectedPerGame) / randomExpectedPerGame) * 100;
   const roiPct = state.totalCost > 0 ? Number(((state.totalPrize / state.totalCost) * 100).toFixed(1)) : 0;
+  const nullStats =
+    state.nullHitProbs.length > 0
+      ? (() => {
+          const { expected, percentile } = poissonBinomialPercentile(
+            state.nullHitProbs,
+            state.hitRounds,
+          );
+          return { expectedHitRounds: expected, percentile };
+        })()
+      : undefined;
 
   return {
     testedRounds,
@@ -422,6 +491,9 @@ function finalizeBacktestResult(
     randomExpectedPerGame: Number(randomExpectedPerGame.toFixed(2)),
     liftPct: Number(liftPct.toFixed(1)),
     avgTop15PoolHits: Number((state.totalTop15Hits / testedRounds).toFixed(2)),
+    hitRounds: state.hitRounds,
+    expectedWinsRandom: totalGames * SINGLE_GAME_WIN_PROB,
+    ...(nullStats ? { nullStats } : {}),
     rankCounts: state.rankCounts,
     details: [...state.details].reverse(), // most recent first
   };

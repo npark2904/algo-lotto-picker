@@ -1,146 +1,160 @@
-# LottoPGC — 프로젝트 개요 및 개발 주요 내용 핸드오프 문서
+# LottoPGC — 프로젝트 개요
 
-> 이 문서는 프로젝트를 다른 워크스페이스(예: `C:\dev\toy\PGCMomentum\lotto`)로 이전한 뒤 새 대화에서도 프로젝트의 목표, 아키텍처, 설계 결정 사항, 실행·검증 방법을 즉시 파악할 수 있도록 정리한 기준 문서입니다.
-
----
-
-## 1. 프로젝트 목표 및 핵심 컨셉
-
-1. **동행복권 로또 6/45 실데이터 수집 및 기간별 조회**
-   * 동행복권 API에서 1회차부터 최신 회차까지 전체 당첨 이력을 수집해 로컬 JSON(`data/lotto_draws.json`)에 캐싱합니다.
-   * 최근 3개월 / 6개월 / 1년 / 3년 / 전체 / 회차 직접 지정 및 **보너스 번호 포함 ON/OFF**(`6/45 = 13.33%` vs `7/45 = 15.56%`)를 전역 기준으로 전환할 수 있습니다.
-2. **평균 수렴 주기(`W*`) 및 번호별 당첨 확률 분석**
-   * 선택 기간 내 1~45번의 출현 횟수·당첨 확률·이론 평균 대비 편차(%p)·편차 지수(Z)·연속 미출현 회차를 계산합니다.
-   * 전체 과거 이력에서 관찰 윈도우 `W`(`10~300회`)를 넓혀가며 실제 평균 오차(MAD)와 이론 이항분포 기대 오차를 비교해, 편차가 허용 임계치(기본 `2.5%p`) 이내로 안정화되는 **대표 수렴 주기(`W*`)** 와 **번호별 평균 복귀 소요 회차**를 도출합니다.
-3. **확장형 5종 예측 알고리즘 & 사용자 직감 번호 집약(커버링 휠)**
-   * 5개 알고리즘을 개별 ON/OFF 및 가중치 슬라이더로 복합 적용할 수 있으며, 새 알고리즘은 `src/algorithms/registry.ts`에 등록하는 플러그인 구조로 설계했습니다.
-   * 사용자가 **1차 직감 픽 6개와 2차 후보 픽 6개에서 각각 1~2개씩만 맞히지만 여러 장에 분산되어 상위 등수로 못 모이는 패턴(징크스)** 을 역이용해, 1·2차 직감 번호를 한 줄당 예상 적중 개수(`1~2개`)만 겹침 없이 분할 배치하고 나머지 자리를 통계 상위 번호로 채워주는 전용 집약 로직을 탑재했습니다.
-4. **실제 구매 흐름에 맞춘 4단계 위자드 & 5,000원 용지별 출력**
-   * 총 구매 금액·동일번호 게임 수·세트 수를 정하면 5,000원(`A~E` 5줄) 용지 단위로 자동 배분해 주며, 용지마다 서로 다른 전략 프리셋을 지정할 수 있습니다.
-5. **단독 실행 데스크톱 창 경험 & 추후 확장 호환성**
-   * 콘솔 창 없는 더블클릭 실행기(`LottoPGC.vbs`)로 Edge/Chrome `--app` 모드 독립 창을 실행하며, 추후 **PHP 서버 배포**, **Tauri v2 `.exe` 빌드**, **Android(AOS) 모바일 앱** 전환 시 React + TypeScript 프론트엔드·알고리즘 코드를 그대로 재사용할 수 있도록 분리했습니다.
+> 이 저장소의 목표, 구조, 주요 설계 결정, 실행·검증 방법을 한 번에 파악하기 위한 기준 문서입니다.
+> 알고리즘의 원리는 [ALGORITHM_ARCHITECTURE.md](ALGORITHM_ARCHITECTURE.md), 알고리즘을 추가하는 절차는 [ALGORITHM_EXTENSION_GUIDE.md](ALGORITHM_EXTENSION_GUIDE.md)를 봅니다.
+> 마지막 갱신: 2026-12-11 (PRO 자동화 작업 Phase 1~5 반영, 작업 기록은 `doc/phase_reports/`).
 
 ---
 
-## 2. 기술 스택 및 환경 참고
+## 1. 무엇을 하는 앱인가
 
-* **프론트엔드 / 알고리즘 / 테스트:** React 18, TypeScript, Vite 6, Vitest 2, `lucide-react` (커스텀 인터랙티브 SVG 차트 직접 구현)
-* **로컬 백엔드 / 데이터 수집:** Node.js v22 ESM (`node:http`, `fetch`, `node:child_process`)
-* **단독 앱 런처:** `LottoPGC.vbs`, `start_lotto.cmd` (Windows CP949 인코딩 문제 방지를 위해 **순수 영문 ASCII**로 작성)
-* **Windows PowerShell 주의사항:** 이 환경에서는 실행 정책으로 `npm.ps1`이 차단될 수 있으므로 터미널 명령은 **`npm.cmd`**, **`npx.cmd`** 로 실행합니다.
+동행복권 로또 6/45 당첨 이력을 분석하고, 사용자가 정한 전략과 구매 계획에 맞춰 번호를 만들어 주는 웹 앱입니다. 같은 저장소에서 연금복권 720+ 앱(`src/p720/`, 빌드 대상 `720pgc`)도 함께 빌드합니다.
+
+- **분석(무료):** 기간별 출현 통계, 평균 수렴 주기(`W*`), 내 직감 적중 통계, 알고리즘 성적표.
+- **번호 만들기(무료):** 4단계 마법사(아래 4.2)에서 전략·구매 계획·번호 배치를 직접 정하고, 같은 설정으로 과거 회차에 돌려 보는 검증(백테스트)을 합니다.
+- **PRO 자동 기능:** 무료 사용자가 손으로 할 수 있는 설정을 **자동으로 찾아서 넣어 주는 것**뿐입니다. PRO만 쓰는 엔진이나 알고리즘은 없습니다. 비PRO에게는 버튼이 잠금으로 보이고, 누르면 같은 설정을 어디서 직접 할 수 있는지 안내합니다(`ProActionButton`).
+- **표현 원칙:** 화면 문구에 "정확도 향상", "당첨 보장", "회수율 상승"을 쓰지 않습니다. 자동 기능은 "과거 구간에서 성적이 좋았던 설정을 찾는다"고만 말합니다. 1~1,253회 실험에서 어떤 점수 전략도 무작위와 구별되지 않았습니다(`HANDOFF_PRO_AUTOMATION.md` 6절). 실제로 결과를 바꾸는 것은 **번호 배치 구조**(분산 배치)입니다.
 
 ---
 
-## 3. 디렉터리 및 주요 파일 구조
+## 2. 기술 스택
+
+| 영역 | 사용 기술 |
+|---|---|
+| 프론트엔드 | React 18, TypeScript(strict), Vite 6, `lucide-react`. 차트는 SVG 직접 구현 |
+| 테스트 | Vitest 2 (node 환경, `src/__tests__/*.test.ts`, 컴포넌트 테스트 없음) |
+| 무거운 계산 | Web Worker(`src/workers/optimizer.worker.ts`)에서 두 최적화기 실행 |
+| 개발용 서버 | Node 22 ESM 미들웨어(`server/*.mjs`, Vite 개발 서버에 연결). 모의 인증 포함 |
+| 운영 서버 | PHP 7.0 이상 + SQLite(`php/lotto/api`, `php/720pgc/api`). 닷홈 호스팅에 FTP로 배포 |
+| 인증 | 공용 인증 서버 `dothome-auth`와 연동(`src/services/authClient.ts`). PRO 여부는 `authUser.isPremium`으로 화면에서만 판정 |
+
+Windows PowerShell에서는 실행 정책 때문에 `npm` 대신 `npm.cmd`를 씁니다.
+
+---
+
+## 3. 디렉터리 구조 (로또 기준)
 
 ```text
-lotto/
-├── package.json
-├── tsconfig.json
-├── vite.config.ts                  # Vite 설정 + 개발 모드 공용 /api 미들웨어 통합
-├── vitest.config.ts
-├── index.html
-├── LottoPGC.vbs                    # 콘솔 숨김 단독 데스크톱 창 실행기 (ASCII)
-├── start_lotto.cmd                 # 배치 실행 스크립트 (ASCII)
-├── doc/
-│   ├── PROJECT_OVERVIEW.md         # 본 프로젝트 개요 문서
-│   └── ALGORITHM_EXTENSION_GUIDE.md # 새 알고리즘 추가 시 필수 수정 체크리스트 (로또·연금복권)
+lottoPGC/
+├── index.html, 720pgc.html          # 두 앱의 진입 HTML
+├── vite.config.ts                   # APP_TARGET(lotto | 720pgc)에 따라 base(/lotto/, /720pgc/)와 입력 결정, 개발용 /api 미들웨어 연결
+├── data/                            # 개발용 데이터(lotto_draws.json, p720_draws.json, 개발용 사용자 상태)
+├── doc/                             # 문서. phase_reports/ 에 단계별 작업 보고
+├── php/lotto/api/                   # 운영 API: index.php(action=draws|sync|entropy|user-state), lib/LottoService.php, schema.sql
+├── php/720pgc/api/                  # 연금복권 운영 API
+├── public/, public-720pgc/          # 아이콘, manifest, 서비스 워커(PWA)
 ├── scripts/
-│   └── sync-draws.mjs              # 동행복권 전체 이력 CLI 동기화 스크립트
-├── server/
-│   ├── lottoService.mjs            # 동행복권 API 수집·증분 캐싱, user_state.json 입출력
-│   ├── entropyService.mjs          # NIST Randomness Beacon v2.0 512비트 물리 난수 캐시
-│   ├── apiMiddleware.mjs           # /api/* 공용 라우터 (Vite dev & 프로덕션 공유)
-│   └── index.mjs                   # dist/ 서빙, 모니터 WorkingArea 기반 1160×820 중앙 앱 창 실행, 하트비트 자동 종료
-├── data/
-│   ├── lotto_draws.json            # 수집된 동행복권 전체 당첨 이력 (초기 동기화 기준 1,252회차)
-│   ├── user_state.json             # 저장 번호, 직감 이력, 사용자 프리셋, 구매 계획, 가중치
-│   └── .app-profile/               # 단독 앱 창 전용 경량 브라우저 프로필 (창 크기·위치 고정용)
+│   ├── verify.mjs                   # PHP 7.0 호환·Node 문법·SQLite 스키마·릴리스 빌드 검증
+│   ├── build-release.mjs            # release/lotto, release/720pgc 클린 빌드
+│   ├── deploy-ftp.mjs               # .env 설정으로 FTP 업로드(요청 시에만 실행)
+│   ├── sync-p720-draws.mjs
+│   └── research/lotto_research.ts   # 연구 실험 스크립트(분산 배치·새 알고리즘의 참조 구현)와 결과 원본
+├── server/                          # 개발용 Node 미들웨어: lottoService, p720Service, entropyService, authMockService
 └── src/
-    ├── main.tsx
-    ├── App.tsx                     # 상단 3대 메뉴(정보 확인 / 번호 뽑기 / 결과) + 좌측 사이드바 + 상태 관리
-    ├── styles/app.css              # 다크 테마, 7×7 OMR 용지 스타일, 2열 콤팩트 결과 용지 그리드
-    ├── types/lotto.ts              # 핵심 데이터·알고리즘·구매계획·사용자상태 타입
-    ├── services/dataClient.ts      # /api/* 클라이언트 (draws, sync, entropy, user-state, heartbeat)
-    ├── utils/
-    │   ├── ballColors.ts           # 동행복권 구간별 볼 색상 (1~10 노랑 ~ 41~45 초록)
-    │   ├── combinatorics.ts        # 합계·홀짝·고저·연속수·AC(분산도) 필터 및 당첨 등수 채점
-    │   └── secureRng.ts            # OS 하드웨어 CSPRNG(crypto.getRandomValues) ⊕ NIST 512bit XOR 하이브리드 난수
-    ├── analytics/
-    │   ├── frequency.ts            # 기간별 번호 출현 횟수, 확률(%), 편차(%p), Z-score, 미출현 회차
-    │   ├── convergence.ts          # 윈도우별 실제 오차(MAD) vs 이론 오차, W* 및 평균 복귀 소요 회차 산출
-    │   ├── personalLuck.ts         # 사용자 1·2차 직감 픽 이력 vs 실제 당첨번호 자동 채점·성향 통계
-    │   └── backtest.ts             # 미래 데이터 누수 없는(Strictly Causal) 워킹 포워드 백테스트
+    ├── App.tsx                      # 상단 메뉴, 사용자 상태(불러오기·저장), 번호 생성 연결
+    ├── types/lotto.ts               # 핵심 타입(PredictorId, PurchasePlan, ArrangementConfig, UserState …)
     ├── algorithms/
-    │   ├── normalize.ts            # 0~100 점수 정규화
-    │   ├── meanReversion.ts        # ① 평균 수렴 회귀 (수렴창 W* 내 결손도 + 복귀 임박도)
-    │   ├── gapHazard.ts            # ② 오래 안 나온 번호 (미출현 간격 분포 기반 출현 위험률)
-    │   ├── emaMomentum.ts          # ③ 최근 자주 나온 번호 (반감기 기반 EMA 추세)
-    │   ├── markovSynergy.ts        # ④ 직전 회차 연관 번호 (1차 마르코프 전이행렬 + 동반출현 Lift)
-    │   ├── personalCondenser.ts    # ⑤ 내 직감 번호 집중 분석
-    │   ├── registry.ts             # 플러그인 레지스트리, 기본 프리셋 4종, evaluateComposite
-    │   └── ticketGenerator.ts      # 커버링 분할, 5,000원 용지별 세트 배분, 용지별 전략 평가 적용, 조합 필터
-    ├── components/
-    │   ├── LottoBall.tsx
-    │   ├── FrequencyBarChart.tsx
-    │   ├── ConvergenceCurveChart.tsx
-    │   ├── HistoryTab.tsx          # 정보 확인 > 당첨 번호 이력
-    │   ├── ConvergenceTab.tsx      # 정보 확인 > 확률 · 수렴 주기 분석
-    │   ├── PersonalLuckTab.tsx     # 정보 확인 > 내 직감 적중 통계
-    │   ├── PredictorTab.tsx        # 번호 뽑기 4단계 위자드
-    │   ├── BacktestTab.tsx         # 결과 > 과거 모의실험 (백테스트)
-    │   └── SavedTab.tsx            # 결과 > 내 저장 번호 & 채점
-    └── __tests__/
-        └── algorithms.test.ts      # 단위 테스트 9종
+    │   ├── registry.ts              # PREDICTOR_LIST/MAP, PREDICTOR_PRESETS, evaluateComposite, 저장 상태 보정 함수
+    │   ├── meanReversion.ts, gapHazard.ts, emaMomentum.ts, markovSynergy.ts, hurstSpectral.ts
+    │   ├── windowRule.ts            # 구간 규칙 학습(기본 꺼짐)
+    │   ├── analogSegment.ts         # 유사 구간 탐색(기본 꺼짐)
+    │   ├── personalCondenser.ts     # 불운 역전(1단계 마킹 필요)
+    │   ├── historyTables.ts, learningWindow.ts, normalize.ts
+    │   ├── spreadArrangement.ts     # 분산 배치(커버리지 탐색)
+    │   └── ticketGenerator.ts       # 용지·그룹별 조합 생성, PlanArranger(용지 순서대로 배치)
+    ├── analytics/
+    │   ├── backtest.ts              # 인과적 워크포워드 백테스트(회차 t는 t-1까지만 사용)
+    │   ├── roundHitProbability.ts   # 무작위 추첨 기준 "회차 당첨 확률"(몬테카를로)
+    │   ├── planRoundEvaluator.ts    # 최적화기용 회차 평가(분산 배치 접두 재사용)
+    │   ├── strategyOptimizer.ts     # 자동 용지별 배분의 엔진
+    │   ├── ratioOptimizer.ts        # 자동 전략 찾기의 엔진(p720과 공유)
+    │   ├── autoArrangement.ts       # 자동 배치 맞춤
+    │   ├── autoSetup.ts             # 원클릭 자동 설정
+    │   ├── algorithmScoreboard.ts   # 알고리즘 성적표
+    │   ├── adaptiveWeights.ts       # 자동 적응
+    │   └── convergence.ts, frequency.ts, personalLuck.ts
+    ├── hooks/                       # useArrangementMetric, useAutoArrangement, useAdaptiveStrategy
+    ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, SlipSettingsCard, BacktestTab
+    ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts
+    ├── utils/                       # purchasePlan(계획 정규화), combinatorics(필터·채점), secureRng, strategyRatio …
+    └── p720/                        # 연금복권 720+ 앱(로또 작업에서 수정하지 않음)
 ```
 
 ---
 
-## 4. 핵심 설계 결정 및 상세 구현 내용
+## 4. 주요 설계
 
-### 4.1 동행복권 API 및 로컬 캐시 (`server/lottoService.mjs`)
-* 구형 `common.do?method=getLottoNumber` 대신 개편된 엔드포인트를 사용합니다:
-  * `GET https://www.dhlottery.co.kr/lt645/selectPstLt645Info.do?srchLtEpsd=all&_={timestamp}`
-* `User-Agent`, `Referer: https://www.dhlottery.co.kr/lt645/result` 헤더를 포함해 서버 측에서 호출함으로써 브라우저 CORS 문제를 회피합니다.
-* 전체 조회 실패 시 마지막 저장 회차 + 1부터 개별 회차 증분 조회를 시도하며, 최초 캐시 없이 네트워크가 차단된 경우에만 결정론적 시드(`source: "fallback-seed"`)로 폴백합니다.
+### 4.1 데이터와 저장
+- 당첨 이력은 운영에서는 PHP API가 동행복권에서 받아 SQLite에 쌓고, 개발에서는 `data/lotto_draws.json`을 씁니다.
+- 사용자 상태(가중치, 켜기/끄기, 프리셋, 구매 계획, 저장 번호 등)는 로그인한 사용자별로 서버에 저장합니다.
+- **새 필드는 모두 선택 필드이고 기본값이 있습니다.** 예전 상태를 읽을 때:
+  - `ensureArrangement`가 배치 설정을 채웁니다.
+  - `completePredictorWeights` / `completeEnabledMap`이 새 알고리즘 키를 0·꺼짐으로 채웁니다.
+  - 서버 쪽 정규화도 같은 기본값을 씁니다(`server/lottoService.mjs`, `LottoService.php`).
 
-### 4.2 진성 하이브리드 보안 난수 (`src/utils/secureRng.ts`, `server/entropyService.mjs`)
-* 고정 시드·`Math.random()`·LCG를 실제 UI 추천에서 제거했습니다.
-* `GET /api/entropy`가 키가 필요 없는 **미국 NIST Randomness Beacon v2.0**(`https://beacon.nist.gov/beacon/2.0/pulse/last`, 512비트 물리 펄스, 55초 TTL 캐시)을 받아오고, 매 번호 생성마다 **OS 하드웨어 CSPRNG(`crypto.getRandomValues`)와 XOR 결합**합니다.
-* 같은 60초 안에 여러 번 뽑아도 매번 독립적인 난수가 생성되며, 오프라인·지연(2.5초 초과) 시 자동으로 로컬 OS 하드웨어 난수로 폴백합니다.
-* 단위 테스트와 백테스트는 결과 재현 및 공정한 검증을 위해 `seed` 옵션이 명시된 경우에만 결정론적 시드 PRNG를 사용합니다.
+### 4.2 번호 뽑기 마법사 (4단계)
+1. **불운 역전 마킹(선택):** 7×7 용지 화면에서 1차·2차 직감 번호와 제외수를 고릅니다.
+2. **구매 계획:** 용지(5줄) 수, 줄별 그룹, 용지별 고정수·제외수, "다른 세트와 같은 번호 허용" 여부를 정합니다.
+3. **전략 · 검증:** 위에서 아래로 다음 카드가 있습니다.
 
-### 4.3 UI 메뉴 구조 및 4단계 번호 뽑기 흐름
-* **상단 3대 메뉴 → 좌측 하위 사이드바:**
-  * `정보 확인`: 확률·수렴 주기 분석 / 당첨 번호 이력 / 내 직감 적중 통계
-  * `번호 뽑기` (기본 시작):
-    1. **1단계 · 구매 계획:** 총 구매 금액(`5,000원 ~ 50,000원`), 같은 번호로 살 게임 수(`1~5`), 세트 수 설정
-    2. **2단계 · 전략 · 알고리즘 선택:** 기본 프리셋 4종, 5종 가중치 슬라이더, **사용자 정의 프리셋 추가/삭제**, **5,000원 용지별 개별 전략 지정**, 접이식 고급 설정(수렴 윈도우, 추세 반감기, 조합 필터)
-    3. **3단계 · 내 직감 마킹 (선택):** 실제 동행복권 로또 6/45 **7×7 OMR 용지** GUI (`1차 직감 픽(A)` 최대 6개 / `2차 후보 픽(B)` 최대 6개 / `제외수` 최대 20개 — 각 탭 선택 상태 완전 독립 분리) + `1차/2차 예상 적중 개수` 설정 + `2단계 내 직감 비중` 배지 표시
-    4. **4단계 · 최종 추천 번호:** 5,000원 용지(`A~E`줄) 단위로 **가로 2열 콤팩트 그리드** 출력, 용지별 전략 배지, 용지별 클립보드 복사, **`이 번호 저장하기`** (저장 시 `savedTickets` 보관과 동시에 3단계에 입력한 1·2차 직감 번호를 `manualPickHistory`에 자동 기록)
-  * `결과`: 내 저장 번호 & 채점(추첨 완료 회차 자동 등수 채점) / 과거 모의실험(백테스트 — 직감 입력과 무관하게 1~4번 통계 알고리즘 가중치만 순수 검증)
+   | 카드 | 내용 | PRO 버튼 |
+   |---|---|---|
+   | 자동 설정 | 원클릭 자동 설정 | 원클릭 자동 설정 |
+   | 점수 전략 | 참고 기간, 프리셋, 알고리즘 슬라이더, 알고리즘 성적표, 고급 설정 | 자동 전략 찾기, 성적표대로 맞추기, 매주 자동 적응 |
+   | 번호 배치 | 분산/집중, 풀 크기 슬라이더, 회차 당첨 확률 | 자동 배치 맞춤 |
+   | 용지별 설정 | 용지별 전략·고정수·제외수(접힘) | 자동 용지별 배분 |
+   | 검증 | 백테스트 실행, 결과 요약, 비교 목록, 상세 | — |
 
-### 4.4 PC 단독 창 런처 (`server/index.mjs`, `LottoPGC.vbs`)
-* 실행 시 주 모니터 작업 영역(`System.Windows.Forms.Screen.PrimaryScreen.WorkingArea`)을 읽어 최대 **`1160 × 820`** 비율로 **화면 정중앙**에 앱 창을 엽니다.
-* 기존 브라우저 프로필의 이전 창 크기 캐시 간섭을 막기 위해 `data/.app-profile`을 분리하고 실행 직전 `window_placement`를 초기화합니다.
-* `--auto-exit` 실행 시 클라이언트 3초 하트비트(`/api/heartbeat`)가 12초 이상 끊기면 서버가 자동 종료됩니다.
+4. **최종 추천 번호:** 용지 단위로 출력하고, 다시 섞기와 저장을 합니다.
+
+상단 메뉴는 `정보 확인`(확률·수렴 주기 / 당첨 번호 이력 / 내 직감 적중 통계), `번호 뽑기`, `결과 확인`(저장된 번호와 채점) 세 가지입니다.
+
+### 4.3 번호 배치
+- **분산 배치(기본):** 점수 상위 N개(풀 크기)를 후보로 두고, 여러 게임이 서로 다른 3개 조합을 최대한 덮도록 고릅니다(`spreadArrangeGames`). 시드가 같으면 결과도 같습니다.
+- **집중 배치:** 점수 순서대로 조합을 고르는 예전 방식입니다.
+- 점수 전략은 "어떤 번호가 풀에 드는가"만 정합니다. 예측을 얼마나 강하게 반영할지는 풀 크기 하나로 조절합니다.
+- 화면의 "회차 당첨 확률"은 무작위 추첨 기준의 구조적 확률입니다(`estimateRoundHitProbability`).
+
+### 4.4 검증(백테스트)과 자동 탐색의 공통 규칙
+- **인과성:** 회차 t의 점수와 조합은 t-1회까지의 데이터로만 만듭니다. 자동 적응의 비율도 회차마다 그 회차 이전 이력으로 다시 계산합니다.
+- **같은 코드 경로:** 백테스트, 실제 번호 생성, 두 최적화기가 모두 `PlanArranger`로 조합을 만듭니다. 그래서 최적화기가 보고한 지표가 같은 설정의 백테스트와 같습니다(`optimizerPlanEquivalence.test.ts`).
+- **목적 지표:** 자동 탐색은 "당첨 회차 수(5등 이상이 하나라도 나온 회차)"를 먼저 보고, 그다음 기존 등수·점수 순서를 봅니다.
+- **구간 분리:** 자동 전략 찾기와 원클릭 설정은 학습 구간(기본 50회)에서 고르고, 그 뒤 검증 구간(기본 30회)에서 다시 확인합니다. 검증 성적으로 후보를 다시 고르지 않습니다.
+
+### 4.5 PRO 자동 기능
+| 기능 | 하는 일 | 수동으로 같은 설정을 만드는 곳 |
+|---|---|---|
+| 원클릭 자동 설정 | 배치 맞춤(90%) → 프리셋·현재 비율 비교(학습 50회) → 검증(30회) → 적용 | 3단계 각 카드 |
+| 자동 전략 찾기 | 알고리즘 비율을 5% 단위로 탐색하고 검증. 적용하면 모든 용지가 '현재 전략'으로 돌아감 | 점수 전략 카드 슬라이더, 검증 카드 비교 목록 |
+| 자동 용지별 배분 | 용지별 프리셋 조합 탐색(용지 2장 이상) | 용지별 설정 카드 드롭다운 |
+| 자동 배치 맞춤 | 최대 회차 당첨 확률의 85/90/95% 이상을 유지하는 가장 작은 풀. 계획이 바뀌면 다시 맞출 수 있음 | 번호 배치 카드 슬라이더 |
+| 성적표대로 맞추기 / 매주 자동 적응 | 최근 30회 성적(AUC)에 따라 비율을 한 번 넣거나, 새 회차마다 다시 맞춤(`activePreset: 'adaptive'`) | 성적표를 보고 슬라이더 조정 |
+
+### 4.6 난수
+- 실제 번호 생성은 OS 하드웨어 난수(`crypto.getRandomValues`)와 NIST Randomness Beacon 펄스를 XOR로 결합합니다(`secureRng.ts`, 엔트로피 API).
+- 테스트와 백테스트, 분산 배치 탐색은 시드를 고정해 결과를 재현할 수 있게 합니다.
 
 ---
 
-## 5. 실행 · 동기화 · 빌드 · 테스트 명령어
+## 5. 명령어
 
-* **의존성 설치:** `npm.cmd install` *(폴더 이동 후 필요 시)*
-* **동행복권 전체 실데이터 동기화:** `npm.cmd run sync` (`node scripts/sync-draws.mjs`)
-* **개발 서버 실행:** `npm.cmd run dev` (`http://127.0.0.1:5173`)
-* **단위 테스트 (9개 테스트):** `npm.cmd test` (`vitest run`)
-* **타입 체크 및 프로덕션 빌드:** `npm.cmd run build` (`tsc --noEmit && vite build` → `dist/`)
-* **단독 데스크톱 창 실행:** `LottoPGC.vbs` 더블클릭 또는 `start_lotto.cmd` 또는 `npm.cmd start`
+| 명령 | 설명 |
+|---|---|
+| `npm.cmd run dev` | 개발 서버(`http://127.0.0.1:5173/lotto/`, 모의 인증·API 포함). PRO 전환은 `server/authMockService.mjs`의 `admin_set_premium` |
+| `npm.cmd test -- --run` | 단위 테스트 |
+| `npm.cmd run build` | 타입 검사 + 로또 빌드(`dist/`) |
+| `npm.cmd run build:720pgc` | 타입 검사 + 연금복권 빌드 |
+| `npm.cmd run verify` | PHP 7.0 호환, Node 문법, SQLite 스키마, 릴리스 빌드 검증 |
+| `npm.cmd run build:release` | 배포용 `release/` 클린 빌드 |
+| `npm.cmd run deploy:ftp` | FTP 업로드(`.env` 필요). 사용자가 요청할 때만 실행 |
+
+변경을 마치면 `test`, `build`, `build:720pgc`, `verify` 네 가지를 모두 통과시킵니다. PHP 코드는 7.0 문법만 씁니다(`fn()`, `str_contains`, `??=` 금지).
 
 ---
 
-## 6. 향후 확장 로드맵 (논의된 방향)
+## 6. 작업할 때 지킬 것
 
-1. **PHP 웹 서버 배포:** 모든 분석·예측·UI 로직이 `dist/` 정적 번들에 있으므로, Node 백엔드(`server/apiMiddleware.mjs`)의 4개 API(`/api/draws`, `/api/sync`, `/api/entropy`, `/api/user-state`)만 PHP(`api.php` + `.htaccess`) 프록시로 대체하면 Apache/Nginx PHP 서버에 그대로 배포 가능(다중 사용자 공개 시 사용자 상태는 `localStorage` 분리 권장).
-2. **Tauri v2 단독 `.exe` 패키징:** 현재 `React + TypeScript + Vite` 프론트엔드를 수정 없이 Tauri v2 껍데기로 감싸 초경량 `.exe` 생성 가능(최초 1회 Rust + VS C++ Build Tools 필요).
-3. **Android(AOS) 모바일 앱:** 동일 React + Vite 코드베이스를 Capacitor 또는 Tauri v2 Mobile로 패키징 가능(`crypto.getRandomValues` + NIST 비콘 하이브리드 난수 그대로 동작).
-4. **알고리즘 지속 추가:** `src/algorithms/`에 `LottoPredictor` 구현 파일을 추가하고 `src/algorithms/registry.ts` 배열에 등록하면 UI 슬라이더와 백테스트에 자동 반영됩니다.
+- `src/p720/`는 로또 작업에서 수정하지 않습니다. p720이 import하는 공유 파일에는 선택 인자나 새 export만 추가하고, 기존 시그니처와 동작은 바꾸지 않습니다. 공유 파일은 `RatioOptimizerModal`, `StrategyOptimizerModal`, `OptimizerScopeFields`, `NumericInput`, `backNavigation`, `secureRng`, `optimizerTiming`, `optimizerWorkerClient`, `analytics/ratioOptimizer`, `authClient`, `MobileStepNavigator`입니다.
+- 백테스트의 인과성(회차 t는 t-1까지만)을 지킵니다.
+- 저장 상태에 새 필드를 넣을 때는 선택 필드로 두고 기본값을 줍니다.
+- `.env`는 열지 않습니다. 커밋·푸시·배포는 요청이 있을 때만 합니다.

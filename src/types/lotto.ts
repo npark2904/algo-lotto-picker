@@ -72,6 +72,8 @@ export type PredictorId =
   | 'emaMomentum'
   | 'markovSynergy'
   | 'hurstSpectral'
+  | 'windowRule'
+  | 'analogSegment'
   | 'personalCondenser';
 
 export type PredictorWeights = Record<PredictorId, number>;
@@ -159,12 +161,19 @@ export interface PredictorResult {
   reasons: Record<number, string>;
 }
 
+/**
+ * How an algorithm uses the reference period (predict period buttons).
+ * window: learns from the last max(period length, minRounds) draws. full: always uses all history.
+ */
+export type PredictorPeriodUsage = { kind: 'window'; minRounds: number } | { kind: 'full' };
+
 export interface LottoPredictor {
   id: PredictorId;
   name: string;
   shortName: string;
   description: string;
   defaultWeight: number;
+  periodUsage?: PredictorPeriodUsage;
   evaluate(ctx: PredictorContext): PredictorResult;
 }
 
@@ -185,8 +194,20 @@ export interface SlipPlan {
   excludedNumbers?: number[];
 }
 
+export type ArrangementMode = 'spread' | 'concentrated';
+
+export interface ArrangementConfig {
+  mode: ArrangementMode;
+  /** 15~45. Used only in spread mode: how many top-scored numbers the tickets may use. */
+  poolSize: number;
+  /** PRO "keep auto arrangement" flag. The engine does not read it. */
+  auto?: boolean;
+}
+
 export interface PurchasePlan {
   slips: SlipPlan[];
+  /** Missing → the engine behaves as 'concentrated' (legacy). */
+  arrangement?: ArrangementConfig;
 }
 
 export interface GeneratedTicket {
@@ -266,11 +287,19 @@ export interface BacktestRoundDetail {
   bestMatches: number;
   bestRankLabel: string;
   bestLineIndex: number;
+  /** Each slip's own top-15 hits, averaged with the slip's distinct game count as weight. */
   top15PoolHits: number;
+  /** Top 15 of the first slip's strategy (shown in the popover). */
   top15Numbers: number[];
+  /** True when slips use different strategies, so top15Numbers covers the first slip only. */
+  top15FirstSlipOnly?: boolean;
   generatedLines: number[][];
   roundCost: number;
   roundPrize: number;
+  /** Number of games in this round that won 5th prize or better (3+ matches). */
+  winCount: number;
+  /** Probability, under a uniformly random draw, that this round's distinct games produce at least one win. */
+  nullHitProb?: number;
 }
 
 export interface BacktestResult {
@@ -284,6 +313,17 @@ export interface BacktestResult {
   randomExpectedPerGame: number;
   liftPct: number;
   avgTop15PoolHits: number;
+  /** Rounds where at least one game won 5th prize or better. */
+  hitRounds: number;
+  /** totalGames × 194130/8145060: expected number of winning games under random draws. */
+  expectedWinsRandom: number;
+  /** Present only when BacktestOptions.computeNullStats is on. */
+  nullStats?: {
+    /** Σ per-round nullHitProb. */
+    expectedHitRounds: number;
+    /** 0~1. P(X < hitRounds) + 0.5·P(X = hitRounds) for X ~ Poisson-binomial(nullHitProb). */
+    percentile: number;
+  };
   rankCounts: {
     rank1: number;
     rank2: number;
@@ -293,4 +333,14 @@ export interface BacktestResult {
     miss: number;
   };
   details: BacktestRoundDetail[];
+}
+
+/** Extras saved together with tuned weights (one save, so nothing is overwritten). */
+export interface TunedApplyOptions {
+  /** Every slip back on the current strategy. */
+  resetSlipStrategies?: boolean;
+  /** Replaces the plan's arrangement. */
+  arrangement?: ArrangementConfig;
+  /** Active preset id to record instead of 'custom' (e.g. a built-in preset that was chosen). */
+  activePreset?: string;
 }

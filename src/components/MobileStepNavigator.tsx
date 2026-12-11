@@ -17,6 +17,14 @@ export const DEFAULT_PREDICT_STEPS: WizardStepItem[] = [
   { id: 5, label: '5단계 · 최종 추천 번호' },
 ];
 
+/** Lotto wizard after the step 3/4 merge (p720 keeps DEFAULT_PREDICT_STEPS). */
+export const LOTTO_PREDICT_STEPS: WizardStepItem[] = [
+  { id: 1, label: '1단계 · 불운 역전 마킹' },
+  { id: 2, label: '2단계 · 구매 계획' },
+  { id: 3, label: '3단계 · 전략 · 검증' },
+  { id: 4, label: '4단계 · 최종 추천 번호' },
+];
+
 interface MobileStepNavigatorProps {
   step: WizardStepNumber;
   onChangeStep: (next: WizardStepNumber) => void;

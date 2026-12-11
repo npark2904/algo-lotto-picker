@@ -1,4 +1,5 @@
 import type { LottoDraw, LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
+import { resolveLearningDraws } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export function buildCoOccurrenceMatrix(
@@ -41,9 +42,11 @@ export const markovSynergyPredictor: LottoPredictor = {
   description:
     '지난주 당첨 번호들이 나왔을 때 바로 다음 회차에 잘 따라 나오는 연관 번호를 찾습니다.',
   defaultWeight: 15,
+  periodUsage: { kind: 'window', minRounds: 156 },
 
   evaluate(ctx: PredictorContext): PredictorResult {
-    const draws = ctx.allDraws.length > 0 ? ctx.allDraws : ctx.filteredDraws;
+    // transitions are counted inside the learning window; its last draw is the latest draw
+    const draws = resolveLearningDraws(ctx, 156);
     const raw: Record<number, number> = {};
     const reasons: Record<number, string> = {};
 

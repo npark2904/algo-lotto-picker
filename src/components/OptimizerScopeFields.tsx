@@ -17,7 +17,8 @@ export interface OptimizerValidationSummary {
   totalCost: number;
   totalPrize: number;
   roiPct: number;
-  rankSummaryPills: { label: string; count: number; highlight?: boolean }[];
+  /** `text`, when given, is shown instead of "label count". */
+  rankSummaryPills: { label: string; count: number; highlight?: boolean; text?: string }[];
   extraSummary?: string;
 }
 

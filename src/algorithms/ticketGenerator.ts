@@ -1,4 +1,5 @@
 import type {
+  ArrangementConfig,
   CombinationFilterConfig,
   CompositeEvaluation,
   GeneratedTicket,
@@ -16,6 +17,14 @@ import { getPersonalNumberFrequencies } from '../utils/personalInput';
 import { getSlipGroupStats, normalizePurchasePlan } from '../utils/purchasePlan';
 import { createSecureHybridRng } from '../utils/secureRng';
 import { buildCoOccurrenceMatrix } from './markovSynergy';
+import {
+  createSeededRng,
+  createSpreadState,
+  mixSeed,
+  removeGamesFromSpreadState,
+  spreadArrangeGames,
+  type SpreadState,
+} from './spreadArrangement';
 
 export interface SlipEvaluationInput {
   evaluation: CompositeEvaluation;
@@ -34,6 +43,8 @@ export interface GenerateTicketsOptions {
   includeBonus?: boolean;
   purchasePlan?: PurchasePlan;
   slipEvaluations?: SlipEvaluationInput[];
+  /** Seed for the spread arrangement (per-slip seeds derive from it and the slip index). Default 0. */
+  arrangementSeed?: number;
 }
 
 function createRng(options: GenerateTicketsOptions): () => number {
@@ -514,6 +525,198 @@ export function findTopCombinationsDeterministic(
   return combined.slice(0, count);
 }
 
+export interface SlipComboRequest {
+  /** Number of distinct combinations needed (the slip's group count). */
+  count: number;
+  /** Candidate numbers sorted by score (desc), excluded numbers already removed. */
+  sortedPool: number[];
+  scores: Record<number, number>;
+  filter: CombinationFilterConfig;
+  /** Combinations that must not be produced. Not mutated. */
+  takenKeys: Set<string>;
+  personalQuota: PersonalQuota | null;
+  fixedNumbers: number[];
+  /** Missing or 'concentrated' → highest score-sum combinations (legacy behaviour). */
+  arrangement?: ArrangementConfig;
+  /** Spread mode: coverage state shared across slips. A fresh one is used when omitted. */
+  spreadState?: SpreadState;
+  /** Spread mode: seed for this slip. Default 0. */
+  seed?: number;
+}
+
+function comboScoreSum(combo: number[], scores: Record<number, number>): number {
+  return combo.reduce((acc, num) => acc + (scores[num] ?? 50), 0);
+}
+
+/** The pool the spread arrangement draws from for one slip (ascending order is applied later). */
+function resolveSpreadPool(req: SlipComboRequest, poolSize: number): number[] {
+  const fixedSet = new Set(req.fixedNumbers);
+  const pool = req.sortedPool.slice(0, poolSize);
+  if (req.personalQuota) {
+    // the quota can only be met if the marked numbers are available
+    const allowed = new Set(req.sortedPool);
+    const inPool = new Set(pool);
+    for (const n of [...req.personalQuota.setA, ...req.personalQuota.setB].sort((a, b) => a - b)) {
+      if (allowed.has(n) && !inPool.has(n)) {
+        pool.push(n);
+        inPool.add(n);
+      }
+    }
+  }
+  const nonFixedInPool = pool.filter((n) => !fixedSet.has(n)).length;
+  return nonFixedInPool + Math.min(6, fixedSet.size) < 6 ? [...req.sortedPool] : pool;
+}
+
+/**
+ * Spread mode: identifies everything about one slip's request that can change its games, apart
+ * from the shared coverage state and the combinations already taken. Requests of the same slip
+ * with equal keys produce the same games from the same state. Concentrated mode: null (the games
+ * also depend on the score order).
+ */
+export function spreadRequestKey(req: SlipComboRequest): string | null {
+  if (!req.arrangement || req.arrangement.mode !== 'spread') return null;
+  const pool = [...resolveSpreadPool(req, req.arrangement.poolSize)].sort((a, b) => a - b);
+  const q = req.personalQuota;
+  const quotaKey = q
+    ? `${[...q.setA].sort((a, b) => a - b).join('.')}/${[...q.setB].sort((a, b) => a - b).join('.')}/${q.minA}-${q.maxA}/${q.minB}-${q.maxB}`
+    : '-';
+  return `${pool.join('.')}|${quotaKey}`;
+}
+
+/**
+ * Picks the combinations for one slip's groups according to the plan's arrangement.
+ * Shared by generateTickets and the optimizers so both always produce the same games.
+ */
+export function selectSlipCombinations(req: SlipComboRequest): TopComboResult[] {
+  if (!req.arrangement || req.arrangement.mode !== 'spread') {
+    return findTopCombinationsDeterministic(
+      req.count,
+      req.sortedPool,
+      req.scores,
+      req.filter,
+      req.takenKeys,
+      req.personalQuota,
+      req.fixedNumbers,
+    );
+  }
+  if (req.count <= 0) return [];
+
+  const games = spreadArrangeGames({
+    count: req.count,
+    pool: resolveSpreadPool(req, req.arrangement.poolSize),
+    fixedNumbers: req.fixedNumbers,
+    filter: req.filter,
+    personalQuota: req.personalQuota,
+    state: req.spreadState ?? createSpreadState(),
+    usedKeys: req.takenKeys,
+    rng: createSeededRng(req.seed ?? 0),
+    fallbackPool: req.sortedPool,
+  });
+  return games.map((numbers) => ({ numbers, scoreSum: comboScoreSum(numbers, req.scores) }));
+}
+
+/** One slip's request to a PlanArranger. */
+export type PlanSlipRequest = Omit<SlipComboRequest, 'takenKeys' | 'arrangement' | 'spreadState' | 'seed'> & {
+  /** The slip's `allowSameNumbersWithOtherSets`. */
+  allowSameWithOthers: boolean;
+};
+
+interface PlanArrangerFrame {
+  keys: string[];
+  /** Games added to the shared spread state (spread mode, slips that share it). */
+  sharedGames: number[][] | null;
+}
+
+/**
+ * Arranges a plan's slips one at a time, in order, exactly as generateTickets does: combinations
+ * already taken by earlier slips are avoided, and in spread mode the coverage state is shared.
+ * `pop` undoes the last slip, so an optimizer can change one slip and redo only the slips after it.
+ */
+export class PlanArranger {
+  private readonly isSpread: boolean;
+  private readonly sharedState: SpreadState | null;
+  private readonly usedCount = new Map<string, number>();
+  private readonly usedKeys = new Set<string>();
+  private readonly frames: PlanArrangerFrame[] = [];
+
+  constructor(
+    private readonly arrangement: ArrangementConfig | undefined,
+    private readonly arrangementSeed = 0,
+  ) {
+    this.isSpread = arrangement?.mode === 'spread';
+    this.sharedState = this.isSpread ? createSpreadState() : null;
+  }
+
+  get depth(): number {
+    return this.frames.length;
+  }
+
+  /**
+   * Arranges the next slip (slip index = current depth) and returns one combination per group,
+   * in the order of `count` (a slip short of combinations repeats its last one, as generateTickets
+   * does). `allowSameMemo`, when given, caches the games of slips that ignore other slips: those
+   * depend only on the request, so the same key must mean the same request.
+   */
+  push(req: PlanSlipRequest, allowSameMemo?: { map: Map<string, TopComboResult[]>; key: string }): TopComboResult[] {
+    const slipIndex = this.frames.length;
+    let combos: TopComboResult[] | undefined;
+    if (req.allowSameWithOthers && allowSameMemo) combos = allowSameMemo.map.get(allowSameMemo.key);
+    if (!combos) {
+      combos = selectSlipCombinations({
+        ...req,
+        takenKeys: req.allowSameWithOthers ? new Set<string>() : this.usedKeys,
+        arrangement: this.arrangement,
+        // a slip allowed to repeat other slips' numbers starts its own coverage state
+        spreadState: this.isSpread
+          ? req.allowSameWithOthers
+            ? createSpreadState()
+            : this.sharedState!
+          : undefined,
+        seed: mixSeed(this.arrangementSeed, slipIndex),
+      });
+      if (req.allowSameWithOthers && allowSameMemo) allowSameMemo.map.set(allowSameMemo.key, combos);
+    }
+    const picks: TopComboResult[] = [];
+    const keys: string[] = [];
+    for (let idx = 0; idx < req.count; idx += 1) {
+      const item = combos[idx] ?? combos[combos.length - 1];
+      if (!item) continue;
+      picks.push(item);
+      const key = item.numbers.join(',');
+      keys.push(key);
+      this.usedCount.set(key, (this.usedCount.get(key) ?? 0) + 1);
+      this.usedKeys.add(key);
+    }
+    this.frames.push({
+      keys,
+      sharedGames: this.isSpread && !req.allowSameWithOthers ? combos.map((c) => c.numbers) : null,
+    });
+    return picks;
+  }
+
+  /** Undoes the last `push`. */
+  pop(): void {
+    const frame = this.frames.pop();
+    if (!frame) return;
+    for (const key of frame.keys) {
+      const left = (this.usedCount.get(key) ?? 1) - 1;
+      if (left <= 0) {
+        this.usedCount.delete(key);
+        this.usedKeys.delete(key);
+      } else {
+        this.usedCount.set(key, left);
+      }
+    }
+    if (frame.sharedGames && this.sharedState) {
+      removeGamesFromSpreadState(this.sharedState, frame.sharedGames);
+    }
+  }
+
+  popTo(depth: number): void {
+    while (this.frames.length > depth) this.pop();
+  }
+}
+
 export function generateTickets(
   evaluation: CompositeEvaluation,
   personalInput: PersonalCondenserInput,
@@ -556,8 +759,10 @@ export function generateTickets(
       return { evaluation, strategyLabel: '기본 전략', usePersonalPicks: true };
     };
 
-    const usedKeys = new Set<string>();
     const arranged: GeneratedTicket[] = [];
+    const arrangement = normalized.arrangement;
+    const isSpread = arrangement?.mode === 'spread';
+    const arranger = new PlanArranger(arrangement, options.arrangementSeed ?? 0);
 
     for (let s = 0; s < slips.length; s += 1) {
       const slip = slips[s];
@@ -605,25 +810,20 @@ export function generateTickets(
         (a, b) => b.count - a.count || a.firstIdx - b.firstIdx,
       );
 
-      const slipFilter = slipEval.filterConfig ?? filter;
-      const slipTakenKeys = slip.allowSameNumbersWithOtherSets ? new Set<string>() : usedKeys;
-      const topCombos = findTopCombinationsDeterministic(
-        priorityGroups.length,
+      const picks = arranger.push({
+        count: priorityGroups.length,
         sortedPool,
         scores,
-        slipFilter,
-        slipTakenKeys,
+        filter: slipEval.filterConfig ?? filter,
         personalQuota,
-        slipFixed,
-      );
+        fixedNumbers: slipFixed,
+        allowSameWithOthers: Boolean(slip.allowSameNumbersWithOtherSets),
+      });
 
       const comboByGroup = new Map<SlipGroupKey, TopComboResult>();
       priorityGroups.forEach((grp, idx) => {
-        const item = topCombos[idx] ?? topCombos[topCombos.length - 1];
-        if (item) {
-          comboByGroup.set(grp.key, item);
-          usedKeys.add(item.numbers.join(','));
-        }
+        const item = picks[idx];
+        if (item) comboByGroup.set(grp.key, item);
       });
 
       const buildTicketBase = (item: TopComboResult) => {
@@ -650,6 +850,8 @@ export function generateTickets(
         const avgScore = item.scoreSum / 6;
         const isCondensed = usePersonal && (cntA > 0 || cntB > 0);
         const summaryParts: string[] = [];
+        const summaryHead =
+          isSpread && arrangement ? `분산 배치 · 상위 ${arrangement.poolSize}개` : null;
         if (cntFixed > 0) summaryParts.push(`고정 ${cntFixed}개`);
         if (isCondensed) {
           summaryParts.push(`1차 ${cntA}개`, `2차 ${cntB}개`);
@@ -669,8 +871,11 @@ export function generateTickets(
           maxConsecutive: metrics.maxConsecutive,
           compositeScore: Number(avgScore.toFixed(2)),
           strategyLabel: slipEval.strategyLabel,
-          summary:
-            summaryParts.length > 0
+          summary: summaryHead
+            ? summaryParts.length > 0
+              ? `${summaryHead} · ${summaryParts.join(' + ')}`
+              : summaryHead
+            : summaryParts.length > 0
               ? `최고점 조합 · ${summaryParts.join(' + ')}`
               : '선택 전략 최고점 조합',
         };

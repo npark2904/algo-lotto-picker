@@ -4,7 +4,10 @@ import {
 } from '../algorithms/registry';
 import {
   findTopCombinationsDeterministic,
+  PlanArranger,
+  spreadRequestKey,
   type PersonalQuota,
+  type PlanSlipRequest,
 } from '../algorithms/ticketGenerator';
 import type {
   AlgorithmParams,
@@ -18,6 +21,7 @@ import type {
   PredictorId,
   PredictorResult,
   PredictorWeights,
+  PurchasePlan,
 } from '../types/lotto';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { getPersonalNumberFrequencies, normalizePersonalInput } from '../utils/personalInput';
@@ -26,6 +30,15 @@ import { analyzeConvergence } from './convergence';
 import { filterDrawsByPeriod } from './frequency';
 import { analyzePersonalLuck } from './personalLuck';
 import { PauseAwareEtaTracker } from '../utils/optimizerTiming';
+import { getSlipGroupStats, normalizePurchasePlan, resetSlipStrategies } from '../utils/purchasePlan';
+import {
+  addTally,
+  emptyTally,
+  SpreadRoundEvaluator,
+  tallyPicks,
+  type RoundSlipChoice,
+  type RoundTally,
+} from './planRoundEvaluator';
 
 export type RatioOptimizerPhase = 'benchmark' | 'precompute' | 'search' | 'validate';
 
@@ -42,6 +55,8 @@ export interface RatioOptimizerProgress {
 
 export interface LottoRatioRawMetrics {
   vec: number[];
+  /** Rounds in which at least one game won 5th prize or better (the first sort key; missing = 0). */
+  hitRounds?: number;
   rank1: number;
   rank2: number;
   rank3: number;
@@ -71,6 +86,8 @@ export interface LottoOptimizedRatioResult {
   avgBaseHits: number;
   tier: 1 | 2;
   score: number;
+  /** What the search itself measured for this ratio (equals backtestResult when the engine paths agree). */
+  searchMetrics?: LottoRatioRawMetrics;
 }
 
 export interface LottoRatioOptimizerOptions {
@@ -84,6 +101,12 @@ export interface LottoRatioOptimizerOptions {
   personalInput?: PersonalCondenserInput;
   manualPickHistory?: ManualPickRecord[];
   selectedPredictorIds: PredictorId[];
+  /**
+   * Lotto: search with this plan's structure (slips, groups, fixed/excluded numbers, arrangement)
+   * instead of `gamesPerRound`, assuming every slip uses the candidate ratio (slip strategies,
+   * parameters and filters are reset to the current strategy). Missing → `gamesPerRound` (legacy).
+   */
+  purchasePlan?: PurchasePlan;
   maxDurationMs?: number;
   skipTimeGuard?: boolean;
 }
@@ -124,6 +147,8 @@ const EMPTY_PERSONAL: PersonalCondenserInput = {
 };
 
 const EXHAUSTIVE_LIMIT = 20_000;
+/** Never mutated (the arrangement code only reads takenKeys). */
+const NO_TAKEN_KEYS = new Set<string>();
 const YIELD_SLICE_MS = 10;
 
 function yieldToMain(): Promise<void> {
@@ -230,6 +255,7 @@ function l1Distance(a: number[], b: number[]): number {
 }
 
 /**
+ * 정렬: 당첨 회차 수(hitRounds) 내림차순이 먼저이고, 같으면 아래 기준을 따른다.
  * 2계층(Tier) 자격 게이트 + 평탄 구간 동점 타이브레이커:
  * - 기본 체력(4등 + 5등)이 탐색 평균(avgBaseHits) 이상인 비율 조합(Tier 1)을 우선한다.
  * - 동일 점수(평탄 구간)일 때는 10% 배수가 많고 극단적 쏠림이 적은(분산이 고른) 비율을 우선한다.
@@ -277,6 +303,8 @@ export function rankLottoRatioCandidates(
   });
 
   scored.sort((a, b) => {
+    const hitDiff = (b.hitRounds ?? 0) - (a.hitRounds ?? 0);
+    if (hitDiff !== 0) return hitDiff;
     if (a.tier !== b.tier) return a.tier - b.tier;
     if (Math.abs(b.score - a.score) > 1e-9) return b.score - a.score;
     if (b.baseHits !== a.baseHits) return b.baseHits - a.baseHits;
@@ -311,6 +339,16 @@ interface PrecomputedLottoRatioRound {
   personalQuota: PersonalQuota | null;
   rawScoresByPred: Float64Array[]; // [predIdx][1..45]
   predResults: Partial<Record<PredictorId, PredictorResult>>;
+  /** Plan with spread arrangement only. */
+  spreadEvaluator?: SpreadRoundEvaluator;
+}
+
+interface RatioPlanSlip {
+  count: number;
+  groupCounts: number[];
+  fixed: number[];
+  allowSame: boolean;
+  poolIdx: number;
 }
 
 export async function optimizeLottoRatiosAsync(
@@ -353,7 +391,44 @@ export async function optimizeLottoRatiosAsync(
 
   const K = activeIds.length;
   const personalIdx = activeIds.indexOf('personalCondenser');
-  const gamesPerRound = Math.max(1, Math.min(50, Math.floor(opts.gamesPerRound)));
+  // Plan mode: the plan's structure with every slip on the candidate ratio (as applying it does)
+  const plan = opts.purchasePlan ? resetSlipStrategies(normalizePurchasePlan(opts.purchasePlan)) : null;
+  const planArrangement = plan?.arrangement;
+  const planIsSpread = planArrangement?.mode === 'spread';
+  const planPools: number[][] = [];
+  const planSlips: RatioPlanSlip[] = [];
+  if (plan) {
+    const poolIdxByKey = new Map<string, number>();
+    for (const slip of plan.slips) {
+      const fixed = (slip.fixedNumbers ?? []).filter((n) => n >= 1 && n <= 45).slice(0, 6);
+      const fixedSet = new Set(fixed);
+      const excludedSet = new Set(
+        [...normalizedPersonal.excluded, ...(slip.excludedNumbers ?? [])].filter((n) => !fixedSet.has(n)),
+      );
+      const basePool = Array.from({ length: 45 }, (_, i) => i + 1).filter((n) => !excludedSet.has(n));
+      const pool = basePool.length >= 6 ? basePool : Array.from({ length: 45 }, (_, i) => i + 1);
+      const key = pool.join(',');
+      let poolIdx = poolIdxByKey.get(key);
+      if (poolIdx === undefined) {
+        poolIdx = planPools.length;
+        poolIdxByKey.set(key, poolIdx);
+        planPools.push(pool);
+      }
+      const groupCounts = [...getSlipGroupStats(slip.rows)]
+        .sort((a, b) => b.count - a.count || a.firstIdx - b.firstIdx)
+        .map((g) => g.count);
+      planSlips.push({
+        count: groupCounts.length,
+        groupCounts,
+        fixed,
+        allowSame: Boolean(slip.allowSameNumbersWithOtherSets),
+        poolIdx,
+      });
+    }
+  }
+  const gamesPerRound = plan
+    ? plan.slips.reduce((acc, slip) => acc + slip.rows.length, 0)
+    : Math.max(1, Math.min(50, Math.floor(opts.gamesPerRound)));
   const totalGames = testedRounds * gamesPerRound;
 
   if (testedRounds <= 0 || K <= 0) {
@@ -440,7 +515,62 @@ export async function optimizeLottoRatiosAsync(
       personalQuota: roundQuota,
       rawScoresByPred,
       predResults,
+      ...(planIsSpread
+        ? {
+            spreadEvaluator: new SpreadRoundEvaluator(
+              planArrangement,
+              target,
+              planSlips.map((m) => m.groupCounts),
+              planSlips.map((m) => m.allowSame),
+            ),
+          }
+        : {}),
     };
+  };
+
+  const sortByScores = (pool: number[], scores: Record<number, number>) =>
+    [...pool].sort((a, b) => {
+      const diff = scores[b] - scores[a];
+      return Math.abs(diff) > 1e-9 ? diff : a - b;
+    });
+
+  /** One round of the plan, arranged exactly as generateTickets does it. */
+  const evaluatePlanRound = (
+    pr: PrecomputedLottoRatioRound,
+    scores: Record<number, number>,
+    quota: PersonalQuota | null,
+  ): RoundTally => {
+    const sortedPools = planPools.map((pool) => sortByScores(pool, scores));
+    const requestOf = (m: RatioPlanSlip): PlanSlipRequest => ({
+      count: m.count,
+      sortedPool: sortedPools[m.poolIdx],
+      scores,
+      filter: opts.filter,
+      personalQuota: quota,
+      fixedNumbers: m.fixed,
+      allowSameWithOthers: m.allowSame,
+    });
+    if (pr.spreadEvaluator) {
+      // slips with the same pool and fixed numbers share the key (the rest of the request is common)
+      const keyMemo = new Map<string, string>();
+      const choices: RoundSlipChoice[] = planSlips.map((m) => {
+        const req = requestOf(m);
+        const memoKey = `${m.poolIdx}|${m.fixed.join('.')}`;
+        let key = keyMemo.get(memoKey);
+        if (key === undefined) {
+          key = spreadRequestKey({ ...req, takenKeys: NO_TAKEN_KEYS, arrangement: planArrangement }) ?? '';
+          keyMemo.set(memoKey, key);
+        }
+        return { key, build: () => req };
+      });
+      return pr.spreadEvaluator.evaluate(choices);
+    }
+    const arranger = new PlanArranger(planArrangement, pr.target.round);
+    const tally = emptyTally();
+    for (const m of planSlips) {
+      addTally(tally, tallyPicks(arranger.push(requestOf(m)), m.groupCounts, pr.target));
+    }
+    return tally;
   };
 
   const evaluateRatioVector = (vec: number[]): LottoRatioRawMetrics => {
@@ -451,11 +581,12 @@ export async function optimizeLottoRatiosAsync(
     let rank5 = 0;
     let miss = 0;
     let totalMatches = 0;
+    let hitRounds = 0;
     const usePersonal = personalIdx >= 0 && vec[personalIdx] > 0;
-    const compositeScores: Record<number, number> = {};
 
     for (let rIdx = 0; rIdx < testedRounds; rIdx += 1) {
       const pr = precomputedRounds[rIdx];
+      const compositeScores: Record<number, number> = {};
       for (let num = 1; num <= 45; num += 1) {
         let weightedSum = 0;
         for (let i = 0; i < K; i += 1) {
@@ -464,6 +595,20 @@ export async function optimizeLottoRatiosAsync(
         }
         compositeScores[num] = Number((weightedSum / 100).toFixed(6));
       }
+
+      if (plan) {
+        const t = evaluatePlanRound(pr, compositeScores, usePersonal ? pr.personalQuota : null);
+        rank1 += t.rank1;
+        rank2 += t.rank2;
+        rank3 += t.rank3;
+        rank4 += t.rank4;
+        rank5 += t.rank5;
+        miss += t.miss;
+        totalMatches += t.totalMatches;
+        if (t.won) hitRounds += 1;
+        continue;
+      }
+      const winsBefore = rank1 + rank2 + rank3 + rank4 + rank5;
 
       const sortedPool = [...pr.effectivePool].sort((a, b) => {
         const diff = compositeScores[b] - compositeScores[a];
@@ -506,10 +651,12 @@ export async function optimizeLottoRatiosAsync(
         else if (lastRes.rank === 5) rank5 += rem;
         else miss += rem;
       }
+      if (rank1 + rank2 + rank3 + rank4 + rank5 > winsBefore) hitRounds += 1;
     }
 
     return {
       vec,
+      hitRounds,
       rank1,
       rank2,
       rank3,
@@ -544,7 +691,14 @@ export async function optimizeLottoRatiosAsync(
     for (let num = 1; num <= 45; num += 1) tmpScores[num] = pr0.rawScoresByPred[0][num];
     const tmpSorted = [...pr0.effectivePool].sort((a, b) => tmpScores[b] - tmpScores[a]);
     for (let s = 0; s < 3; s += 1) {
-      findTopCombinationsDeterministic(gamesPerRound, tmpSorted, tmpScores, opts.filter, new Set(), null, []);
+      if (plan) {
+        // a different single predictor each time, so the spread cache cannot answer
+        const benchScores: Record<number, number> = {};
+        for (let num = 1; num <= 45; num += 1) benchScores[num] = pr0.rawScoresByPred[s % K][num];
+        evaluatePlanRound(pr0, benchScores, null);
+      } else {
+        findTopCombinationsDeterministic(gamesPerRound, tmpSorted, tmpScores, opts.filter, new Set(), null, []);
+      }
     }
     const benchEvalOneRoundMs = Math.max(0.02, (performance.now() - simT0) / 3);
     const plannedEvals =
@@ -560,7 +714,9 @@ export async function optimizeLottoRatiosAsync(
         status: 'timeout_predicted',
         estimatedSeconds,
         totalTheoreticalCombos,
-        message: `현재 설정 기준 예상 소요 시간이 약 ${estimatedSeconds}초(1분 초과)입니다. 검증 회차, 회차당 게임 수, 또는 포함할 알고리즘 수를 줄여주세요.`,
+        message: plan
+          ? `현재 설정 기준 예상 소요 시간이 약 ${estimatedSeconds}초(1분 초과)입니다. 검증 회차 또는 포함할 알고리즘 수를 줄여주세요.`
+          : `현재 설정 기준 예상 소요 시간이 약 ${estimatedSeconds}초(1분 초과)입니다. 검증 회차, 회차당 게임 수, 또는 포함할 알고리즘 수를 줄여주세요.`,
       };
     }
   } else {
@@ -743,6 +899,7 @@ export async function optimizeLottoRatiosAsync(
     enabledMap: PredictorEnabledMap;
     vec: number[];
     btResult: BacktestResult;
+    searchMetrics: LottoRatioRawMetrics;
   }[] = [];
 
   eta.startPhase();
@@ -781,6 +938,7 @@ export async function optimizeLottoRatiosAsync(
         personalInput: opts.personalInput,
         manualPickHistory: opts.manualPickHistory,
         customPresets: [],
+        ...(plan ? { purchasePlan: plan } : {}),
       },
       undefined,
       abortedEarly ? undefined : shouldAbort,
@@ -793,7 +951,8 @@ export async function optimizeLottoRatiosAsync(
       return { status: 'aborted' };
     }
 
-    validated.push({ weights, enabledMap, vec: cand.vec, btResult });
+    const { baseHits: _b, tier: _t, score: _s, avgMatches: _a, tenPctCount: _c, sumSquares: _q, ...searchMetrics } = cand;
+    validated.push({ weights, enabledMap, vec: cand.vec, btResult, searchMetrics });
     eta.tick();
 
     onProgress?.({
@@ -818,6 +977,7 @@ export async function optimizeLottoRatiosAsync(
   const { ranked: finalRanked } = rankLottoRatioCandidates(
     validated.map((v) => ({
       vec: v.vec,
+      hitRounds: v.btResult.hitRounds,
       rank1: v.btResult.rankCounts.rank1,
       rank2: v.btResult.rankCounts.rank2,
       rank3: v.btResult.rankCounts.rank3,
@@ -852,6 +1012,7 @@ export async function optimizeLottoRatiosAsync(
       avgBaseHits,
       tier: item.tier,
       score: item.score,
+      searchMetrics: matched.searchMetrics,
     };
   });
 

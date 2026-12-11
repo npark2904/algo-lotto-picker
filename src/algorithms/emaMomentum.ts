@@ -1,5 +1,6 @@
 import { drawContainsNumber } from '../analytics/frequency';
 import type { LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
+import { resolveLearningDraws } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export const emaMomentumPredictor: LottoPredictor = {
@@ -9,9 +10,10 @@ export const emaMomentumPredictor: LottoPredictor = {
   description:
     '최근 회차에 더 큰 비중을 두어 요즘 당첨 흐름이 좋은 인기 번호를 포착합니다.',
   defaultWeight: 15,
+  periodUsage: { kind: 'window', minRounds: 13 },
 
   evaluate(ctx: PredictorContext): PredictorResult {
-    const draws = ctx.filteredDraws.length > 0 ? ctx.filteredDraws : ctx.allDraws;
+    const draws = resolveLearningDraws(ctx, 13);
     const halfLife = Math.max(3, ctx.params.emaHalfLife || 10);
     const n = draws.length;
 

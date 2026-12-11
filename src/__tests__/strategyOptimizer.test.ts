@@ -22,6 +22,8 @@ const ALL_ENABLED: PredictorEnabledMap = {
   emaMomentum: true,
   markovSynergy: true,
   hurstSpectral: false,
+  windowRule: false,
+  analogSegment: false,
   personalCondenser: true,
 };
 

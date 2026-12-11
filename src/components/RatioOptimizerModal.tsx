@@ -45,7 +45,8 @@ export interface RatioResultCardItem {
   totalCost: number;
   totalPrize: number;
   roiPct: number;
-  rankSummaryPills: { label: string; count: number; highlight?: boolean }[];
+  /** `text`, when given, is shown instead of "label count". */
+  rankSummaryPills: { label: string; count: number; highlight?: boolean; text?: string }[];
 }
 
 export type RatioOptimizerRunResponse =
@@ -106,8 +107,28 @@ interface RatioOptimizerModalProps {
     rankIdx: number,
     presetLabel?: string,
     validatedRounds?: number,
+    valEndRound?: number,
   ) => void;
   onClose: () => void;
+  /** Optional: replaces the title "AI 최적 비율 찾기 (5% 단위)". */
+  titleOverride?: string;
+  /** Optional: replaces the line under the title. */
+  subtitleOverride?: string;
+  /** Optional: replaces the footer's ranking-rule note. */
+  footerNoteOverride?: string;
+  /**
+   * Optional (lotto): the search follows a purchase plan. The games-per-round slider is replaced
+   * by this note and `defaultGamesPerRound` is passed as `gamesPerRound`.
+   */
+  planSummaryNote?: string;
+  /** Optional: one line under each result's apply button (what applying changes). */
+  applyNote?: string;
+  /** Optional: when no validation range is set, label the results as unvalidated. */
+  showNoValidationNote?: boolean;
+  /** Optional: default validation length (the latest N rounds, training ends just before). Default 20. */
+  defaultValidationRounds?: number;
+  /** Optional: algorithms ticked when nothing is saved yet. Default: every usable algorithm. */
+  defaultSelectedIds?: string[];
 }
 
 const PHASE_LABELS: Record<RatioOptimizerProgressState['phase'], string> = {
@@ -162,8 +183,17 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   onValidateItems,
   onApplyRatio,
   onClose,
+  titleOverride,
+  subtitleOverride,
+  footerNoteOverride,
+  planSummaryNote,
+  applyNote,
+  showNoValidationNote = false,
+  defaultValidationRounds = 20,
+  defaultSelectedIds,
 }) => {
   const minValidCutoff = computeMinValidCutoff(latestRound);
+  const defaultValRounds = Math.max(1, Math.floor(defaultValidationRounds));
   const savedPrefs = useMemo(() => readSavedRatioPrefs(kind), [kind]);
   const [modalSearchRounds, setModalSearchRounds] = useState<number>(() =>
     typeof savedPrefs?.searchRounds === 'number' && savedPrefs.searchRounds >= 5
@@ -173,14 +203,14 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   const [cutoffRound, setCutoffRound] = useState<number>(() =>
     typeof savedPrefs?.cutoffRound === 'number' && savedPrefs.cutoffRound > 0
       ? Math.max(minValidCutoff + 5, Math.min(latestRound, savedPrefs.cutoffRound))
-      : Math.max(minValidCutoff + 5, latestRound - 20),
+      : Math.max(minValidCutoff + 5, latestRound - defaultValRounds),
   );
   const [valStartRound, setValStartRound] = useState<number>(() => {
     if (typeof savedPrefs?.valStartRound === 'number') {
       if (savedPrefs.valStartRound === 0) return 0;
       return Math.max(1, Math.min(latestRound, savedPrefs.valStartRound));
     }
-    return Math.max(minValidCutoff + 1, latestRound - 19);
+    return Math.max(minValidCutoff + 1, latestRound - defaultValRounds + 1);
   });
   const [valEndRound, setValEndRound] = useState<number>(() => {
     if (typeof savedPrefs?.valEndRound === 'number') {
@@ -217,6 +247,10 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     if (Array.isArray(savedPrefs?.selectedIds)) {
       const kept = savedPrefs.selectedIds.filter((id: string) => validSet.has(id));
       if (kept.length > 0) return kept;
+    }
+    if (defaultSelectedIds) {
+      const preferred = defaultSelectedIds.filter((id) => validSet.has(id));
+      if (preferred.length > 0) return preferred;
     }
     return Array.from(validSet);
   });
@@ -349,7 +383,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     const searchCfg: RatioOptimizerSearchConfig = {
       testRounds: modalSearchRounds,
       cutoffRound: effectiveCutoffRound,
-      gamesPerRound: modalGamesPerRound,
+      gamesPerRound: planSummaryNote ? defaultGamesPerRound : modalGamesPerRound,
       unitMode: modalUnitMode,
       combosPerRound: modalCombosPerRound,
     };
@@ -405,7 +439,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
       className="strategy-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="AI 최적 비율 찾기"
+      aria-label={titleOverride ?? 'AI 최적 비율 찾기'}
       onClick={() => {
         if (!running) onClose();
       }}
@@ -418,9 +452,9 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
           <div className="row-wrap" style={{ gap: 8 }}>
             <Sliders size={18} color="#38bdf8" />
             <div>
-              <h3 style={{ margin: 0, fontSize: 16 }}>AI 최적 비율 찾기 (5% 단위)</h3>
-              <div className="muted" style={{ fontSize: 12 }}>
-                과거 구간 데이터로 최적 비율을 찾고, 원하는 최근 구간으로 바로 검증합니다
+              <h3 style={{ margin: 0, fontSize: 16 }}>{titleOverride ?? 'AI 최적 비율 찾기 (5% 단위)'}</h3>
+              <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                {subtitleOverride ?? '과거 구간 데이터로 최적 비율을 찾고, 원하는 최근 구간으로 바로 검증합니다'}
               </div>
             </div>
           </div>
@@ -451,7 +485,17 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
             drawDates={drawDates}
             disabled={running}
           >
-            {kind === 'lotto' && (
+            {kind === 'lotto' && planSummaryNote && (
+              <div className="timeline-slider-field">
+                <div className="timeline-slider-head">
+                  <strong className="optimizer-setting-label">구매 계획 기준</strong>
+                </div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {planSummaryNote}
+                </div>
+              </div>
+            )}
+            {kind === 'lotto' && !planSummaryNote && (
               <div className="timeline-slider-field">
                 <div className="timeline-slider-head">
                   <strong className="optimizer-setting-label">회차당 게임 수</strong>
@@ -732,6 +776,12 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
               {completed.items.map((item, idx) => {
                 const valSummary = validationResults?.[idx];
                 const applyTargetRounds = valSummary?.testedRounds ?? (plannedHoldoutRounds > 0 ? plannedHoldoutRounds : undefined);
+                // last round of the validated range, so the caller can re-run on the same range (optional arg)
+                const applyValEndRound = valSummary
+                  ? (lastValidatedRange?.end ?? valEndRound)
+                  : plannedHoldoutRounds > 0
+                    ? valEndRound
+                    : undefined;
                 const buildDefaultPresetName = (): string => {
                   if (!lastSearchConfig) return `최적 비율 ${item.rank}순위`;
                   const trainEnd = lastSearchConfig.cutoffRound;
@@ -779,7 +829,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                         type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() => {
-                          onApplyRatio(idx, undefined, applyTargetRounds);
+                          onApplyRatio(idx, undefined, applyTargetRounds, applyValEndRound);
                           onClose();
                         }}
                       >
@@ -787,6 +837,16 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                         {applyTargetRounds ? `적용 · 최근 ${applyTargetRounds}회 반영` : '이 비율 적용'}
                       </button>
                     </div>
+                    {applyNote && (
+                      <div className="muted" style={{ fontSize: 11.5, margin: '-4px 0 8px', textAlign: 'right' }}>
+                        {applyNote}
+                      </div>
+                    )}
+                    {showNoValidationNote && !valSummary && plannedHoldoutRounds <= 0 && (
+                      <div className="muted" style={{ fontSize: 11.5, marginBottom: 8, color: '#fcd34d' }}>
+                        검증 없음: 같은 구간에서 고른 성적입니다
+                      </div>
+                    )}
 
                     <div className="optimizer-assign-list">
                       {item.summaryParts.map((sp) => (
@@ -810,7 +870,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                               key={p.label}
                               className={`optimizer-stat-pill ${p.highlight ? 'hi' : ''}`}
                             >
-                              {p.label} {p.count}
+                              {p.text ?? `${p.label} ${p.count}`}
                             </span>
                           ))}
                         </div>
@@ -841,7 +901,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                                 key={p.label}
                                 className={`optimizer-stat-pill ${p.highlight ? 'hi' : ''}`}
                               >
-                                {p.label} {p.count}
+                                {p.text ?? `${p.label} ${p.count}`}
                               </span>
                             ))}
                           </div>
@@ -887,7 +947,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                         className="btn btn-sm btn-emerald"
                         disabled={!draftName.trim()}
                         onClick={() => {
-                          onApplyRatio(idx, draftName.trim(), applyTargetRounds);
+                          onApplyRatio(idx, draftName.trim(), applyTargetRounds, applyValEndRound);
                           onClose();
                         }}
                       >
@@ -904,7 +964,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
 
         <div className="strategy-modal-footer">
           <span className="muted" style={{ fontSize: 12 }}>
-            기본 당첨(평균 이상) + 상위 등수 균형 기준 · 언제든 중단 가능
+            {footerNoteOverride ?? '기본 당첨(평균 이상) + 상위 등수 균형 기준 · 언제든 중단 가능'}
           </span>
           <div className="row-wrap" style={{ gap: 10 }}>
             <button

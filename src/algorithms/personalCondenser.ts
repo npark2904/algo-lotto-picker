@@ -12,6 +12,7 @@ export const personalCondenserPredictor: LottoPredictor = {
   description:
     '내가 마킹한 1·2차 불운 역전 용지(최대 10게임)에서 반복 등장한 핵심 번호와 통계 지표를 결합해 점수를 계산합니다.',
   defaultWeight: 10,
+  periodUsage: { kind: 'full' },
 
   evaluate(ctx: PredictorContext): PredictorResult {
     const { excluded } = ctx.personalInput;

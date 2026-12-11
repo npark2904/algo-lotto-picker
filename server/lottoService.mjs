@@ -256,6 +256,8 @@ export async function syncDraws(options = {}) {
 
 const MAX_SLIPS = 20;
 const MAX_GAMES_PER_SLIP = 5;
+const MAX_FIXED_PER_SLIP = 5;
+const MAX_EXCLUDED_PER_SLIP = 20;
 const MAX_PERSONAL_GAMES_PER_SLIP = 5;
 const VALID_FILL_TYPES = new Set(['manual', 'semi', 'auto']);
 
@@ -461,64 +463,108 @@ function getDefaultPurchasePlan() {
   };
 }
 
+// Mirrors sanitizeNumberList in src/utils/purchasePlan.ts
+function sanitizeSlipNumberList(raw, maxCount, forbidden) {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set();
+  for (const item of raw) {
+    const n = Math.floor(Number(item));
+    if (!Number.isFinite(n) || n < 1 || n > 45) continue;
+    if (forbidden && forbidden.has(n)) continue;
+    seen.add(n);
+    if (seen.size >= maxCount) break;
+  }
+  if (seen.size === 0) return undefined;
+  return Array.from(seen).sort((a, b) => a - b);
+}
+
+// Mirrors recommendedPoolSize in src/utils/purchasePlan.ts
+function recommendedPoolSize(distinctGames) {
+  if (distinctGames <= 5) return 18;
+  if (distinctGames <= 15) return 28;
+  if (distinctGames <= 25) return 32;
+  if (distinctGames <= 40) return 36;
+  return 40;
+}
+
+function normalizeArrangement(raw, slips) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (raw.mode !== 'spread' && raw.mode !== 'concentrated') return undefined;
+  const distinctGames = slips.reduce((acc, slip) => acc + new Set(slip.rows).size, 0);
+  return {
+    mode: raw.mode,
+    poolSize: clampInt(raw.poolSize, 15, 45, recommendedPoolSize(distinctGames)),
+    ...(typeof raw.auto === 'boolean' ? { auto: raw.auto } : {}),
+  };
+}
+
 export function normalizePurchasePlan(raw) {
   if (raw && typeof raw === 'object') {
     if (Array.isArray(raw.slips) && raw.slips.length > 0) {
-      return {
-        slips: raw.slips.slice(0, MAX_SLIPS).map((item, idx) => {
-          const s = item && typeof item === 'object' ? item : {};
-          let rows;
-          if (Array.isArray(s.rows) && s.rows.length > 0) {
-            rows = canonicalizeSlipRows(s.rows);
+      const slips = raw.slips.slice(0, MAX_SLIPS).map((item, idx) => {
+        const s = item && typeof item === 'object' ? item : {};
+        let rows;
+        if (Array.isArray(s.rows) && s.rows.length > 0) {
+          rows = canonicalizeSlipRows(s.rows);
+        } else {
+          const totalGames = clampInt(s.totalGames, 1, MAX_GAMES_PER_SLIP, MAX_GAMES_PER_SLIP);
+          if (s.sameGamesPerSet !== undefined || s.duplicateSetCount !== undefined) {
+            const rawPerSet = clampInt(s.sameGamesPerSet, 1, totalGames, 1);
+            const maxSets = rawPerSet >= 2 ? Math.floor(totalGames / rawPerSet) : 0;
+            const rawSets = clampInt(
+              s.duplicateSetCount,
+              0,
+              maxSets,
+              rawPerSet >= 2 && maxSets >= 1 ? 1 : 0,
+            );
+            rows =
+              rawPerSet >= 2 && rawSets >= 1
+                ? buildRowsFromCounts(totalGames, rawPerSet, rawSets)
+                : SLIP_GROUP_KEYS.slice(0, totalGames);
+          } else if (s.sameNumberGames !== undefined) {
+            const legacySame = clampInt(s.sameNumberGames, 0, totalGames, 0);
+            rows =
+              legacySame >= 2
+                ? buildRowsFromCounts(totalGames, legacySame, 1)
+                : SLIP_GROUP_KEYS.slice(0, totalGames);
           } else {
-            const totalGames = clampInt(s.totalGames, 1, MAX_GAMES_PER_SLIP, MAX_GAMES_PER_SLIP);
-            if (s.sameGamesPerSet !== undefined || s.duplicateSetCount !== undefined) {
-              const rawPerSet = clampInt(s.sameGamesPerSet, 1, totalGames, 1);
-              const maxSets = rawPerSet >= 2 ? Math.floor(totalGames / rawPerSet) : 0;
-              const rawSets = clampInt(
-                s.duplicateSetCount,
-                0,
-                maxSets,
-                rawPerSet >= 2 && maxSets >= 1 ? 1 : 0,
-              );
-              rows =
-                rawPerSet >= 2 && rawSets >= 1
-                  ? buildRowsFromCounts(totalGames, rawPerSet, rawSets)
-                  : SLIP_GROUP_KEYS.slice(0, totalGames);
-            } else if (s.sameNumberGames !== undefined) {
-              const legacySame = clampInt(s.sameNumberGames, 0, totalGames, 0);
-              rows =
-                legacySame >= 2
-                  ? buildRowsFromCounts(totalGames, legacySame, 1)
-                  : SLIP_GROUP_KEYS.slice(0, totalGames);
-            } else {
-              rows = SLIP_GROUP_KEYS.slice(0, totalGames);
-            }
+            rows = SLIP_GROUP_KEYS.slice(0, totalGames);
           }
+        }
 
-          const customWeights =
-            s.customWeights && typeof s.customWeights === 'object' ? { ...s.customWeights } : undefined;
-          const customEnabled =
-            s.customEnabled && typeof s.customEnabled === 'object' ? { ...s.customEnabled } : undefined;
-          const customParams =
-            s.customParams && typeof s.customParams === 'object' ? { ...s.customParams } : undefined;
-          const customFilterConfig =
-            s.customFilterConfig && typeof s.customFilterConfig === 'object'
-              ? { ...s.customFilterConfig }
-              : undefined;
+        const customWeights =
+          s.customWeights && typeof s.customWeights === 'object' ? { ...s.customWeights } : undefined;
+        const customEnabled =
+          s.customEnabled && typeof s.customEnabled === 'object' ? { ...s.customEnabled } : undefined;
+        const customParams =
+          s.customParams && typeof s.customParams === 'object' ? { ...s.customParams } : undefined;
+        const customFilterConfig =
+          s.customFilterConfig && typeof s.customFilterConfig === 'object'
+            ? { ...s.customFilterConfig }
+            : undefined;
+        const fixedNumbers = sanitizeSlipNumberList(s.fixedNumbers, MAX_FIXED_PER_SLIP);
+        const excludedNumbers = sanitizeSlipNumberList(
+          s.excludedNumbers,
+          MAX_EXCLUDED_PER_SLIP,
+          new Set(fixedNumbers ?? []),
+        );
 
-          return {
-            id: typeof s.id === 'string' && s.id.trim() ? s.id : `slip-${idx + 1}`,
-            rows,
-            presetId:
-              typeof s.presetId === 'string' && s.presetId.trim() ? s.presetId : 'current',
-            ...(customWeights ? { customWeights } : {}),
-            ...(customEnabled ? { customEnabled } : {}),
-            ...(customParams ? { customParams } : {}),
-            ...(customFilterConfig ? { customFilterConfig } : {}),
-          };
-        }),
-      };
+        return {
+          id: typeof s.id === 'string' && s.id.trim() ? s.id : `slip-${idx + 1}`,
+          rows,
+          allowSameNumbersWithOtherSets: Boolean(s.allowSameNumbersWithOtherSets ?? false),
+          presetId:
+            typeof s.presetId === 'string' && s.presetId.trim() ? s.presetId : 'current',
+          ...(customWeights ? { customWeights } : {}),
+          ...(customEnabled ? { customEnabled } : {}),
+          ...(customParams ? { customParams } : {}),
+          ...(customFilterConfig ? { customFilterConfig } : {}),
+          ...(fixedNumbers ? { fixedNumbers } : {}),
+          ...(excludedNumbers ? { excludedNumbers } : {}),
+        };
+      });
+      const arrangement = normalizeArrangement(raw.arrangement, slips);
+      return arrangement ? { slips, arrangement } : { slips };
     }
 
     if (typeof raw.totalBudget === 'number' && Number.isFinite(raw.totalBudget)) {
@@ -565,6 +611,8 @@ export function getDefaultUserState() {
       emaMomentum: 15,
       markovSynergy: 15,
       hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
       personalCondenser: 10,
     },
     personalInput: normalizePersonalInput(null),

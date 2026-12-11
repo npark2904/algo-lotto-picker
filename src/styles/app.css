@@ -1313,6 +1313,19 @@ select {
   margin-bottom: 8px;
 }
 
+.algo-period-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  white-space: nowrap;
+}
+
 .algo-row-top {
   display: flex;
   align-items: center;
@@ -5293,3 +5306,301 @@ select {
 
 
 
+
+/* ---- Step 3 (전략 · 검증) cards ---- */
+.step-hero-card {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.step-hero-card .step-hero-desc {
+  margin-bottom: 0;
+}
+
+.arrangement-pool-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.arrangement-metric {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.arrangement-metric strong {
+  color: #34d399;
+}
+
+.bt-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.bt-personal-notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+  font-size: 11.5px;
+  color: #fde68a;
+  line-height: 1.5;
+}
+
+.bt-progress-box {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #bfdbfe;
+}
+
+.bt-progress-track {
+  width: 140px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.7);
+  overflow: hidden;
+}
+
+.bt-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #22d3ee);
+  transition: width 0.12s ease;
+}
+
+.bt-compare {
+  margin-top: 14px;
+}
+
+.bt-compare-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.bt-compare-head .muted {
+  font-size: 11.5px;
+}
+
+@media (max-width: 640px) {
+  .arrangement-pool-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* PRO automatic feature button (locked for non-PRO users) */
+.pro-action {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 100%;
+}
+.btn-premium.is-locked {
+  opacity: 0.78;
+}
+.pro-action-hint {
+  max-width: 300px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fde68a;
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+.pro-action-note {
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: right;
+}
+
+/* Auto arrangement (PRO) inside the arrangement card */
+.auto-arrangement-panel {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+.auto-arrangement-table {
+  margin-top: 10px;
+  display: grid;
+  gap: 3px;
+}
+.auto-arrangement-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 52px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.auto-arrangement-row.chosen {
+  background: rgba(56, 189, 248, 0.12);
+  font-weight: 700;
+}
+.auto-arrangement-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.15);
+  overflow: hidden;
+}
+.auto-arrangement-bar > span {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
+}
+.auto-arrangement-row > span:last-child {
+  text-align: right;
+}
+
+/* One-click auto setup (PRO) */
+.auto-setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.auto-setup-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.1);
+}
+.auto-setup-steps li > span {
+  font-weight: 700;
+}
+.auto-setup-steps li.active {
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.2);
+}
+.auto-setup-steps li.done {
+  color: #a7f3d0;
+  background: rgba(52, 211, 153, 0.15);
+}
+.auto-setup-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.auto-setup-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.auto-setup-summary .muted {
+  font-size: 11.5px;
+}
+.auto-setup-candidates summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+.auto-setup-candidates tr.chosen td {
+  font-weight: 700;
+  color: #7dd3fc;
+}
+.step-hero-card .card-header {
+  margin-bottom: 0;
+}
+@media (max-width: 640px) {
+  .auto-setup-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Algorithm scoreboard (free) and adaptive weights (PRO) inside the score strategy card */
+.scoreboard-panel {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.scoreboard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.scoreboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.scoreboard-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scoreboard-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.scoreboard-table td,
+.scoreboard-table th {
+  font-size: 12px;
+}
+.scoreboard-band.above {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+.scoreboard-band.below {
+  color: #fca5a5;
+}
+.scoreboard-band.within {
+  color: #94a3b8;
+}
+.adaptive-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.1);
+  color: #e0f2fe;
+  font-size: 12px;
+  line-height: 1.5;
+}

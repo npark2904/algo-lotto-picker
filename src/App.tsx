@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  completeEnabledMap,
+  completePredictorWeights,
   evaluateComposite,
   PREDICTOR_PRESETS,
   stripPersonalCondenser,
@@ -34,7 +36,7 @@ import { AuthGatePanel } from './components/AuthGatePanel';
 import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
-import { MobileStepNavigator } from './components/MobileStepNavigator';
+import { LOTTO_PREDICT_STEPS, MobileStepNavigator } from './components/MobileStepNavigator';
 import { NumericInput } from './components/NumericInput';
 import { NoticeModal } from './components/NoticeModal';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
@@ -70,6 +72,7 @@ import type {
   PredictorId,
   PredictorWeights,
   UserState,
+  TunedApplyOptions,
 } from './types/lotto';
 import {
   installAppBackGuard,
@@ -85,8 +88,16 @@ import {
 import {
   DEFAULT_PURCHASE_PLAN,
   groupTicketsBySlip,
+  ensureArrangement,
   normalizePurchasePlan,
+  resetSlipStrategies,
 } from './utils/purchasePlan';
+import { DEFAULT_PARAMS } from './utils/defaults';
+import { applySnapshotToPlan, type StrategySnapshot } from './utils/strategySnapshot';
+import { useArrangementMetric } from './hooks/useArrangementMetric';
+import { ADAPTIVE_PRESET_ID } from './analytics/adaptiveWeights';
+import { useAdaptiveStrategy } from './hooks/useAdaptiveStrategy';
+import { useAutoArrangement } from './hooks/useAutoArrangement';
 import {
   consumeInstallQueryFlag,
   detectMobileInstallEnv,
@@ -104,6 +115,8 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   emaMomentum: 15,
   markovSynergy: 15,
   hurstSpectral: 0,
+  windowRule: 0,
+  analogSegment: 0,
   personalCondenser: 10,
 };
 
@@ -113,15 +126,11 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   emaMomentum: true,
   markovSynergy: true,
   hurstSpectral: false,
+  windowRule: false,
+  analogSegment: false,
   personalCondenser: true,
 };
 
-const DEFAULT_PARAMS: AlgorithmParams = {
-  tolerancePct: 2.5,
-  convergenceWindowOverride: null,
-  emaHalfLife: 10,
-  markovBlend: 0.7,
-};
 
 const PERIOD_OPTIONS: { id: PeriodPreset; label: string }[] = [
   { id: '3m', label: '최근 3개월' },
@@ -143,7 +152,7 @@ function createDefaultUserState(): UserState {
     params: { ...DEFAULT_PARAMS },
     filterConfig: { ...DEFAULT_COMBINATION_FILTER },
     personalInput: DEFAULT_PERSONAL_INPUT,
-    purchasePlan: DEFAULT_PURCHASE_PLAN,
+    purchasePlan: ensureArrangement(DEFAULT_PURCHASE_PLAN),
   };
 }
 
@@ -158,6 +167,8 @@ export const App: React.FC = () => {
   const [topMenu, setTopMenu] = useState<TopMenu>('info');
   const [infoSub, setInfoSub] = useState<InfoSubMenu>('convergence');
   const [predictStep, setPredictStep] = useState<PredictStep>(1);
+  // "다시 섞기" presses in step 4 (screen state only, not saved)
+  const [reshuffleCount, setReshuffleCount] = useState(0);
 
   const [authLoading, setAuthLoading] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -240,19 +251,26 @@ export const App: React.FC = () => {
     const normalized: UserState = {
       ...createDefaultUserState(),
       ...stateRes,
+      // state saved before an algorithm existed has no key for it: missing → 0 / off
+      weights: stateRes.weights ? completePredictorWeights(stateRes.weights) : { ...DEFAULT_WEIGHTS },
+      customPresets: (stateRes.customPresets ?? []).map((cp) => ({
+        ...cp,
+        weights: completePredictorWeights(cp.weights),
+        enabled: completeEnabledMap(cp.enabled),
+      })),
       personalInput: normalizePersonalInput(stateRes.personalInput),
-      purchasePlan: normalizePurchasePlan(stateRes.purchasePlan),
+      purchasePlan: ensureArrangement(normalizePurchasePlan(stateRes.purchasePlan)),
     };
     setUserState(normalized);
 
     if (stateRes.enabledMap) {
-      setEnabledMap({ ...DEFAULT_ENABLED, ...stateRes.enabledMap });
+      setEnabledMap(completeEnabledMap({ ...DEFAULT_ENABLED, ...stateRes.enabledMap }));
     } else {
       const restoredPreset =
         PREDICTOR_PRESETS.find((p) => p.id === stateRes.activePreset) ||
         stateRes.customPresets?.find((p) => p.id === stateRes.activePreset);
       if (restoredPreset) {
-        setEnabledMap({ ...restoredPreset.enabled });
+        setEnabledMap(completeEnabledMap(restoredPreset.enabled));
       } else {
         setEnabledMap({ ...DEFAULT_ENABLED });
       }
@@ -670,7 +688,9 @@ export const App: React.FC = () => {
     const currentPresetObj =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset) ||
       userState.customPresets.find((p) => p.id === userState.activePreset);
-    const currentLabel = currentPresetObj?.label ?? '현재 조정 비율';
+    const currentLabel =
+      currentPresetObj?.label ??
+      (userState.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '현재 조정 비율');
 
     const ctx = {
       allDraws,
@@ -710,6 +730,8 @@ export const App: React.FC = () => {
             ['emaMomentum', '모멘텀'],
             ['markovSynergy', '연관'],
             ['hurstSpectral', '변곡공명'],
+            ['windowRule', '구간규칙'],
+            ['analogSegment', '유사구간'],
             ['personalCondenser', '불운역전'],
           ] as const
         )
@@ -800,6 +822,7 @@ export const App: React.FC = () => {
     userState.weights,
   ]);
 
+  const arrangementSeed = nextRound * 1000 + reshuffleCount;
   const generatedTickets = useMemo(() => {
     return generateTickets(evaluation, userState.personalInput, filterConfig, {
       samplingMode: 'top',
@@ -807,6 +830,7 @@ export const App: React.FC = () => {
       includeBonus,
       purchasePlan: userState.purchasePlan,
       slipEvaluations,
+      arrangementSeed,
     });
   }, [
     evaluation,
@@ -816,7 +840,40 @@ export const App: React.FC = () => {
     filterConfig,
     allDraws,
     includeBonus,
+    arrangementSeed,
   ]);
+
+  const arrangementMetric = useArrangementMetric({
+    tickets: generatedTickets,
+    evaluation,
+    personalInput: userState.personalInput,
+    filterConfig,
+    purchasePlan: userState.purchasePlan,
+    slipEvaluations,
+    arrangementSeed,
+  });
+
+  const autoArrangement = useAutoArrangement({
+    isPremium: Boolean(authUser?.isPremium),
+    evaluation,
+    personalInput: userState.personalInput,
+    filterConfig,
+    purchasePlan: userState.purchasePlan,
+    slipEvaluations,
+    arrangementSeed,
+    onChangePurchasePlan: (next) => persistUserState({ ...userState, purchasePlan: next }),
+  });
+
+  const handleRestoreSettings = (snapshot: StrategySnapshot) => {
+    setEnabledMap({ ...snapshot.enabledMap });
+    persistUserState({
+      ...userState,
+      activePreset: snapshot.activePreset,
+      weights: { ...snapshot.weights },
+      enabledMap: { ...snapshot.enabledMap },
+      purchasePlan: applySnapshotToPlan(userState.purchasePlan, snapshot),
+    });
+  };
 
   const handleSelectPreset = (presetId: string) => {
     const found =
@@ -862,6 +919,7 @@ export const App: React.FC = () => {
       activePreset: userState.activePreset === presetId ? 'custom' : userState.activePreset,
       customPresets: userState.customPresets.filter((p) => p.id !== presetId),
       purchasePlan: {
+        ...normalizedPlan,
         slips: normalizedPlan.slips.map((slip) =>
           slip.presetId === presetId ? { ...slip, presetId: 'balanced' } : slip,
         ),
@@ -891,10 +949,16 @@ export const App: React.FC = () => {
     nextWeights: PredictorWeights,
     nextEnabled: PredictorEnabledMap,
     presetLabel?: string,
+    options?: TunedApplyOptions,
   ) => {
     const cleanWeights = { ...nextWeights };
     const cleanEnabled = { ...nextEnabled };
     setEnabledMap(cleanEnabled);
+    // one save for weights and slips: two saves from the same render would overwrite each other
+    let nextPlan = userState.purchasePlan;
+    if (options?.resetSlipStrategies) nextPlan = resetSlipStrategies(nextPlan);
+    if (options?.arrangement) nextPlan = { ...nextPlan, arrangement: { ...options.arrangement } };
+    const planPatch = nextPlan !== userState.purchasePlan ? { purchasePlan: nextPlan } : {};
     const trimmed = presetLabel?.trim();
     if (trimmed) {
       const newPreset = {
@@ -906,6 +970,7 @@ export const App: React.FC = () => {
       };
       persistUserState({
         ...userState,
+        ...planPatch,
         activePreset: newPreset.id,
         weights: cleanWeights,
         enabledMap: cleanEnabled,
@@ -914,12 +979,26 @@ export const App: React.FC = () => {
     } else {
       persistUserState({
         ...userState,
-        activePreset: 'custom',
+        ...planPatch,
+        activePreset: options?.activePreset ?? 'custom',
         weights: cleanWeights,
         enabledMap: cleanEnabled,
       });
     }
   };
+
+  const adaptiveStrategy = useAdaptiveStrategy({
+    isPremium: Boolean(authUser?.isPremium),
+    allDraws,
+    periodPreset: predictPeriodPreset,
+    params,
+    includeBonus,
+    activePreset: userState.activePreset,
+    weights: userState.weights,
+    enabledMap,
+    onApply: (nextWeights, nextEnabled, activePreset) =>
+      handleApplyTunedWeights(nextWeights, nextEnabled, undefined, { activePreset }),
+  });
 
   const handleChangeParams = (nextParams: AlgorithmParams) => {
     setParams(nextParams);
@@ -954,7 +1033,10 @@ export const App: React.FC = () => {
     const normalizedPlan = normalizePurchasePlan(userState.purchasePlan);
     const slipGroups = groupTicketsBySlip(ticketsToSave, normalizedPlan);
     const slipLabels = slipGroups.map(
-      (g) => g.strategyLabel?.trim() || presetObj?.label || '사용자 맞춤 복합',
+      (g) =>
+        g.strategyLabel?.trim() ||
+        presetObj?.label ||
+        (userState.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '사용자 맞춤 복합'),
     );
     const uniqueSlipLabels = Array.from(new Set(slipLabels));
     const resolvedPresetName =
@@ -1192,7 +1274,11 @@ export const App: React.FC = () => {
 
       <div className="workspace-body">
         {topMenu === 'predict' && (
-          <MobileStepNavigator step={predictStep} onChangeStep={handleSelectPredictStep} />
+          <MobileStepNavigator
+            step={predictStep}
+            steps={LOTTO_PREDICT_STEPS}
+            onChangeStep={(next) => handleSelectPredictStep(Math.min(4, next) as PredictStep)}
+          />
         )}
         <aside className="sidebar">
           <div className={`sidebar-card ${topMenu === 'predict' ? 'sidebar-card-predict-steps' : ''}`}>
@@ -1266,26 +1352,15 @@ export const App: React.FC = () => {
                   onClick={() => handleSelectPredictStep(3)}
                 >
                   <span className="step-badge">3</span>
-                  <span>전략 · 알고리즘 튜닝</span>
+                  <span>전략 · 검증</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
                 <button
                   type="button"
-                  className={`sidebar-item ${
-                    predictStep === 4 ? 'active' : predictStep > 4 ? 'done' : ''
-                  }`}
+                  className={`sidebar-item ${predictStep === 4 ? 'active' : ''}`}
                   onClick={() => handleSelectPredictStep(4)}
                 >
                   <span className="step-badge">4</span>
-                  <span>전략 적용/검증</span>
-                  {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-item ${predictStep === 5 ? 'active' : ''}`}
-                  onClick={() => handleSelectPredictStep(5)}
-                >
-                  <span className="step-badge">5</span>
                   <span>최종 추천 번호</span>
                   {!authUser && <Lock size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />}
                 </button>
@@ -1494,6 +1569,11 @@ export const App: React.FC = () => {
                   }
                   onChangeFilterConfig={handleChangeFilterConfig}
                   onSaveTickets={handleSaveTickets}
+                  arrangementMetric={arrangementMetric}
+                  autoArrangement={autoArrangement}
+                  adaptiveStrategy={adaptiveStrategy}
+                  onReshuffle={() => setReshuffleCount((c) => c + 1)}
+                  onRestoreSettings={handleRestoreSettings}
                 />
               )}
 
