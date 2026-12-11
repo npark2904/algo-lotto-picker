@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
   BookmarkCheck,
   BookmarkPlus,
   Check,
@@ -9,6 +10,7 @@ import {
   Copy,
   Edit3,
   FolderOpen,
+  Pin,
   Plus,
   Shield,
   Shuffle,
@@ -516,7 +518,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 <Wallet size={20} color="#38bdf8" /> 2단계: 구매 계획
               </h2>
               <p className="step-hero-desc">
-                구매할 용지 장수와 각 용지의 게임 구성(신규·복사)을 정하세요.
+                구매할 용지 장수와 각 용지의 게임 구성(신규·복사)을 정하세요. 용지마다 꼭 넣을 번호(고정수)와 뺄 번호(제외수)도 정할 수 있습니다.
               </p>
             </div>
             <span className="tag tag-blue">
@@ -677,6 +679,52 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     </div>
                   </div>
 
+                  <div className="plan-slip-numbers-bar">
+                    <button
+                      type="button"
+                      className={`plan-slip-num-pill ${(slip.fixedNumbers?.length ?? 0) > 0 ? 'has-fixed' : ''}`}
+                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'fixed' })}
+                      title="이 용지의 모든 게임에 꼭 넣을 번호"
+                    >
+                      <Pin size={12} style={{ flexShrink: 0 }} />
+                      <span>
+                        고정수 {(slip.fixedNumbers?.length ?? 0) > 0 ? slip.fixedNumbers!.join(',') : '없음'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`plan-slip-num-pill ${(slip.excludedNumbers?.length ?? 0) > 0 ? 'has-excluded' : ''}`}
+                      onClick={() => setNumberModalState({ slipIdx: sIdx, tab: 'excluded' })}
+                      title="이 용지에서 쓰지 않을 번호"
+                    >
+                      <Ban size={12} style={{ flexShrink: 0 }} />
+                      <span>
+                        제외수 {(slip.excludedNumbers?.length ?? 0) > 0 ? slip.excludedNumbers!.join(',') : '없음'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="dup-switch-row paper">
+                    <span className="dup-switch-label">다른 용지와 같은 번호 허용</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(slip.allowSameNumbersWithOtherSets)}
+                      aria-label={`${sIdx + 1}번째 용지 다른 용지와 같은 번호 허용`}
+                      className={`dup-switch-btn ${slip.allowSameNumbersWithOtherSets ? 'on' : 'off'}`}
+                      onClick={() =>
+                        updateSlip(sIdx, { allowSameNumbersWithOtherSets: !slip.allowSameNumbersWithOtherSets })
+                      }
+                    >
+                      <span className="dup-switch-track">
+                        <span className="dup-switch-thumb" />
+                      </span>
+                      <span className="dup-switch-state">
+                        {slip.allowSameNumbersWithOtherSets ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  </div>
+
                   <div className="plan-slip-footer">
                     <span>
                       구성: <strong>{formatSlipGroupsSummary(rows)}</strong>
@@ -720,7 +768,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 3: Strategy & validation (score strategy → arrangement → per-slip settings → validation) */}
+      {/* STEP 3: Strategy & validation (score strategy → arrangement → validation) */}
       {step === 3 && (
         <div className="step2-stack">
           <div className="card step-hero-card">
@@ -839,10 +887,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             personalInput={personalInput}
             manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
-            onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
-            onToggleSlipAllowDuplicate={(slipIdx, allow) =>
-              updateSlip(slipIdx, { allowSameNumbersWithOtherSets: allow })
-            }
             onApplyTunedWeights={onApplyTunedWeights}
             ratioOptimizerOpen={ratioOptimizerOpen}
             onCloseRatioOptimizer={() => setRatioOptimizerOpen(false)}
@@ -1394,7 +1438,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   </span>
                 </h2>
                 <p className="step-hero-desc">
-                  3단계에서 정한 전략·번호 배치·용지별 설정으로 계산된 최종 추천 번호입니다.
+                  2단계 구매 계획과 3단계에서 정한 전략·번호 배치로 계산된 최종 추천 번호입니다.
                 </p>
               </div>
               {isSpreadArrangement && (

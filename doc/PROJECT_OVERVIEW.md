@@ -72,7 +72,7 @@ lottoPGC/
     │   ├── autoSetup.ts             # 원클릭 자동 설정
     │   └── convergence.ts, frequency.ts, personalLuck.ts
     ├── hooks/                       # useArrangementMetric, useAutoArrangement
-    ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, SlipSettingsCard, BacktestTab
+    ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, BacktestTab
     ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts
     ├── utils/                       # purchasePlan(계획 정규화), combinatorics(필터·채점), secureRng, strategyRatio …
     └── p720/                        # 연금복권 720+ 앱(로또 작업에서 수정하지 않음)
@@ -93,7 +93,7 @@ lottoPGC/
 
 ### 4.2 번호 뽑기 마법사 (4단계)
 1. **불운 역전 마킹(선택):** 7×7 용지 화면에서 1차·2차 직감 번호와 제외수를 고릅니다.
-2. **구매 계획:** 용지(5줄) 수, 줄별 그룹, 용지별 고정수·제외수, "다른 세트와 같은 번호 허용" 여부를 정합니다.
+2. **구매 계획:** 용지(5줄) 수, 줄별 그룹, 용지별 고정수·제외수, "다른 용지와 같은 번호 허용" 여부를 정합니다. 모두 용지 카드 안에 있습니다.
 3. **전략 · 검증:** 위에서 아래로 다음 카드가 있습니다.
 
    | 카드 | 내용 | PRO 버튼 |
@@ -101,7 +101,6 @@ lottoPGC/
    | 자동 설정 | 원클릭 자동 설정 | 원클릭 자동 설정 |
    | 점수 전략 | 참고 기간, 프리셋, 알고리즘 슬라이더, 고급 설정 | 자동 전략 찾기 |
    | 번호 배치 | 분산/집중, 풀 크기 슬라이더, 회차 당첨 확률 | 자동 배치 맞춤 |
-   | 용지별 설정 | 고정수·제외수·중복 허용(접힘). Phase 7 G3에서 2단계로 옮길 예정 | — |
    | 검증 | 백테스트 실행, 결과 요약, 비교 목록, 상세 | — |
 
 4. **최종 추천 번호:** 용지 단위로 출력하고, 다시 섞기와 저장을 합니다.

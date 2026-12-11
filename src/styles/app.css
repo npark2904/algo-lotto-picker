@@ -4970,28 +4970,8 @@ select {
   margin-bottom: 12px;
 }
 
-.bt-plan-slip-compact {
-  border-radius: 11px;
-}
 
-.bt-slip-group-pill {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
 
-.bt-slip-numbers-compact {
-  border-bottom: none;
-  border-radius: 0 0 9px 9px;
-  padding-top: 8px;
-  padding-bottom: 10px;
-}
 
 .bt-run-toolbar {
   display: flex;
@@ -5337,17 +5317,6 @@ select {
   color: #34d399;
 }
 
-.bt-collapse-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
 
 .bt-personal-notice {
   margin-bottom: 12px;

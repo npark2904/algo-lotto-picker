@@ -36,8 +36,6 @@ import { BacktestDetailModal } from './BacktestDetailModal';
 import { NumericInput } from './NumericInput';
 import type { OptimizerValidationSummary } from './OptimizerScopeFields';
 import type { RatioOptimizerRunResponse } from './RatioOptimizerModal';
-import { SlipSettingsCard } from './SlipSettingsCard';
-import type { SlipNumberTab } from './SlipNumberModal';
 
 /**
  * Algorithms ticked by default in "자동 전략 찾기": the two research algorithms (default weight 0)
@@ -66,8 +64,6 @@ interface BacktestTabProps {
   personalInput: PersonalCondenserInput;
   manualPickHistory: ManualPickRecord[];
   purchasePlan: PurchasePlan;
-  onOpenSlipNumberModal: (slipIdx: number, tab: SlipNumberTab) => void;
-  onToggleSlipAllowDuplicate: (slipIdx: number, allow: boolean) => void;
   onApplyTunedWeights: (
     weights: PredictorWeights,
     enabledMap: PredictorEnabledMap,
@@ -139,8 +135,8 @@ function resultRangeOf(result: BacktestResult | null): { start: number; end: num
 }
 
 /**
- * Step 3 lower half: per-slip settings card, validation card (always the real purchase plan),
- * comparison list and the two optimizer modals.
+ * Step 3 lower half: validation card (always the real purchase plan), comparison list and
+ * the ratio optimizer modal.
  */
 export const BacktestTab: React.FC<BacktestTabProps> = ({
   allDraws,
@@ -155,8 +151,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   personalInput,
   manualPickHistory,
   purchasePlan,
-  onOpenSlipNumberModal,
-  onToggleSlipAllowDuplicate,
   onApplyTunedWeights,
   ratioOptimizerOpen,
   onCloseRatioOptimizer,
@@ -318,13 +312,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
 
   return (
     <>
-      <SlipSettingsCard
-        planSlips={planSlips}
-        planSummary={planSummary}
-        onOpenSlipNumberModal={onOpenSlipNumberModal}
-        onToggleSlipAllowDuplicate={onToggleSlipAllowDuplicate}
-      />
-
       <div className="card">
         <div className="card-header bt-card-header">
           <div>
