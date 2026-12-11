@@ -1,6 +1,5 @@
 import { Check, Loader2, Wand2, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import type { AutoArrangementResult } from '../analytics/autoArrangement';
 import {
   AUTO_SETUP_TRAIN_ROUNDS,
   AUTO_SETUP_VALIDATION_ROUNDS,
@@ -23,7 +22,7 @@ import type {
 import { useBackOverlay } from '../utils/backNavigation';
 
 export interface AutoSetupOutcome {
-  arrangement: AutoArrangementResult;
+  arrangement: { poolSize: number };
   setup: AutoSetupResult;
 }
 
@@ -39,8 +38,8 @@ interface AutoSetupModalProps {
   customPresets: CustomPreset[];
   purchasePlan: PurchasePlan;
   candidates: AutoSetupCandidate[];
-  /** Step 1: pool size for the plan (balanced, 90%), computed without saving. */
-  computeArrangement: () => AutoArrangementResult;
+  /** Step 1: pool size for the plan (`recommendedPoolSize`), computed without saving. */
+  computeArrangement: () => { poolSize: number };
   onApply: (outcome: AutoSetupOutcome, showFinalNumbers: boolean) => void;
   onClose: () => void;
 }
@@ -97,7 +96,7 @@ export const AutoSetupModal: React.FC<AutoSetupModalProps> = (props) => {
           customPresets: p.customPresets,
           purchasePlan: {
             ...p.purchasePlan,
-            arrangement: { mode: 'spread', poolSize: arrangement.poolSize, auto: p.purchasePlan.arrangement?.auto },
+            arrangement: { mode: 'spread', poolSize: arrangement.poolSize },
           },
           candidates: p.candidates,
         },
@@ -142,7 +141,7 @@ export const AutoSetupModal: React.FC<AutoSetupModalProps> = (props) => {
             <div>
               <h3 style={{ margin: 0, fontSize: 16 }}>원클릭 자동 설정</h3>
               <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-                과거 구간에서 성적이 좋았던 설정을 찾습니다. 과거 성적은 다음 추첨 결과와 무관할 수 있습니다.
+                과거 구간에서 성적이 좋았던 설정을 찾습니다.
               </div>
             </div>
           </div>
@@ -236,7 +235,7 @@ const AutoSetupSummary: React.FC<{ outcome: AutoSetupOutcome }> = ({ outcome }) 
       <div className="auto-setup-summary">
         <div>
           <span className="muted">번호 배치</span>
-          <strong>분산 배치 · 상위 {arrangement.poolSize}개</strong>
+          <strong>분산 배치 · 후보 {arrangement.poolSize}개</strong>
         </div>
         <div>
           <span className="muted">점수 전략</span>

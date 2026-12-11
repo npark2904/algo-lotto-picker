@@ -68,15 +68,14 @@ import {
   MAX_GAMES_PER_SLIP,
   MAX_SLIPS,
   normalizePurchasePlan,
+  recommendedPoolSize,
   ROW_LETTERS,
   summarizePurchasePlan,
 } from '../utils/purchasePlan';
 import { useBackOverlay } from '../utils/backNavigation';
 import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { ArrangementCard, type ArrangementMetric } from './ArrangementCard';
-import { AutoArrangementPanel } from './AutoArrangementPanel';
 import { ProActionButton } from './ProActionButton';
-import type { AutoArrangementControls } from '../hooks/useAutoArrangement';
 import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
 import { NumericInput } from './NumericInput';
@@ -133,8 +132,6 @@ interface PredictorTabProps {
   onSaveTickets: (onSaved?: (savedCount: number) => void) => void;
   /** Round-hit probability of the current final games (computed in App, debounced). */
   arrangementMetric: ArrangementMetric | null;
-  /** PRO "자동 배치 맞춤" (fit and options). */
-  autoArrangement: AutoArrangementControls;
   /** Step 4: rebuild the spread arrangement with another seed. */
   onReshuffle: () => void;
   /** Comparison list: restore the settings behind a stored result. */
@@ -177,7 +174,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   onChangeFilterConfig,
   onSaveTickets,
   arrangementMetric,
-  autoArrangement,
   onReshuffle,
   onRestoreSettings,
 }) => {
@@ -805,7 +801,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               customPresets={customPresets}
               purchasePlan={normalizedPlan}
               candidates={buildAutoSetupCandidates()}
-              computeArrangement={() => autoArrangement.compute(0.9)}
+              computeArrangement={() => ({ poolSize: recommendedPoolSize(countDistinctGames(normalizedPlan)) })}
               onApply={(outcome, showFinal) => {
                 const chosen = outcome.setup.chosen;
                 onApplyTunedWeights(chosen.weights, chosen.enabled, undefined, {
@@ -813,7 +809,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   arrangement: {
                     mode: 'spread',
                     poolSize: outcome.arrangement.poolSize,
-                    auto: currentArrangement.auto ?? false,
                   },
                   activePreset: chosen.id === AUTO_SETUP_CURRENT_ID ? activePreset : chosen.id,
                 });
@@ -848,31 +843,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
 
           <ArrangementCard
             arrangement={currentArrangement}
-            distinctGames={countDistinctGames(normalizedPlan)}
             metric={arrangementMetric}
             onChange={(next) => onChangePurchasePlan({ ...normalizedPlan, arrangement: next })}
-            headerAction={
-              <ProActionButton
-                label="자동 배치 맞춤"
-                isPremium={isPremium}
-                disabled={currentArrangement.mode !== 'spread' || autoArrangement.running}
-                disabledHint={currentArrangement.mode !== 'spread' ? '분산 배치에서 쓸 수 있습니다' : undefined}
-                onClick={autoArrangement.run}
-                manualHint="후보 번호 슬라이더(아래 확률을 보며)"
-                title="게임 수·고정수·제외수를 반영해, 당첨 확률이 가장 높은 후보 번호 개수 중 가장 적은 것을 넣습니다"
-              />
-            }
-          >
-            {isPremium && (
-              <AutoArrangementPanel
-                controls={autoArrangement}
-                arrangement={currentArrangement}
-                onChangeAuto={(auto) =>
-                  onChangePurchasePlan({ ...normalizedPlan, arrangement: { ...currentArrangement, auto } })
-                }
-              />
-            )}
-          </ArrangementCard>
+          />
 
           <BacktestTab
             allDraws={allDraws}

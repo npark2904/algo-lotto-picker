@@ -200,7 +200,7 @@ export interface ArrangementConfig {
   mode: ArrangementMode;
   /** 15~45. Used only in spread mode: how many top-scored numbers the tickets may use. */
   poolSize: number;
-  /** PRO "keep auto arrangement" flag. The engine does not read it. */
+  /** Retired PRO "keep auto arrangement" flag (Phase 7: the pool size always follows the table). Kept so old saved states parse; nothing reads it. */
   auto?: boolean;
 }
 

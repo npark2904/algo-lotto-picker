@@ -596,11 +596,14 @@ function lotto_sanitize_slip_number_list($raw, $maxCount, $forbidden) {
 
 // Mirrors recommendedPoolSize in src/utils/purchasePlan.ts
 function lotto_recommended_pool_size($distinctGames) {
-    if ($distinctGames <= 5) return 18;
-    if ($distinctGames <= 15) return 28;
-    if ($distinctGames <= 25) return 32;
-    if ($distinctGames <= 40) return 36;
-    return 40;
+    if ($distinctGames <= 3) return 15;
+    if ($distinctGames <= 4) return 21;
+    if ($distinctGames <= 5) return 24;
+    if ($distinctGames <= 6) return 28;
+    if ($distinctGames <= 7) return 32;
+    if ($distinctGames <= 12) return 36;
+    if ($distinctGames <= 14) return 40;
+    return 45;
 }
 
 function lotto_normalize_arrangement($raw, $slips) {

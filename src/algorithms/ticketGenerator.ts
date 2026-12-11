@@ -22,6 +22,7 @@ import {
   createSpreadState,
   mixSeed,
   removeGamesFromSpreadState,
+  MAX_NUMBER_BONUS,
   spreadArrangeGames,
   type SpreadState,
 } from './spreadArrangement';
@@ -568,6 +569,26 @@ function resolveSpreadPool(req: SlipComboRequest, poolSize: number): number[] {
 }
 
 /**
+ * Spread arrangement tie-break (Phase 7 G5): the SPREAD_TOP_TIER best-scored numbers get a bonus,
+ * so among arrangements with equal coverage the top numbers are grouped together. Only the set of
+ * top numbers matters (not their order), which keeps the optimizers' arrangement cache useful:
+ * five rank tiers were measured to cut the cache hit rate to ~20% and make the ratio search ~5×
+ * slower, the top-9 set keeps it near 90% at 45 numbers.
+ */
+export const SPREAD_TOP_TIER = 9;
+
+function spreadTopTier(sortedPool: number[]): number[] {
+  return sortedPool.slice(0, SPREAD_TOP_TIER);
+}
+
+/** Tie-break bonus of the spread arrangement: MAX_NUMBER_BONUS for the top tier, 0 otherwise. */
+export function spreadNumberBonus(sortedPool: number[]): Float64Array {
+  const bonus = new Float64Array(46);
+  for (const x of spreadTopTier(sortedPool)) bonus[x] = MAX_NUMBER_BONUS;
+  return bonus;
+}
+
+/**
  * Spread mode: identifies everything about one slip's request that can change its games, apart
  * from the shared coverage state and the combinations already taken. Requests of the same slip
  * with equal keys produce the same games from the same state. Concentrated mode: null (the games
@@ -580,7 +601,8 @@ export function spreadRequestKey(req: SlipComboRequest): string | null {
   const quotaKey = q
     ? `${[...q.setA].sort((a, b) => a - b).join('.')}/${[...q.setB].sort((a, b) => a - b).join('.')}/${q.minA}-${q.maxA}/${q.minB}-${q.maxB}`
     : '-';
-  return `${pool.join('.')}|${quotaKey}`;
+  const topKey = [...spreadTopTier(req.sortedPool)].sort((a, b) => a - b).join('.');
+  return `${pool.join('.')}|${topKey}|${quotaKey}`;
 }
 
 /**
@@ -611,6 +633,7 @@ export function selectSlipCombinations(req: SlipComboRequest): TopComboResult[] 
     usedKeys: req.takenKeys,
     rng: createSeededRng(req.seed ?? 0),
     fallbackPool: req.sortedPool,
+    numberBonus: spreadNumberBonus(req.sortedPool),
   });
   return games.map((numbers) => ({ numbers, scoreSum: comboScoreSum(numbers, req.scores) }));
 }

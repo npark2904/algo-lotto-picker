@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PREDICTOR_PRESETS } from '../algorithms/registry';
-import { createSeededRng } from '../algorithms/spreadArrangement';
-import { generateTickets, selectSlipCombinations } from '../algorithms/ticketGenerator';
+import { createSeededRng, MAX_NUMBER_BONUS } from '../algorithms/spreadArrangement';
+import {
+  generateTickets,
+  selectSlipCombinations,
+  spreadNumberBonus,
+  spreadRequestKey,
+  type SlipComboRequest,
+} from '../algorithms/ticketGenerator';
 import { runWalkForwardBacktest } from '../analytics/backtest';
 import {
   estimateRoundHitProbability,
@@ -26,6 +32,7 @@ import {
   ensureArrangement,
   normalizePurchasePlan,
   recommendedPoolSize,
+  withAutoPoolSize,
 } from '../utils/purchasePlan';
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
@@ -369,23 +376,32 @@ describe('purchase plan arrangement normalization', () => {
       poolSize: 22,
     });
     // invalid pool size falls back to the recommended size for the plan
-    expect(normalizePurchasePlan({ ...base, arrangement: { mode: 'spread', poolSize: 'x' } }).arrangement?.poolSize).toBe(18);
+    expect(normalizePurchasePlan({ ...base, arrangement: { mode: 'spread', poolSize: 'x' } }).arrangement?.poolSize).toBe(15); // 3 games
     expect(normalizePurchasePlan({ ...base, arrangement: { mode: 'other', poolSize: 20 } }).arrangement).toBeUndefined();
   });
 
   it('ensureArrangement fills spread with the recommended pool only when missing', () => {
     const plan = normalizePurchasePlan({ slips: [{ id: 's1', rows: ['A', 'A', 'B', 'C', 'D'] }] });
     expect(countDistinctGames(plan)).toBe(4);
-    expect(ensureArrangement(plan).arrangement).toEqual({ mode: 'spread', poolSize: 18, auto: false });
+    expect(ensureArrangement(plan).arrangement).toEqual({ mode: 'spread', poolSize: 21, auto: false });
     const existing = { ...plan, arrangement: { mode: 'concentrated' as const, poolSize: 30 } };
     expect(ensureArrangement(existing)).toBe(existing);
-    expect(ensureArrangement(makePlan(30)).arrangement?.poolSize).toBe(36);
+    expect(ensureArrangement(makePlan(30)).arrangement?.poolSize).toBe(45);
   });
 
-  it('recommendedPoolSize follows the table', () => {
-    expect([1, 5, 6, 15, 16, 25, 26, 40, 41, 100].map(recommendedPoolSize)).toEqual([
-      18, 18, 28, 28, 32, 32, 36, 36, 40, 40,
+  it('recommendedPoolSize follows the Phase 7 G5 table', () => {
+    expect([1, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 30, 100].map(recommendedPoolSize)).toEqual([
+      15, 15, 21, 24, 28, 32, 36, 36, 40, 40, 45, 45, 45,
     ]);
+  });
+
+  it('withAutoPoolSize keeps the spread pool on the table and drops the retired auto flag', () => {
+    const spread = { ...makePlan(30), arrangement: { mode: 'spread' as const, poolSize: 28, auto: true } };
+    expect(withAutoPoolSize(spread).arrangement).toEqual({ mode: 'spread', poolSize: 45 });
+    const synced = { ...makePlan(5), arrangement: { mode: 'spread' as const, poolSize: 24 } };
+    expect(withAutoPoolSize(synced)).toBe(synced);
+    const concentrated = { ...makePlan(30), arrangement: { mode: 'concentrated' as const, poolSize: 28 } };
+    expect(withAutoPoolSize(concentrated)).toBe(concentrated);
   });
 
   it('server (Node) normalizer keeps slip fixed/excluded/allowSame and arrangement', async () => {
@@ -417,5 +433,53 @@ describe('purchase plan arrangement normalization', () => {
     expect(server.slips[0].excludedNumbers).toEqual(client.slips[0].excludedNumbers);
     expect(server.arrangement).toEqual(client.arrangement);
     expect(mod.normalizePurchasePlan({ slips: [{ id: 's1', rows: ['A'] }] }).arrangement).toBeUndefined();
+  });
+});
+
+describe('spread arrangement score tie-break (Phase 7 G5)', () => {
+  const ascending = Array.from({ length: 45 }, (_, i) => i + 1);
+  const reqOf = (sortedPool: number[]): SlipComboRequest => ({
+    count: 5,
+    sortedPool,
+    scores: Object.fromEntries(sortedPool.map((n, i) => [n, 100 - i])),
+    filter: DEFAULT_COMBINATION_FILTER,
+    takenKeys: new Set<string>(),
+    personalQuota: null,
+    fixedNumbers: [],
+    arrangement: { mode: 'spread', poolSize: 45 },
+    seed: 3,
+  });
+  const gamesOf = (sortedPool: number[]) => selectSlipCombinations(reqOf(sortedPool)).map((r) => r.numbers.join(','));
+
+  it('bonus: MAX_NUMBER_BONUS for the 9 best-scored numbers, 0 for the rest', () => {
+    const bonus = spreadNumberBonus(ascending);
+    for (let x = 1; x <= 45; x += 1) expect(bonus[x]).toBe(x <= 9 ? MAX_NUMBER_BONUS : 0);
+    expect(MAX_NUMBER_BONUS * 6).toBeLessThan(0.05); // below one coverage step
+  });
+
+  it('with all 45 numbers, another score order gives other games', () => {
+    expect(gamesOf([...ascending].reverse())).not.toEqual(gamesOf(ascending));
+    expect(spreadRequestKey(reqOf([...ascending].reverse()))).not.toBe(spreadRequestKey(reqOf(ascending)));
+  });
+
+  it('reordering numbers inside the top 9 (or below it) changes neither the games nor the cache key', () => {
+    const swapped = [...ascending];
+    [swapped[0], swapped[8]] = [swapped[8], swapped[0]]; // both in the top tier
+    [swapped[20], swapped[40]] = [swapped[40], swapped[20]]; // both below it
+    expect(gamesOf(swapped)).toEqual(gamesOf(ascending));
+    expect(spreadRequestKey(reqOf(swapped))).toBe(spreadRequestKey(reqOf(ascending)));
+  });
+
+  it('the first game prefers the top tier (random score orders, filter on)', () => {
+    let topTierTotal = 0;
+    const seeds = [1, 2, 3, 4, 5, 6];
+    for (const seed of seeds) {
+      const order = randomEvaluation(seed).topNumbers;
+      const topTier = new Set(order.slice(0, 9));
+      const first = selectSlipCombinations({ ...reqOf(order), count: 1 })[0].numbers;
+      topTierTotal += first.filter((n) => topTier.has(n)).length;
+    }
+    // without the bonus a first game holds about 6 × 9/45 ≈ 1.2 top-tier numbers
+    expect(topTierTotal / seeds.length).toBeGreaterThanOrEqual(4);
   });
 });

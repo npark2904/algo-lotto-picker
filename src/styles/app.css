@@ -5297,13 +5297,6 @@ select {
   margin-bottom: 0;
 }
 
-.arrangement-pool-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
 .arrangement-metric {
   padding: 10px 12px;
   border-radius: 10px;
@@ -5374,9 +5367,6 @@ select {
 }
 
 @media (max-width: 640px) {
-  .arrangement-pool-row {
-    flex-wrap: wrap;
-  }
 }
 
 /* PRO automatic feature button (locked for non-PRO users) */
@@ -5408,43 +5398,6 @@ select {
 }
 
 /* Auto arrangement (PRO) inside the arrangement card */
-.auto-arrangement-panel {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border-subtle);
-}
-.auto-arrangement-table {
-  margin-top: 10px;
-  display: grid;
-  gap: 3px;
-}
-.auto-arrangement-row {
-  display: grid;
-  grid-template-columns: 56px 1fr 52px;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  padding: 2px 4px;
-  border-radius: 6px;
-}
-.auto-arrangement-row.chosen {
-  background: rgba(56, 189, 248, 0.12);
-  font-weight: 700;
-}
-.auto-arrangement-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.15);
-  overflow: hidden;
-}
-.auto-arrangement-bar > span {
-  display: block;
-  height: 100%;
-  background: #38bdf8;
-}
-.auto-arrangement-row > span:last-child {
-  text-align: right;
-}
 
 /* One-click auto setup (PRO) */
 .auto-setup-steps {

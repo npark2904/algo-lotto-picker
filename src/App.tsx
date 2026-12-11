@@ -89,6 +89,7 @@ import {
   DEFAULT_PURCHASE_PLAN,
   groupTicketsBySlip,
   ensureArrangement,
+  withAutoPoolSize,
   normalizePurchasePlan,
   resetSlipStrategies,
 } from './utils/purchasePlan';
@@ -96,7 +97,6 @@ import { DEFAULT_PARAMS } from './utils/defaults';
 import { applySnapshotToPlan, type StrategySnapshot } from './utils/strategySnapshot';
 import { useArrangementMetric } from './hooks/useArrangementMetric';
 import { migrateLoadedUserState } from './utils/userStateMigration';
-import { useAutoArrangement } from './hooks/useAutoArrangement';
 import {
   consumeInstallQueryFlag,
   detectMobileInstallEnv,
@@ -151,7 +151,7 @@ function createDefaultUserState(): UserState {
     params: { ...DEFAULT_PARAMS },
     filterConfig: { ...DEFAULT_COMBINATION_FILTER },
     personalInput: DEFAULT_PERSONAL_INPUT,
-    purchasePlan: ensureArrangement(DEFAULT_PURCHASE_PLAN),
+    purchasePlan: withAutoPoolSize(ensureArrangement(DEFAULT_PURCHASE_PLAN)),
   };
 }
 
@@ -259,7 +259,7 @@ export const App: React.FC = () => {
         enabled: completeEnabledMap(cp.enabled),
       })),
       personalInput: normalizePersonalInput(stateRes.personalInput),
-      purchasePlan: ensureArrangement(normalizePurchasePlan(stateRes.purchasePlan)),
+      purchasePlan: withAutoPoolSize(ensureArrangement(normalizePurchasePlan(stateRes.purchasePlan))),
     };
     setUserState(normalized);
 
@@ -566,7 +566,10 @@ export const App: React.FC = () => {
     setPredictStep(step);
   };
 
-  const persistUserState = (next: UserState) => {
+  const persistUserState = (rawNext: UserState) => {
+    // the pool size always follows the plan's game count (Phase 7 G5)
+    const syncedPlan = withAutoPoolSize(rawNext.purchasePlan);
+    const next = syncedPlan === rawNext.purchasePlan ? rawNext : { ...rawNext, purchasePlan: syncedPlan };
     setUserState(next);
     if (authUser && userStateLoadedRef.current) {
       saveUserState(next).catch((err) => {
@@ -849,17 +852,6 @@ export const App: React.FC = () => {
     purchasePlan: userState.purchasePlan,
     slipEvaluations,
     arrangementSeed,
-  });
-
-  const autoArrangement = useAutoArrangement({
-    isPremium: Boolean(authUser?.isPremium),
-    evaluation,
-    personalInput: userState.personalInput,
-    filterConfig,
-    purchasePlan: userState.purchasePlan,
-    slipEvaluations,
-    arrangementSeed,
-    onChangePurchasePlan: (next) => persistUserState({ ...userState, purchasePlan: next }),
   });
 
   const handleRestoreSettings = (snapshot: StrategySnapshot) => {
@@ -1546,7 +1538,6 @@ export const App: React.FC = () => {
                   onChangeFilterConfig={handleChangeFilterConfig}
                   onSaveTickets={handleSaveTickets}
                   arrangementMetric={arrangementMetric}
-                  autoArrangement={autoArrangement}
                   onReshuffle={() => setReshuffleCount((c) => c + 1)}
                   onRestoreSettings={handleRestoreSettings}
                 />

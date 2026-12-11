@@ -14,9 +14,9 @@ import type { CompositeEvaluation, PersonalCondenserInput, PurchasePlan, SlipGro
 import { DEFAULT_COMBINATION_FILTER } from '../../src/utils/combinatorics';
 
 const TOLERANCE = 0.005;
-const SAMPLES = 50_000;
-const SEEDS = [1, 2, 3, 4];
-const GAME_COUNTS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 20, 25, 30, 35, 40, 45, 50];
+const SAMPLES = 100_000;
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+const GAME_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 25, 30, 40, 50];
 const KEYS: SlipGroupKey[] = ['A', 'B', 'C', 'D', 'E'];
 const EMPTY: PersonalCondenserInput = {
   enabled: false, groupA: [], groupB: [], excluded: [], pickMinA: 1, pickMaxA: 2, pickMinB: 1, pickMaxB: 2,

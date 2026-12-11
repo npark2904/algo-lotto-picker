@@ -320,8 +320,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               ③ 검증
             </h2>
             <p className="step-hero-desc">
-              지금 설정(구매 계획·점수 전략·번호 배치)으로 과거 회차에 샀다면 어땠을지 확인합니다. 과거
-              결과가 다음 추첨을 알려 주지는 않습니다.
+              지금 설정(구매 계획·점수 전략·번호 배치)으로 과거 회차에 샀다면 어땠을지 확인합니다.
             </p>
           </div>
         </div>
@@ -626,7 +625,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         testRoundOptions={LOTTO_TEST_ROUND_OPTIONS}
         defaultGamesPerRound={planSummary.totalGames}
         titleOverride="자동 전략 찾기"
-        subtitleOverride="과거 구간에서 성적이 가장 좋았던 알고리즘 비율을 찾고, 다른 구간에서 다시 확인합니다. 과거 성적은 다음 추첨 결과와 무관할 수 있습니다."
+        subtitleOverride="과거 구간에서 성적이 가장 좋았던 알고리즘 비율을 찾고, 다른 구간에서 다시 확인합니다."
         footerNoteOverride={AUTO_SEARCH_FOOTER}
         planSummaryNote={`용지 ${planSlips.length}장 · ${planSummary.totalGames}게임 · ${describeArrangement(
           normalizedPlan.arrangement,

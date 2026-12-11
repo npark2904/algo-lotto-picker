@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeededRng } from '../algorithms/spreadArrangement';
 import { generateTickets } from '../algorithms/ticketGenerator';
 import { PREDICTOR_PRESETS } from '../algorithms/registry';
-import { findAutoArrangement } from '../analytics/autoArrangement';
+import { AUTO_ARRANGEMENT_TOLERANCE, findAutoArrangement } from '../analytics/autoArrangement';
 import {
   pickAutoSetupCandidate,
   runAutoSetup,
@@ -21,7 +21,7 @@ import type {
 } from '../types/lotto';
 import { DEFAULT_COMBINATION_FILTER } from '../utils/combinatorics';
 import { DEFAULT_PARAMS } from '../utils/defaults';
-import { resetSlipStrategies } from '../utils/purchasePlan';
+import { recommendedPoolSize, resetSlipStrategies } from '../utils/purchasePlan';
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
   enabled: false,
@@ -65,32 +65,29 @@ const buildFor = (games: number, seed: number) => (arrangement: ArrangementConfi
     arrangementSeed: seed,
   }).map((t) => t.numbers);
 
-describe('findAutoArrangement', () => {
-  it('retention 0.90 on random scores: 5 distinct games → pool 15~21, 30 games → 32~40', () => {
-    const seeds = [1, 2, 3, 4, 5, 6];
-    const small = seeds.map((seed) => findAutoArrangement({ buildTickets: buildFor(5, seed), retention: 0.9 }).poolSize);
-    // at 5 games the 90% line lies within the Monte Carlo noise (±0.2%p) of pools 15~21,
-    // so single score sets can land one candidate further; the typical result must be 15~21
-    const median = [...small].sort((a, b) => a - b)[Math.floor(small.length / 2)];
-    expect(median).toBeGreaterThanOrEqual(15);
-    expect(median).toBeLessThanOrEqual(21);
-    for (const p of small) expect(p).toBeLessThanOrEqual(24);
-    for (const seed of seeds) {
-      const large = findAutoArrangement({ buildTickets: buildFor(30, seed), retention: 0.9 });
-      expect(large.poolSize).toBeGreaterThanOrEqual(32);
-      expect(large.poolSize).toBeLessThanOrEqual(40);
-    }
-  });
-
-  it('returns the whole table and picks the smallest pool within the retention', () => {
-    const res = findAutoArrangement({ buildTickets: buildFor(20, 4), retention: 0.95 });
+describe('findAutoArrangement (Phase 7 G5: within 0.5%p of the best)', () => {
+  it('picks the smallest pool within the tolerance and returns the whole table', () => {
+    const res = findAutoArrangement({ buildTickets: buildFor(20, 4) });
     expect(res.table.map((t) => t.poolSize)).toEqual([15, 18, 21, 24, 28, 32, 36, 40, 45]);
     expect(res.maxHitProb).toBe(Math.max(...res.table.map((t) => t.hitProb)));
-    const ok = res.table.filter((t) => t.hitProb >= 0.95 * res.maxHitProb);
+    const ok = res.table.filter((t) => t.hitProb >= res.maxHitProb - AUTO_ARRANGEMENT_TOLERANCE - 1e-12);
     expect(res.poolSize).toBe(ok[0].poolSize);
-    // a stricter retention never picks a smaller pool
-    const loose = findAutoArrangement({ buildTickets: buildFor(20, 4), retention: 0.85 });
+    const chosen = res.table.find((t) => t.poolSize === res.poolSize)!;
+    expect(res.maxHitProb - chosen.hitProb).toBeLessThanOrEqual(AUTO_ARRANGEMENT_TOLERANCE + 1e-12);
+    // a wider tolerance never picks a larger pool
+    const loose = findAutoArrangement({ buildTickets: buildFor(20, 4), tolerance: 0.05 });
     expect(loose.poolSize).toBeLessThanOrEqual(res.poolSize);
+  });
+
+  it('agrees with recommendedPoolSize where the table is far from a boundary', () => {
+    for (const seed of [1, 2, 3]) {
+      // 2 games: every pool gives the same probability → the smallest
+      expect(findAutoArrangement({ buildTickets: buildFor(2, seed) }).poolSize).toBe(recommendedPoolSize(2));
+      // 30 games: only the whole set is within 0.5%p (40 numbers are about 1.8%p lower)
+      expect(findAutoArrangement({ buildTickets: buildFor(30, seed) }).poolSize).toBe(recommendedPoolSize(30));
+    }
+    expect(recommendedPoolSize(2)).toBe(15);
+    expect(recommendedPoolSize(30)).toBe(45);
   });
 });
 

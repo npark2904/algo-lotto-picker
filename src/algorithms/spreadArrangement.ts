@@ -4,6 +4,11 @@
  * per-number weights fixed to 1 (weighting lowered the round-hit probability in the experiments,
  * doc/HANDOFF_PRO_AUTOMATION.md §6) and 4 extra restarts while a constraint is still violated.
  *
+ * Optional `numberBonus` (Phase 7 G5) adds a small per-number term. Its multiples of 0.002 stay
+ * below the 0.05 step of the coverage objective (at most 6 × 0.008 = 0.048 per game), so it only
+ * decides between candidates whose coverage terms are equal: the strategy picks which numbers go
+ * together without changing how many 3-number subsets the games cover.
+ *
  * Deterministic: the same inputs and the same rng sequence always give the same games.
  */
 import type { CombinationFilterConfig } from '../types/lotto';
@@ -59,6 +64,7 @@ function decadeIdx(x: number): number {
 }
 
 const diffSeen = new Uint8Array(46);
+const ZERO_BONUS = new Float64Array(46);
 
 /**
  * Number of failed combination-filter items (same six checks as `passesCombinationFilter`).
@@ -141,7 +147,15 @@ export interface SpreadArrangeOptions {
   extraRestarts?: number;
   /** Wider candidate list tried only when the pool cannot yield a new (non-duplicate) combination. */
   fallbackPool?: number[];
+  /**
+   * Tie-break bonus per number (index = number, 0..45). Each value must be a multiple of 0.002 in
+   * [0, 0.008] so it never outweighs a coverage difference. Omitted: no bonus (previous behaviour).
+   */
+  numberBonus?: ArrayLike<number>;
 }
+
+/** Largest allowed `numberBonus` value. */
+export const MAX_NUMBER_BONUS = 0.008;
 
 /** Builds `count` games with the spread objective. Returned games are sorted ascending. */
 export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
@@ -156,8 +170,10 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
   const needed = 6 - fixed.length;
   const used = new Set(opts.usedKeys ?? []);
   const { cov, pairCnt, useCnt } = state;
+  const bonus = opts.numberBonus ?? ZERO_BONUS;
 
-  // ascending order: the result depends only on which numbers are in the pool, not on their score order
+  // ascending order: the result depends only on which numbers are in the pool (and on numberBonus),
+  // not on their score order
   const toCandidates = (list: number[]) =>
     Array.from(new Set(list.filter((n) => n >= 1 && n <= 45 && !fixedSet.has(n)))).sort((a, b) => a - b);
   let basePool = toCandidates(opts.pool);
@@ -171,7 +187,7 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
     let s = 0;
     for (let a = 0; a < 6; a += 1) {
       const x = T[a];
-      s -= BETA * useCnt[x];
+      s -= BETA * useCnt[x] - bonus[x];
       for (let b = a + 1; b < 6; b += 1) {
         const y = T[b];
         s -= ALPHA * pairCnt[x * 46 + y];
@@ -187,7 +203,7 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
     let s = 0;
     for (let a = 0; a < 5; a += 1) {
       const x = F[a];
-      s -= BETA * useCnt[x];
+      s -= BETA * useCnt[x] - bonus[x];
       for (let b = a + 1; b < 5; b += 1) {
         const y = F[b];
         s -= ALPHA * pairCnt[x * 46 + y];
@@ -253,9 +269,10 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
           const baseO = objOfFive(R);
           for (const x of pool) {
             if (cur.includes(x)) continue;
-            // objective of R ∪ {x}: values lie on a 0.05 grid, so summing in this order
-            // decides every comparison below exactly as a full recount would
-            let o = baseO - BETA * useCnt[x];
+            // objective of R ∪ {x}: values lie on a 0.002 grid (0.05 without a bonus), far above the
+            // rounding error, so with the 1e-12 margin every comparison below is decided exactly
+            // as a full recount would
+            let o = baseO - (BETA * useCnt[x] - bonus[x]);
             for (let i = 0; i < 5; i += 1) {
               const r = R[i];
               o -= ALPHA * pairCnt[x < r ? x * 46 + r : r * 46 + x];
@@ -294,7 +311,7 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
         curV = nV;
         curO = nO;
       }
-      // ties keep the earlier restart (objective values lie on a 0.05 grid)
+      // ties keep the earlier restart (objective values lie on a 0.002 grid)
       if (curV < bestV || (curV === bestV && curO > bestO + 1e-12)) {
         bestT = cur.slice();
         bestV = curV;

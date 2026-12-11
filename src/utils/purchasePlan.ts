@@ -283,15 +283,32 @@ export function countDistinctGames(plan: PurchasePlan): number {
 }
 
 /**
- * Smallest pool that keeps >= 90% of the best round-hit probability for this many distinct games
- * (doc/HANDOFF_PRO_AUTOMATION.md §3.2, §6).
+ * Smallest spread pool whose round-hit probability (random draws) is within 0.5%p of the best,
+ * for this many distinct games (Phase 7 G5; measured in
+ * scripts/research/pool_tolerance_table_report.md). The pool size is set from this table for
+ * every plan; there is no manual choice.
  */
 export function recommendedPoolSize(distinctGames: number): number {
-  if (distinctGames <= 5) return 18;
-  if (distinctGames <= 15) return 28;
-  if (distinctGames <= 25) return 32;
-  if (distinctGames <= 40) return 36;
-  return 40;
+  if (distinctGames <= 3) return 15;
+  if (distinctGames <= 4) return 21;
+  if (distinctGames <= 5) return 24;
+  if (distinctGames <= 6) return 28;
+  if (distinctGames <= 7) return 32;
+  if (distinctGames <= 12) return 36;
+  if (distinctGames <= 14) return 40;
+  return 45;
+}
+
+/**
+ * Keeps a spread plan's pool size on `recommendedPoolSize` for its distinct game count (and drops
+ * the retired `auto` flag). Returns the same object when nothing changes.
+ */
+export function withAutoPoolSize(plan: PurchasePlan): PurchasePlan {
+  const arrangement = plan.arrangement;
+  if (!arrangement || arrangement.mode !== 'spread') return plan;
+  const poolSize = recommendedPoolSize(countDistinctGames(plan));
+  if (arrangement.poolSize === poolSize && arrangement.auto === undefined) return plan;
+  return { ...plan, arrangement: { mode: 'spread', poolSize } };
 }
 
 function normalizeArrangement(raw: unknown, slips: SlipPlan[]): ArrangementConfig | undefined {
