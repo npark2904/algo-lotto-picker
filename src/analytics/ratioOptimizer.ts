@@ -11,6 +11,7 @@ import {
 } from '../algorithms/ticketGenerator';
 import type {
   AlgorithmParams,
+  ArrangementConfig,
   BacktestResult,
   CombinationFilterConfig,
   LottoDraw,
@@ -19,7 +20,6 @@ import type {
   PersonalCondenserInput,
   PredictorEnabledMap,
   PredictorId,
-  PredictorResult,
   PredictorWeights,
   PurchasePlan,
 } from '../types/lotto';
@@ -389,7 +389,6 @@ interface PrecomputedLottoRatioRound {
   effectivePool: number[];
   personalQuota: PersonalQuota | null;
   rawScoresByPred: Float64Array[]; // [predIdx][1..45]
-  predResults: Partial<Record<PredictorId, PredictorResult>>;
   /** Plan with spread arrangement only. */
   spreadEvaluator?: SpreadRoundEvaluator;
 }
@@ -402,17 +401,31 @@ interface RatioPlanSlip {
   poolIdx: number;
 }
 
-export async function optimizeLottoRatiosAsync(
-  opts: LottoRatioOptimizerOptions,
-  onProgress?: (p: RatioOptimizerProgress) => void,
-  shouldAbort?: () => boolean,
-): Promise<LottoRatioOptimizerOutput> {
-  const eta = new PauseAwareEtaTracker();
-  const explicitMaxDurationMs =
-    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
-      ? opts.maxDurationMs
-      : undefined;
+/** Everything the search derives from its options. Cheap, so every worker rebuilds it. */
+interface LottoRatioSearchSetup {
+  sorted: LottoDraw[];
+  testedRounds: number;
+  startIdx: number;
+  normalizedPersonal: PersonalCondenserInput;
+  hasStep1Picks: boolean;
+  activeIds: PredictorId[];
+  personalLockedOff: boolean;
+  K: number;
+  personalIdx: number;
+  plan: PurchasePlan | null;
+  planArrangement: ArrangementConfig | undefined;
+  planIsSpread: boolean;
+  planPools: number[][];
+  planSlips: RatioPlanSlip[];
+  gamesPerRound: number;
+  totalGames: number;
+  totalTheoreticalCombos: number;
+  mode: 'exhaustive' | 'zoom_grid';
+  effectivePool: number[];
+  roundQuota: PersonalQuota | null;
+}
 
+function setupLottoRatioSearch(opts: LottoRatioOptimizerOptions): LottoRatioSearchSetup {
   const sorted = [...opts.allDraws].sort((a, b) => a.round - b.round);
   const minHistory = Math.min(60, Math.max(20, Math.floor(sorted.length * 0.25)));
   const maxTestable = Math.max(0, sorted.length - minHistory);
@@ -432,10 +445,7 @@ export async function optimizeLottoRatiosAsync(
   let activeIds: PredictorId[] = PREDICTOR_LIST.map((p) => p.id).filter(
     (id) => selectedSet.has(id) && (id !== 'personalCondenser' || hasStep1Picks),
   );
-  let personalLockedOff = false;
-  if (!hasStep1Picks && selectedSet.has('personalCondenser')) {
-    personalLockedOff = true;
-  }
+  const personalLockedOff = !hasStep1Picks && selectedSet.has('personalCondenser');
   if (activeIds.length === 0) {
     activeIds = PREDICTOR_LIST.map((p) => p.id).filter((id) => id !== 'personalCondenser');
   }
@@ -482,21 +492,13 @@ export async function optimizeLottoRatiosAsync(
     : Math.max(1, Math.min(50, Math.floor(opts.gamesPerRound)));
   const totalGames = testedRounds * gamesPerRound;
 
-  if (testedRounds <= 0 || K <= 0) {
-    return { status: 'aborted' };
-  }
-
   const totalTheoreticalCombos = countFivePctSimplexCombos(K);
   const mode: 'exhaustive' | 'zoom_grid' =
     totalTheoreticalCombos <= EXHAUSTIVE_LIMIT ? 'exhaustive' : 'zoom_grid';
 
-  const precomputedRounds = new Array<PrecomputedLottoRatioRound>(testedRounds);
   const baseExcludedSet = new Set(normalizedPersonal.excluded);
-  const basePool = Array.from({ length: 45 }, (_, i) => i + 1).filter(
-    (n) => !baseExcludedSet.has(n),
-  );
-  const effectivePool =
-    basePool.length >= 6 ? basePool : Array.from({ length: 45 }, (_, i) => i + 1);
+  const basePool = Array.from({ length: 45 }, (_, i) => i + 1).filter((n) => !baseExcludedSet.has(n));
+  const effectivePool = basePool.length >= 6 ? basePool : Array.from({ length: 45 }, (_, i) => i + 1);
 
   let roundQuota: PersonalQuota | null = null;
   if (hasStep1Picks) {
@@ -509,63 +511,132 @@ export async function optimizeLottoRatiosAsync(
     roundQuota = { setA, setB, minA, maxA: Math.max(minA, maxA), minB, maxB };
   }
 
-  const precomputeRound = (rIdx: number) => {
-    const absIdx = startIdx + rIdx;
-    const target = sorted[absIdx];
-    const history = sorted.slice(0, absIdx);
-    const filteredHistory = filterDrawsByPeriod(history, {
-      preset: opts.periodPreset ?? '1y',
-    });
+  return {
+    sorted,
+    testedRounds,
+    startIdx,
+    normalizedPersonal,
+    hasStep1Picks,
+    activeIds,
+    personalLockedOff,
+    K,
+    personalIdx,
+    plan,
+    planArrangement,
+    planIsSpread,
+    planPools,
+    planSlips,
+    gamesPerRound,
+    totalGames,
+    totalTheoreticalCombos,
+    mode,
+    effectivePool,
+    roundQuota,
+  };
+}
 
-    const roundPersonal: PersonalCondenserInput = hasStep1Picks
-      ? { ...normalizedPersonal, enabled: true }
-      : EMPTY_PERSONAL;
-    const pastManualPicks = hasStep1Picks
-      ? (opts.manualPickHistory ?? []).filter((rec) => rec.targetRound < target.round)
-      : [];
-    const roundPersonalLuck =
-      pastManualPicks.length > 0 ? analyzePersonalLuck(pastManualPicks, history) : null;
+/** Raw scores of every active algorithm for one training round: [predIdx][1..45]. */
+function precomputeRoundScores(
+  setup: LottoRatioSearchSetup,
+  opts: LottoRatioOptimizerOptions,
+  rIdx: number,
+): Float64Array[] {
+  const { sorted, startIdx, hasStep1Picks, normalizedPersonal, activeIds, K } = setup;
+  const absIdx = startIdx + rIdx;
+  const target = sorted[absIdx];
+  const history = sorted.slice(0, absIdx);
+  const filteredHistory = filterDrawsByPeriod(history, {
+    preset: opts.periodPreset ?? '1y',
+  });
 
-    const needsConv = activeIds.includes('meanReversion') || activeIds.includes('personalCondenser');
-    const conv = needsConv
-      ? analyzeConvergence(
-          history,
-          opts.includeBonus,
-          opts.params.tolerancePct,
-          opts.params.convergenceWindowOverride,
-        )
-      : analyzeConvergence([], opts.includeBonus, opts.params.tolerancePct, null);
+  const roundPersonal: PersonalCondenserInput = hasStep1Picks
+    ? { ...normalizedPersonal, enabled: true }
+    : EMPTY_PERSONAL;
+  const pastManualPicks = hasStep1Picks
+    ? (opts.manualPickHistory ?? []).filter((rec) => rec.targetRound < target.round)
+    : [];
+  const roundPersonalLuck =
+    pastManualPicks.length > 0 ? analyzePersonalLuck(pastManualPicks, history) : null;
 
-    const ctx = {
-      allDraws: history,
-      filteredDraws: filteredHistory,
-      includeBonus: opts.includeBonus,
-      convergence: conv,
-      personalInput: roundPersonal,
-      personalLuck: roundPersonalLuck,
-      params: opts.params,
-    };
+  const needsConv = activeIds.includes('meanReversion') || activeIds.includes('personalCondenser');
+  const conv = needsConv
+    ? analyzeConvergence(
+        history,
+        opts.includeBonus,
+        opts.params.tolerancePct,
+        opts.params.convergenceWindowOverride,
+      )
+    : analyzeConvergence([], opts.includeBonus, opts.params.tolerancePct, null);
 
-    const rawScoresByPred: Float64Array[] = new Array(K);
-    const predResults: Partial<Record<PredictorId, PredictorResult>> = {};
-    for (let i = 0; i < K; i += 1) {
-      const id = activeIds[i];
-      const pred = PREDICTOR_LIST.find((p) => p.id === id)!;
-      const res = pred.evaluate(ctx);
-      predResults[id] = res;
-      const arr = new Float64Array(46);
-      for (let num = 1; num <= 45; num += 1) {
-        arr[num] = res.scores[num] ?? 50;
-      }
-      rawScoresByPred[i] = arr;
+  const ctx = {
+    allDraws: history,
+    filteredDraws: filteredHistory,
+    includeBonus: opts.includeBonus,
+    convergence: conv,
+    personalInput: roundPersonal,
+    personalLuck: roundPersonalLuck,
+    params: opts.params,
+  };
+
+  const rawScoresByPred: Float64Array[] = new Array(K);
+  for (let i = 0; i < K; i += 1) {
+    const id = activeIds[i];
+    const pred = PREDICTOR_LIST.find((p) => p.id === id)!;
+    const res = pred.evaluate(ctx);
+    const arr = new Float64Array(46);
+    for (let num = 1; num <= 45; num += 1) {
+      arr[num] = res.scores[num] ?? 50;
     }
+    rawScoresByPred[i] = arr;
+  }
+  return rawScoresByPred;
+}
 
-    precomputedRounds[rIdx] = {
+/**
+ * Per-round raw scores of the training range: [round][predIdx][1..45]. Plain data, so the
+ * parallel search computes it once and sends it to every worker (Phase 7 G6).
+ */
+export type LottoRatioRawScores = Float64Array[][];
+
+const sortByScores = (pool: number[], scores: Record<number, number>) =>
+  [...pool].sort((a, b) => {
+    const diff = scores[b] - scores[a];
+    return Math.abs(diff) > 1e-9 ? diff : a - b;
+  });
+
+/**
+ * The search's evaluation of one ratio vector over the rounds in `raw` (all training rounds,
+ * or fewer for the time benchmark). Each instance keeps its own spread-arrangement caches; the
+ * caches never change a result, so any number of instances give the same metrics.
+ */
+function createRatioVectorEvaluator(
+  setup: LottoRatioSearchSetup,
+  opts: LottoRatioOptimizerOptions,
+  raw: LottoRatioRawScores,
+  firstRound = 0,
+) {
+  const {
+    sorted,
+    startIdx,
+    K,
+    personalIdx,
+    plan,
+    planArrangement,
+    planIsSpread,
+    planPools,
+    planSlips,
+    gamesPerRound,
+    totalGames,
+    effectivePool,
+    roundQuota,
+  } = setup;
+  const rounds: PrecomputedLottoRatioRound[] = raw.map((rawScoresByPred, i) => {
+    const target = sorted[startIdx + firstRound + i];
+    return {
       target,
       effectivePool,
       personalQuota: roundQuota,
       rawScoresByPred,
-      predResults,
       ...(planIsSpread
         ? {
             spreadEvaluator: new SpreadRoundEvaluator(
@@ -577,13 +648,7 @@ export async function optimizeLottoRatiosAsync(
           }
         : {}),
     };
-  };
-
-  const sortByScores = (pool: number[], scores: Record<number, number>) =>
-    [...pool].sort((a, b) => {
-      const diff = scores[b] - scores[a];
-      return Math.abs(diff) > 1e-9 ? diff : a - b;
-    });
+  });
 
   /** One round of the plan, arranged exactly as generateTickets does it. */
   const evaluatePlanRound = (
@@ -624,7 +689,7 @@ export async function optimizeLottoRatiosAsync(
     return tally;
   };
 
-  const evaluateRatioVector = (vec: number[]): LottoRatioRawMetrics => {
+  const evaluate = (vec: number[]): LottoRatioRawMetrics => {
     let rank1 = 0;
     let rank2 = 0;
     let rank3 = 0;
@@ -635,8 +700,8 @@ export async function optimizeLottoRatiosAsync(
     let hitRounds = 0;
     const usePersonal = personalIdx >= 0 && vec[personalIdx] > 0;
 
-    for (let rIdx = 0; rIdx < testedRounds; rIdx += 1) {
-      const pr = precomputedRounds[rIdx];
+    for (let rIdx = 0; rIdx < rounds.length; rIdx += 1) {
+      const pr = rounds[rIdx];
       const compositeScores: Record<number, number> = {};
       for (let num = 1; num <= 45; num += 1) {
         let weightedSum = 0;
@@ -719,6 +784,72 @@ export async function optimizeLottoRatiosAsync(
     };
   };
 
+  return { rounds, evaluatePlanRound, evaluate };
+}
+
+/**
+ * zoom_grid's second pass: L1-separated peaks of the coarse grid and their 5% neighbours not
+ * evaluated yet, in the order the search evaluates them.
+ */
+function buildZoomQueue(
+  personalIdx: number,
+  coarseVecs: number[][],
+  coarseMetrics: LottoRatioRawMetrics[],
+): number[][] {
+  const { ranked: coarseRanked } = rankLottoRatioCandidates(coarseMetrics);
+  const peaks: number[][] = [];
+  const pickSeparatedPeaks = (pool: LottoRatioScoredCandidate[], cap: number) => {
+    for (const cand of pool) {
+      if (peaks.length >= cap) break;
+      if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
+        peaks.push(cand.vec);
+      }
+    }
+  };
+
+  if (personalIdx >= 0) {
+    const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
+    const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
+    pickSeparatedPeaks(purePool, 7);
+    pickSeparatedPeaks(personalPool, 14);
+  } else {
+    pickSeparatedPeaks(coarseRanked, 14);
+  }
+
+  const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
+  const zoomQueue: number[][] = [];
+  for (const peak of peaks) {
+    const neighbors = generateZoomFivePctNeighbors(peak, 20);
+    for (const nb of neighbors) {
+      const key = nb.join(',');
+      if (!seenVecs.has(key)) {
+        seenVecs.add(key);
+        zoomQueue.push(nb);
+      }
+    }
+  }
+  return zoomQueue;
+}
+
+export async function optimizeLottoRatiosAsync(
+  opts: LottoRatioOptimizerOptions,
+  onProgress?: (p: RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+): Promise<LottoRatioOptimizerOutput> {
+  const eta = new PauseAwareEtaTracker();
+  const explicitMaxDurationMs =
+    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
+      ? opts.maxDurationMs
+      : undefined;
+
+  const setup = setupLottoRatioSearch(opts);
+  const { testedRounds, K, plan, gamesPerRound, totalTheoreticalCombos, mode, personalIdx } = setup;
+  if (testedRounds <= 0 || K <= 0) {
+    return { status: 'aborted' };
+  }
+
+  const raw: LottoRatioRawScores = new Array(testedRounds);
+
   // Phase 1: Micro-benchmark only when an explicit maxDurationMs limit is enforced
   eta.startPhase();
   if (explicitMaxDurationMs !== undefined && !opts.skipTimeGuard) {
@@ -731,13 +862,12 @@ export async function optimizeLottoRatiosAsync(
       elapsedMs: eta.getElapsedMs(),
     });
     const benchT0 = performance.now();
-    precomputeRound(0);
+    raw[0] = precomputeRoundScores(setup, opts, 0);
     const benchPreMs = Math.max(0.5, performance.now() - benchT0);
 
-    const sampleVec = new Array<number>(K).fill(0);
-    sampleVec[0] = 100;
     const simT0 = performance.now();
-    const pr0 = precomputedRounds[0];
+    const bench = createRatioVectorEvaluator(setup, opts, [raw[0]]);
+    const pr0 = bench.rounds[0];
     const tmpScores: Record<number, number> = {};
     for (let num = 1; num <= 45; num += 1) tmpScores[num] = pr0.rawScoresByPred[0][num];
     const tmpSorted = [...pr0.effectivePool].sort((a, b) => tmpScores[b] - tmpScores[a]);
@@ -746,7 +876,7 @@ export async function optimizeLottoRatiosAsync(
         // a different single predictor each time, so the spread cache cannot answer
         const benchScores: Record<number, number> = {};
         for (let num = 1; num <= 45; num += 1) benchScores[num] = pr0.rawScoresByPred[s % K][num];
-        evaluatePlanRound(pr0, benchScores, null);
+        bench.evaluatePlanRound(pr0, benchScores, null);
       } else {
         findTopCombinationsDeterministic(gamesPerRound, tmpSorted, tmpScores, opts.filter, new Set(), null, []);
       }
@@ -771,7 +901,7 @@ export async function optimizeLottoRatiosAsync(
       };
     }
   } else {
-    precomputeRound(0);
+    raw[0] = precomputeRoundScores(setup, opts, 0);
   }
 
   const lastYield = { t: performance.now() };
@@ -787,7 +917,7 @@ export async function optimizeLottoRatiosAsync(
   });
   for (let rIdx = 1; rIdx < testedRounds; rIdx += 1) {
     if (shouldAbort?.()) return { status: 'aborted' };
-    precomputeRound(rIdx);
+    raw[rIdx] = precomputeRoundScores(setup, opts, rIdx);
     eta.tick();
     if (performance.now() - lastYield.t >= YIELD_SLICE_MS || rIdx === testedRounds - 1) {
       const pct = 5 + Math.round(((rIdx + 1) / testedRounds) * 20);
@@ -805,6 +935,8 @@ export async function optimizeLottoRatiosAsync(
       lastYield.t = performance.now();
     }
   }
+
+  const evaluateRatioVector = createRatioVectorEvaluator(setup, opts, raw).evaluate;
 
   // Phase 3: Search
   const collected: LottoRatioRawMetrics[] = [];
@@ -874,39 +1006,7 @@ export async function optimizeLottoRatiosAsync(
     }
 
     if (!abortedEarly) {
-      const { ranked: coarseRanked } = rankLottoRatioCandidates(coarseMetrics);
-      const peaks: number[][] = [];
-      const pickSeparatedPeaks = (pool: LottoRatioScoredCandidate[], cap: number) => {
-        for (const cand of pool) {
-          if (peaks.length >= cap) break;
-          if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
-            peaks.push(cand.vec);
-          }
-        }
-      };
-
-      if (personalIdx >= 0) {
-        const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
-        const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
-        pickSeparatedPeaks(purePool, 7);
-        pickSeparatedPeaks(personalPool, 14);
-      } else {
-        pickSeparatedPeaks(coarseRanked, 14);
-      }
-
-      const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
-      const zoomQueue: number[][] = [];
-      for (const peak of peaks) {
-        const neighbors = generateZoomFivePctNeighbors(peak, 20);
-        for (const nb of neighbors) {
-          const key = nb.join(',');
-          if (!seenVecs.has(key)) {
-            seenVecs.add(key);
-            zoomQueue.push(nb);
-          }
-        }
-      }
-
+      const zoomQueue = buildZoomQueue(personalIdx, coarseVecs, coarseMetrics);
       eta.startPhase();
       for (let i = 0; i < zoomQueue.length; i += 1) {
         if (shouldAbort?.()) {
@@ -935,6 +1035,38 @@ export async function optimizeLottoRatiosAsync(
       }
     }
   }
+
+  return finishLottoRatioSearch(
+    opts,
+    setup,
+    collected,
+    { evaluatedCount, abortedEarly },
+    onProgress,
+    shouldAbort,
+    eta,
+    0,
+  );
+}
+
+/**
+ * The search's last stage: ranks the evaluated vectors, re-checks the top ones with the real
+ * walk-forward backtest and builds the output. Shared by the single-thread and parallel paths.
+ */
+async function finishLottoRatioSearch(
+  opts: LottoRatioOptimizerOptions,
+  setup: LottoRatioSearchSetup,
+  collected: LottoRatioRawMetrics[],
+  info: { evaluatedCount: number; abortedEarly: boolean },
+  onProgress: ((p: RatioOptimizerProgress) => void) | undefined,
+  shouldAbort: (() => boolean) | undefined,
+  eta: PauseAwareEtaTracker,
+  elapsedOffsetMs: number,
+): Promise<LottoRatioOptimizerOutput> {
+  const { testedRounds, activeIds, gamesPerRound, plan, mode, totalTheoreticalCombos, personalLockedOff } =
+    setup;
+  const { evaluatedCount } = info;
+  let abortedEarly = info.abortedEarly;
+  const elapsed = () => elapsedOffsetMs + eta.getElapsedMs();
 
   if (collected.length === 0) {
     return { status: 'aborted' };
@@ -981,7 +1113,7 @@ export async function optimizeLottoRatiosAsync(
       done: 0,
       total: topCandidates.length,
       detail: `중단 요청됨 · 지금까지 탐색한 상위 ${topCandidates.length}개 교차 검증 중...`,
-      elapsedMs: eta.getElapsedMs(),
+      elapsedMs: elapsed(),
       evaluatedCount,
     });
   }
@@ -1034,7 +1166,7 @@ export async function optimizeLottoRatiosAsync(
       detail: abortedEarly
         ? `중단 후 현재까지 상위 결과 검증 중 (${i + 1}/${topCandidates.length})`
         : `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${topCandidates.length})`,
-      elapsedMs: eta.getElapsedMs(),
+      elapsedMs: elapsed(),
       estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, topCandidates.length, 1, 200),
       evaluatedCount,
     });
@@ -1097,9 +1229,349 @@ export async function optimizeLottoRatiosAsync(
     totalTheoreticalCombos,
     personalLockedOff,
     avgBaseHits,
-    elapsedMs: eta.getElapsedMs(),
+    elapsedMs: elapsed(),
     ...(abortedEarly ? { abortedEarly: true } : {}),
     topResults,
     singleBaselines,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parallel search (Phase 7 G6). Every metric is a sum over the training rounds, so each worker
+// takes a contiguous share of the rounds, evaluates every vector on it, and the coordinator adds
+// the shares up in vector order. The spread caches are per round, so no work is repeated, and
+// the merged metrics, the zoom queue and the result equal the single-thread search exactly.
+// ---------------------------------------------------------------------------------------------
+
+/** What the coordinator needs before any worker runs. */
+export interface LottoRatioSearchOutline {
+  testedRounds: number;
+  K: number;
+  personalIdx: number;
+  mode: 'exhaustive' | 'zoom_grid';
+  totalGames: number;
+  /** True when the options ask for the time-guard benchmark (only the single-thread path has it). */
+  usesTimeGuard: boolean;
+}
+
+export function outlineLottoRatioSearch(opts: LottoRatioOptimizerOptions): LottoRatioSearchOutline {
+  const setup = setupLottoRatioSearch(opts);
+  return {
+    testedRounds: setup.testedRounds,
+    K: setup.K,
+    personalIdx: setup.personalIdx,
+    mode: setup.mode,
+    totalGames: setup.totalGames,
+    usesTimeGuard:
+      opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs) && !opts.skipTimeGuard,
+  };
+}
+
+/** The search's first pass: every 5% vector (exhaustive) or the 10% coarse grid (zoom_grid). */
+export function lottoRatioFirstPassVectors(outline: LottoRatioSearchOutline): number[][] {
+  return outline.mode === 'exhaustive'
+    ? generateFivePctVectors(outline.K)
+    : generateCoarseTenPctVectors(outline.K, 4);
+}
+
+/** zoom_grid's second pass, from the first pass's merged metrics (same as the single thread). */
+export function lottoRatioZoomQueue(
+  outline: LottoRatioSearchOutline,
+  coarseVecs: number[][],
+  coarseMetrics: LottoRatioRawMetrics[],
+): number[][] {
+  return buildZoomQueue(outline.personalIdx, coarseVecs, coarseMetrics);
+}
+
+/** One worker's share of the search: the training rounds [from, to). */
+export class LottoRatioRoundSlice {
+  private readonly setup: LottoRatioSearchSetup;
+  private evaluator: ReturnType<typeof createRatioVectorEvaluator> | null = null;
+
+  constructor(
+    private readonly opts: LottoRatioOptimizerOptions,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    this.setup = setupLottoRatioSearch(opts);
+  }
+
+  /** Raw scores of the slice's rounds. False when aborted. */
+  async precompute(onRound?: (done: number) => void, shouldAbort?: () => boolean): Promise<boolean> {
+    const raw: LottoRatioRawScores = [];
+    let lastYield = performance.now();
+    for (let rIdx = this.from; rIdx < this.to; rIdx += 1) {
+      if (shouldAbort?.()) return false;
+      raw.push(precomputeRoundScores(this.setup, this.opts, rIdx));
+      onRound?.(raw.length);
+      if (performance.now() - lastYield >= YIELD_SLICE_MS) {
+        await yieldToMain();
+        lastYield = performance.now();
+      }
+    }
+    this.evaluator = createRatioVectorEvaluator(this.setup, this.opts, raw, this.from);
+    return true;
+  }
+
+  /**
+   * Metrics of the leading vectors on the slice's rounds, in order: all of them, or fewer when
+   * aborted. totalGames is the whole search's, so merged metrics read like single-thread ones.
+   */
+  async evaluate(
+    vecs: number[][],
+    onDone?: (count: number) => void,
+    shouldAbort?: () => boolean,
+  ): Promise<LottoRatioRawMetrics[]> {
+    if (!this.evaluator) throw new Error('LottoRatioRoundSlice: precompute first');
+    const out: LottoRatioRawMetrics[] = [];
+    let lastYield = performance.now();
+    for (let i = 0; i < vecs.length; i += 1) {
+      if (shouldAbort?.()) break;
+      out.push(this.evaluator.evaluate(vecs[i]));
+      if (performance.now() - lastYield >= YIELD_SLICE_MS || i === vecs.length - 1) {
+        onDone?.(out.length);
+        await yieldToMain();
+        lastYield = performance.now();
+      }
+    }
+    return out;
+  }
+}
+
+/** Contiguous round ranges for `count` slices, sizes differing by at most one. */
+export function splitLottoRatioRounds(testedRounds: number, count: number): [number, number][] {
+  const n = Math.max(1, Math.min(count, testedRounds));
+  const ranges: [number, number][] = [];
+  let from = 0;
+  for (let i = 0; i < n; i += 1) {
+    const size = Math.floor(testedRounds / n) + (i < testedRounds % n ? 1 : 0);
+    ranges.push([from, from + size]);
+    from += size;
+  }
+  return ranges;
+}
+
+/** Adds the slices' metrics vector by vector; only vectors every slice finished are kept. */
+export function mergeLottoRatioSliceMetrics(parts: LottoRatioRawMetrics[][]): LottoRatioRawMetrics[] {
+  const count = parts.length === 0 ? 0 : Math.min(...parts.map((p) => p.length));
+  const merged: LottoRatioRawMetrics[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const first = parts[0][i];
+    const m: LottoRatioRawMetrics = {
+      vec: first.vec,
+      hitRounds: 0,
+      rank1: 0,
+      rank2: 0,
+      rank3: 0,
+      rank4: 0,
+      rank5: 0,
+      miss: 0,
+      totalMatches: 0,
+      totalGames: first.totalGames,
+    };
+    for (const part of parts) {
+      const x = part[i];
+      m.hitRounds = (m.hitRounds ?? 0) + (x.hitRounds ?? 0);
+      m.rank1 += x.rank1;
+      m.rank2 += x.rank2;
+      m.rank3 += x.rank3;
+      m.rank4 += x.rank4;
+      m.rank5 += x.rank5;
+      m.miss += x.miss;
+      m.totalMatches += x.totalMatches;
+    }
+    merged.push(m);
+  }
+  return merged;
+}
+
+/** The finishing stage for the parallel path (ranking, top-10 re-check, output). */
+export function finishLottoRatioSearchFromCollected(
+  opts: LottoRatioOptimizerOptions,
+  collected: LottoRatioRawMetrics[],
+  info: { evaluatedCount: number; abortedEarly: boolean },
+  onProgress?: (p: RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+  elapsedOffsetMs = 0,
+): Promise<LottoRatioOptimizerOutput> {
+  const eta = new PauseAwareEtaTracker();
+  return finishLottoRatioSearch(
+    opts,
+    setupLottoRatioSearch(opts),
+    collected,
+    info,
+    onProgress,
+    shouldAbort,
+    eta,
+    elapsedOffsetMs,
+  );
+}
+
+/**
+ * Where the parallel search runs its slices: Web Workers in the app, in-process slices in tests.
+ * In-flight abort is the runner's job (it sees the same shouldAbort as the coordinator).
+ */
+export interface LottoRatioSliceRunner {
+  readonly sliceCount: number;
+  /** Prepares slice `slice` for the training rounds [from, to). False when aborted. */
+  init(slice: number, from: number, to: number, onRound: (done: number) => void): Promise<boolean>;
+  /** The slice's metrics for the leading vectors it finished (all of them unless aborted). */
+  evaluate(slice: number, vecs: number[][], onDone: (count: number) => void): Promise<LottoRatioRawMetrics[]>;
+  finish(
+    collected: LottoRatioRawMetrics[],
+    info: { evaluatedCount: number; abortedEarly: boolean },
+    onProgress: (p: RatioOptimizerProgress) => void,
+    elapsedOffsetMs: number,
+  ): Promise<LottoRatioOptimizerOutput>;
+}
+
+/**
+ * The ratio search split over `runner.sliceCount` slices of the training rounds. Gives the same
+ * result as optimizeLottoRatiosAsync (no time-guard benchmark: callers using one go single-thread).
+ */
+export async function optimizeLottoRatiosSliced(
+  opts: LottoRatioOptimizerOptions,
+  runner: LottoRatioSliceRunner,
+  onProgress?: (p: RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+  detailSuffix = '',
+): Promise<LottoRatioOptimizerOutput> {
+  const outline = outlineLottoRatioSearch(opts);
+  const { testedRounds, K, mode } = outline;
+  if (testedRounds <= 0 || K <= 0) return { status: 'aborted' };
+
+  const eta = new PauseAwareEtaTracker();
+  const ranges = splitLottoRatioRounds(testedRounds, runner.sliceCount);
+  const slices = ranges.map((_, i) => i);
+  const roundWeight = ranges.map(([from, to]) => to - from);
+
+  // Precompute: each slice scores its own rounds
+  eta.startPhase();
+  const preDone = ranges.map(() => 0);
+  const reportPre = () => {
+    const done = preDone.reduce((a, b) => a + b, 0);
+    onProgress?.({
+      phase: 'precompute',
+      percent: 5 + Math.round((done / testedRounds) * 20),
+      done,
+      total: testedRounds,
+      detail: `알고리즘 원시 점수 사전 캐싱 중 (${done}/${testedRounds}회차)${detailSuffix}`,
+      elapsedMs: eta.getElapsedMs(),
+    });
+  };
+  reportPre();
+  const ready = await Promise.all(
+    slices.map((s) =>
+      runner.init(s, ranges[s][0], ranges[s][1], (done) => {
+        preDone[s] = done;
+        eta.tick();
+        reportPre();
+      }),
+    ),
+  );
+  if (ready.some((ok) => !ok) || shouldAbort?.()) return { status: 'aborted' };
+
+  let evaluatedCount = 0;
+  const runPass = async (
+    vecs: number[][],
+    pctFrom: number,
+    pctSpan: number,
+    label: (done: number, total: number) => string,
+  ): Promise<{ metrics: LottoRatioRawMetrics[]; aborted: boolean }> => {
+    const total = vecs.length;
+    const doneBy = slices.map(() => 0);
+    eta.startPhase();
+    const report = () => {
+      // round-weighted progress: every slice must finish a vector for it to count once
+      const weighted = doneBy.reduce((acc, d, s) => acc + d * roundWeight[s], 0);
+      const done = Math.min(total, Math.floor(weighted / testedRounds));
+      eta.tick();
+      onProgress?.({
+        phase: 'search',
+        percent: pctFrom + Math.round((done / Math.max(1, total)) * pctSpan),
+        done,
+        total,
+        detail: `${label(done, total)}${detailSuffix}`,
+        elapsedMs: eta.getElapsedMs(),
+        estimatedRemainingMs: eta.estimatePhaseRemainingMs(done, total, 5, 350),
+        evaluatedCount: evaluatedCount + done,
+      });
+    };
+    const parts = await Promise.all(
+      slices.map((s) =>
+        runner.evaluate(s, vecs, (count) => {
+          doneBy[s] = count;
+          report();
+        }),
+      ),
+    );
+    const metrics = mergeLottoRatioSliceMetrics(parts);
+    evaluatedCount += metrics.length;
+    return { metrics, aborted: metrics.length < total };
+  };
+
+  const collected: LottoRatioRawMetrics[] = [];
+  let abortedEarly = false;
+  const firstVecs = lottoRatioFirstPassVectors(outline);
+  if (mode === 'exhaustive') {
+    const pass = await runPass(
+      firstVecs,
+      25,
+      65,
+      (d, t) => `5% 단위 전체 비율 완전 탐색 중 (${d.toLocaleString()}/${t.toLocaleString()})`,
+    );
+    collected.push(...pass.metrics);
+    abortedEarly = pass.aborted;
+  } else {
+    const coarse = await runPass(
+      firstVecs,
+      25,
+      30,
+      (d, t) => `1차 전역 격자(10% 단위) 스캔 중 (${d.toLocaleString()}/${t.toLocaleString()})`,
+    );
+    collected.push(...coarse.metrics);
+    abortedEarly = coarse.aborted;
+    if (!abortedEarly && !shouldAbort?.()) {
+      const zoomQueue = lottoRatioZoomQueue(outline, firstVecs, coarse.metrics);
+      if (zoomQueue.length > 0) {
+        const zoom = await runPass(
+          zoomQueue,
+          55,
+          35,
+          (d, t) => `2차 5% 정밀 격자 줌인 탐색 중 (${d.toLocaleString()}/${t.toLocaleString()})`,
+        );
+        collected.push(...zoom.metrics);
+        abortedEarly = zoom.aborted;
+      }
+    } else {
+      abortedEarly = true;
+    }
+  }
+
+  if (collected.length === 0) return { status: 'aborted' };
+  const offset = eta.getElapsedMs();
+  return runner.finish(collected, { evaluatedCount, abortedEarly }, (p) => onProgress?.(p), offset);
+}
+
+/** Runs the slices in this thread, one after another (tests and fallbacks). */
+export function createInProcessLottoRatioRunner(
+  opts: LottoRatioOptimizerOptions,
+  sliceCount: number,
+  shouldAbort?: () => boolean,
+): LottoRatioSliceRunner {
+  const held = new Map<number, LottoRatioRoundSlice>();
+  return {
+    sliceCount,
+    async init(slice, from, to, onRound) {
+      const s = new LottoRatioRoundSlice(opts, from, to);
+      held.set(slice, s);
+      return s.precompute(onRound, shouldAbort);
+    },
+    evaluate(slice, vecs, onDone) {
+      return held.get(slice)!.evaluate(vecs, onDone, shouldAbort);
+    },
+    finish(collected, info, onProgress, elapsedOffsetMs) {
+      return finishLottoRatioSearchFromCollected(opts, collected, info, onProgress, shouldAbort, elapsedOffsetMs);
+    },
   };
 }

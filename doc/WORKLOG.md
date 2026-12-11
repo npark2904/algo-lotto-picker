@@ -6,6 +6,45 @@
 
 ## 2026-12-11
 
+### Phase 7-9·10 G6 자동 전략 찾기 병렬화, Phase 7 마무리
+
+**한 일**
+- `ratioOptimizer.ts`를 단계 함수로 나눴다: 설정(`setupLottoRatioSearch`), 회차 점수 계산, 비율 평가기, 줌인 후보, 마무리(`finishLottoRatioSearch`). 단일 스레드 `optimizeLottoRatiosAsync`도 같은 함수를 쓴다. 진행 문구와 결과는 그대로다.
+- 병렬 경로(새 export)
+  - `LottoRatioRoundSlice`: 학습 회차 [from, to)만 사전 계산하고, 모든 비율 후보를 그 회차들로 평가한다.
+  - `optimizeLottoRatiosSliced(opts, runner)`: 회차를 연속 구간으로 나눠 맡기고, 후보별 지표를 순서대로 더한다. zoom_grid는 1차 격자를 합친 뒤 줌인 후보를 만들어 다시 나눈다. 마무리(상위 10개 재채점)는 첫 조각이 한다.
+  - `createInProcessLottoRatioRunner`: 테스트용 실행기
+- 새 파일
+  - `src/workers/ratioSearch.worker.ts`: init·evaluate·finish·abort를 처리하는 조각 Worker
+  - `src/workers/ratioSearchParallel.ts`: `runLottoRatiosParallel`
+    - Worker 수는 min(4, 코어 − 1)이다.
+    - 진행 문구에 "동시 계산 N개"를 붙이고, 휴대폰에서는 "계산 중에는 화면을 켜 두세요"를 붙인다.
+    - Worker가 하나뿐이거나, 만들 수 없거나, 오류가 나거나, 시간 제한 옵션이 있으면 기존 `runLottoRatiosInWorker`로 계산한다.
+- 로또 검증 카드의 자동 전략 찾기가 `runLottoRatiosParallel`을 쓴다. 기존 Worker 클라이언트와 p720 경로는 그대로 두었다.
+- 테스트(`ratioSearchParallel.test.ts`)
+  - 회차 나누기와 Worker 수
+  - 병렬 결과와 단일 스레드 결과가 같다: K=5 전수 탐색, K=7 zoom_grid, 계획 없는 경우
+  - 시작 전 중단
+- 측정 스크립트 `scripts/research/ratio_search_parallel_bench.ts`를 만들었다. Node `worker_threads`로 같은 조정 함수를 실행한다.
+
+**결과·발견**
+- 명세와 다르게, 후보 대신 학습 회차로 나눴다(명세 6절). 지표가 회차별 합이라 결과가 정확히 같고, 회차별 배치 캐시를 Worker끼리 나눠 갖지 않아 중복 계산이 없다. 재채점은 나누지 않았다(전체의 5% 정도).
+- Node 측정(Worker 4개, 결과 모두 같음)
+
+  | 조건 | 병렬 | 단일 스레드 |
+  |---|---|---|
+  | K=5·30게임 | 91.4s | 264.2s |
+  | K=7·30게임 | 129.1s | 341.2s |
+  | K=5·5게임 | 34.5s | 110.3s |
+
+  - K=5·30게임 91.4s는 기준값 318s의 1/2(159s)보다 짧다.
+  - 브라우저 시간은 Phase 8 화면 확인에서 잰다(TESTING 3절 3번).
+- 검증 4종이 통과했다. 테스트 17개 파일 153개, build 경고 없음(메인 청크 436.0kB, 새 Worker 청크 78.7kB), build:720pgc(새 Worker 청크 없음), verify 통과.
+  - 새 테스트 중 K=5 전수 탐색 비교가 37초로 가장 길다(단일과 병렬을 둘 다 실행).
+
+**다음 할 일**
+- Phase 8 로또 화면 확인(TESTING.md). 브라우저에서 자동 전략 찾기 시간을 재고, 사용자 확인 뒤 G8(원클릭 자동 설정에 자동 전략 찾기를 넣을지)을 다시 정한다.
+
 ### Phase 7-8 G7 단독 기준선과 단순한 비율 우선
 
 **한 일**

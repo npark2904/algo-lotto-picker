@@ -23,7 +23,7 @@
 |---|---|
 | 프론트엔드 | React 18, TypeScript(strict), Vite 6, `lucide-react`. 차트는 SVG 직접 구현 |
 | 테스트 | Vitest 2 (node 환경, `src/__tests__/*.test.ts`, 컴포넌트 테스트 없음) |
-| 무거운 계산 | Web Worker(`src/workers/optimizer.worker.ts`)에서 두 최적화기 실행 |
+| 무거운 계산 | Web Worker(`src/workers/optimizer.worker.ts`)에서 두 최적화기 실행. 로또 자동 전략 찾기는 Worker 여러 개로 학습 회차를 나눠 계산(`ratioSearch.worker.ts`, `ratioSearchParallel.ts`) |
 | 개발용 서버 | Node 22 ESM 미들웨어(`server/*.mjs`, Vite 개발 서버에 연결). 모의 인증 포함 |
 | 운영 서버 | PHP 7.0 이상 + SQLite(`php/lotto/api`, `php/720pgc/api`). 닷홈 호스팅에 FTP로 배포 |
 | 인증 | 공용 인증 서버 `dothome-auth`와 연동(`src/services/authClient.ts`). PRO 여부는 `authUser.isPremium`으로 화면에서만 판정 |
@@ -73,7 +73,7 @@ lottoPGC/
     │   └── convergence.ts, frequency.ts, personalLuck.ts
     ├── hooks/                       # useArrangementMetric, useAutoArrangement
     ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, BacktestTab
-    ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts
+    ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts, ratioSearch.worker.ts·ratioSearchParallel.ts(로또 전용 병렬 탐색)
     ├── utils/                       # purchasePlan(계획 정규화), combinatorics(필터·채점), secureRng, strategyRatio …
     └── p720/                        # 연금복권 720+ 앱(로또 작업에서 수정하지 않음)
 ```

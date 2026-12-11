@@ -8,7 +8,7 @@ import {
 } from '../algorithms/registry';
 import { runWalkForwardBacktestAsync } from '../analytics/backtest';
 import type { LottoOptimizedRatioResult } from '../analytics/ratioOptimizer';
-import { runLottoRatiosInWorker } from '../workers/optimizerWorkerClient';
+import { runLottoRatiosParallel } from '../workers/ratioSearchParallel';
 import type {
   AlgorithmParams,
   BacktestResult,
@@ -648,7 +648,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             searchConfig.cutoffRound > 0
               ? allDraws.filter((d) => d.round <= searchConfig.cutoffRound)
               : allDraws;
-          const out = await runLottoRatiosInWorker(
+          const out = await runLottoRatiosParallel(
             {
               allDraws: scopedDraws,
               testRoundCount: searchConfig.testRounds,
