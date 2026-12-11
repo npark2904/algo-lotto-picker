@@ -1,4 +1,3 @@
-import { balancedFallback, computeAdaptiveWeights } from './adaptiveWeights';
 import {
   evaluateComposite,
   PREDICTOR_PRESETS,
@@ -72,11 +71,6 @@ export interface BacktestOptions {
    * `nullHitProb` / `nullStats`. Off by default; keep it off inside optimizer loops.
    */
   computeNullStats?: boolean;
-  /**
-   * "매주 자동 적응": slips that follow the root strategy use weights recomputed every round from
-   * that round's history (computeAdaptiveWeights), instead of `weights` / `enabledMap`.
-   */
-  adaptive?: boolean;
 }
 
 const EMPTY_PERSONAL: PersonalCondenserInput = {
@@ -185,8 +179,6 @@ function resolveSlipStrategyForBacktest(
   enabled: PredictorEnabledMap;
   params: AlgorithmParams;
   filterConfig: CombinationFilterConfig;
-  /** True when the slip follows the root strategy ('current' or an unknown preset id). */
-  usesRoot: boolean;
 } {
   const customPresets = opts.customPresets ?? [];
   const slipParams = slip.customParams ?? opts.params;
@@ -199,7 +191,6 @@ function resolveSlipStrategyForBacktest(
       enabled: slip.customEnabled,
       params: slipParams,
       filterConfig: slipFilter,
-      usesRoot: false,
     };
   }
 
@@ -214,8 +205,7 @@ function resolveSlipStrategyForBacktest(
         enabled: found.enabled,
         params: slipParams,
         filterConfig: slipFilter,
-        usesRoot: false,
-      };
+        };
     }
   }
 
@@ -225,7 +215,6 @@ function resolveSlipStrategyForBacktest(
     enabled: opts.enabledMap,
     params: slipParams,
     filterConfig: slipFilter,
-    usesRoot: true,
   };
 }
 
@@ -243,19 +232,6 @@ function stepBacktestRound(
   });
 
   let slipConfigs = btPlan.slips.map((slip) => resolveSlipStrategyForBacktest(slip, opts));
-  if (opts.adaptive && slipConfigs.some((cfg) => cfg.usesRoot)) {
-    // recomputed from this round's history only (draws before the target)
-    const adaptive = computeAdaptiveWeights({
-      allDraws: history,
-      periodPreset: opts.periodPreset ?? '1y',
-      params: opts.params,
-      includeBonus: opts.includeBonus,
-      fallback: balancedFallback(),
-    });
-    slipConfigs = slipConfigs.map((cfg) =>
-      cfg.usesRoot ? { ...cfg, weights: adaptive.weights, enabled: adaptive.enabled } : cfg,
-    );
-  }
   let anyPersonalUsed = slipConfigs.some(
     (cfg) => Boolean(cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0),
   );

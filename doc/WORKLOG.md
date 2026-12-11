@@ -6,6 +6,51 @@
 
 ## 2026-12-11
 
+### Phase 7-2 G1 알고리즘 성적표·자동 적응 제거
+
+**한 일**
+- 화면에서 뺀 것
+  - 성적표 패널(`AlgorithmScoreboardPanel`)
+  - "성적표대로 맞추기", "매주 자동 적응" 버튼과 "자동 적응 중" 배너, 슬라이더 잠금
+  - 관련 CSS
+- 코드에서 뺀 것
+  - `App`·`PredictorTab`·`BacktestTab`의 adaptive 분기
+  - 백테스트 엔진의 `adaptive` 옵션과 이제 쓰지 않는 `usesRoot` 필드
+- 지운 파일: `analytics/algorithmScoreboard.ts`, `analytics/adaptiveWeights.ts`, `hooks/useAdaptiveStrategy.ts`, `components/AlgorithmScoreboardPanel.tsx`
+- `phase5Adaptive.test.ts`는 성적표·자동 적응 테스트만 빼고 `phase5Algorithms.test.ts`로 이름을 바꿨다. 새 알고리즘 테스트와 저장 상태 호환 테스트는 그대로 남겼다.
+- 저장 상태 호환 함수 `utils/userStateMigration.ts`를 새로 만들었다. `App.applyLoadedUserState`가 불러올 때 이 함수를 거친다. `'adaptive'`는 `'custom'`으로 바뀌고, 비율은 그대로 남는다. 테스트는 `phase7Simplify.test.ts`에 있다.
+- 문서를 갱신했다: PROJECT_OVERVIEW, ALGORITHM_ARCHITECTURE(1.5절은 제거 기록만 남김), ALGORITHM_EXTENSION_GUIDE, TESTING 4·5절, PLAN.
+
+**결과·발견**
+- 검증 4종이 통과했다.
+  - 테스트: 16개 파일, 137개 통과. 성적표·자동 적응 테스트가 빠지고 호환 테스트 2개가 늘었다.
+  - build: 경고 없음, 메인 청크 473.8kB (전 약 483kB)
+  - build:720pgc, verify 통과
+- 실수 하나를 바로잡았다. 측정 커밋에 G1의 파일 삭제·이름 변경(미리 `git rm`/`git mv`로 스테이징해 둔 것)이 함께 들어갔다. push 전이라 `git reset --soft`로 되돌리고 두 커밋으로 다시 나눴다. 앞으로 커밋 전에 `git diff --cached --name-status`로 스테이징 내용을 확인한다.
+
+**다음 할 일**
+- 3번 G2: 로또 용지별 전략·자동 용지별 배분 제거
+
+### Phase 7-1 자동 전략 찾기 속도 기준 측정
+
+**한 일**
+- `scripts/research/ratio_search_bench.ts`를 만들었다. 실제 `optimizeLottoRatiosAsync`를 Node 단일 스레드로 돌린다.
+  - 측정 조건: K=5·6·7, 5게임·30게임, 학습 50회, 분산 배치 후보 28개
+  - 단계별 시간, 알고리즘별 사전 계산 시간, 회차당 서로 다른 후보 번호 집합 수를 잰다.
+  - 결과는 [ratio_search_bench_report.md](../scripts/research/ratio_search_bench_report.md)에 있다.
+- 사용자 확정을 명세에 반영했다: G5 허용 오차 0.5%p, G2 로또 전용 파일 삭제.
+
+**결과·발견**
+- 기본값(K=5, 30게임)은 318초, 5게임은 47초다. K=7·30게임은 340초다.
+- 시간의 95% 이상이 탐색이다. 새 알고리즘의 사전 계산(각 0.17초)은 원인이 아니다.
+- K=7이 느린 이유는 캐시 적중률(약 51%, K=5는 82%)이 낮기 때문이다. 평가 후보 수는 K=7이 K=5보다 적다.
+- 30게임은 배치 한 번에 약 3.3ms가 들어 5게임보다 약 7배 느리다. 30게임에서는 분산 배치 계산 자체가 병목이다.
+- G6은 병렬화를 먼저 하고, 그다음 `spreadArrangeGames` 프로파일링(결과 동일 유지)을 하기로 명세에 적었다.
+- PLAN 위험 표의 "비율 탐색 약 28초"는 30게임 기본값에는 맞지 않는다. 브라우저 기준은 G6 후에 다시 잰다.
+
+**다음 할 일**
+- 2번 G1(성적표·자동 적응 제거) 검증과 커밋
+
 ### Phase 1~6 기준 커밋, 단계 재배치
 
 **한 일**

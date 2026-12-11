@@ -95,8 +95,7 @@ import {
 import { DEFAULT_PARAMS } from './utils/defaults';
 import { applySnapshotToPlan, type StrategySnapshot } from './utils/strategySnapshot';
 import { useArrangementMetric } from './hooks/useArrangementMetric';
-import { ADAPTIVE_PRESET_ID } from './analytics/adaptiveWeights';
-import { useAdaptiveStrategy } from './hooks/useAdaptiveStrategy';
+import { migrateLoadedUserState } from './utils/userStateMigration';
 import { useAutoArrangement } from './hooks/useAutoArrangement';
 import {
   consumeInstallQueryFlag,
@@ -247,7 +246,8 @@ export const App: React.FC = () => {
 
   const userStateLoadedRef = useRef(false);
 
-  const applyLoadedUserState = useCallback((stateRes: UserState) => {
+  const applyLoadedUserState = useCallback((loadedState: UserState) => {
+    const stateRes = migrateLoadedUserState(loadedState);
     const normalized: UserState = {
       ...createDefaultUserState(),
       ...stateRes,
@@ -688,9 +688,7 @@ export const App: React.FC = () => {
     const currentPresetObj =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset) ||
       userState.customPresets.find((p) => p.id === userState.activePreset);
-    const currentLabel =
-      currentPresetObj?.label ??
-      (userState.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '현재 조정 비율');
+    const currentLabel = currentPresetObj?.label ?? '현재 조정 비율';
 
     const ctx = {
       allDraws,
@@ -987,19 +985,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const adaptiveStrategy = useAdaptiveStrategy({
-    isPremium: Boolean(authUser?.isPremium),
-    allDraws,
-    periodPreset: predictPeriodPreset,
-    params,
-    includeBonus,
-    activePreset: userState.activePreset,
-    weights: userState.weights,
-    enabledMap,
-    onApply: (nextWeights, nextEnabled, activePreset) =>
-      handleApplyTunedWeights(nextWeights, nextEnabled, undefined, { activePreset }),
-  });
-
   const handleChangeParams = (nextParams: AlgorithmParams) => {
     setParams(nextParams);
     if (authUser && userStateLoadedRef.current) {
@@ -1034,9 +1019,7 @@ export const App: React.FC = () => {
     const slipGroups = groupTicketsBySlip(ticketsToSave, normalizedPlan);
     const slipLabels = slipGroups.map(
       (g) =>
-        g.strategyLabel?.trim() ||
-        presetObj?.label ||
-        (userState.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '사용자 맞춤 복합'),
+        g.strategyLabel?.trim() || presetObj?.label || '사용자 맞춤 복합',
     );
     const uniqueSlipLabels = Array.from(new Set(slipLabels));
     const resolvedPresetName =
@@ -1571,7 +1554,6 @@ export const App: React.FC = () => {
                   onSaveTickets={handleSaveTickets}
                   arrangementMetric={arrangementMetric}
                   autoArrangement={autoArrangement}
-                  adaptiveStrategy={adaptiveStrategy}
                   onReshuffle={() => setReshuffleCount((c) => c + 1)}
                   onRestoreSettings={handleRestoreSettings}
                 />

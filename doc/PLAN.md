@@ -6,10 +6,8 @@
 
 **Phase 7 — 3단계 화면 단순화와 자동 전략 찾기 속도 개선** (명세: [specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md))
 
-- 2026-12-11: 명세 검토를 반영했고, Phase 1~6 코드를 기준 커밋으로 남겼다. 다음은 1번 자동 전략 찾기 속도 기준 측정이다.
-- 아직 사용자 확인이 필요한 것
-  - G5 허용 오차 0.5%p
-  - G2에서 로또 전용 파일(`SlipSettingsCard.tsx` 등) 삭제
+- 2026-12-11: 1번 속도 측정을 마쳤다. 30게임 기본값은 Node 단일 스레드로 5분 넘게 걸리고, 병목은 탐색 중 분산 배치 계산이다. 2번(G1)을 마쳤다. 다음은 3번 G2(로또 용지별 전략 제거)다.
+- 사용자 확정(2026-12-11): G5 허용 오차 0.5%p, G2 로또 전용 파일 삭제.
 - 단계 순서: 7 로또 개편 → 8 로또 화면 확인 → 9 연금복권 재분석·개선 적용 → 10 운영 배포.
 - 모든 단계가 끝나기 전에는 배포하지 않는다(사용자 결정).
 
@@ -30,10 +28,10 @@ src/
                 spreadArrangement(분산 배치), ticketGenerator(PlanArranger), learningWindow
   analytics/    backtest(인과 워크포워드), roundHitProbability, planRoundEvaluator,
                 ratioOptimizer(p720 공유), strategyOptimizer,
-                autoArrangement, autoSetup, algorithmScoreboard, adaptiveWeights
+                autoArrangement, autoSetup
   components/   마법사 4단계 카드(StrategyScore/Arrangement/SlipSettings/Backtest),
                 ProActionButton, AutoSetupModal, 최적화 모달(p720 공유)
-  hooks/        useArrangementMetric, useAutoArrangement, useAdaptiveStrategy
+  hooks/        useArrangementMetric, useAutoArrangement
   workers/      최적화기 Web Worker
   utils/        purchasePlan(정규화), defaults, strategySnapshot, secureRng
   p720/         연금복권 앱 (로또 작업에서 수정 금지)
@@ -52,7 +50,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 | 영역 | 선택 | 이유 | 메모 |
 |---|---|---|---|
 | 프론트엔드 | React 18 + TypeScript(strict) + Vite 6 | 문서화된 근거 없음 | 차트는 SVG로 직접 그림, 아이콘은 lucide-react |
-| 무거운 계산 | Web Worker | 최적화기 탐색이 수 초~수십 초 걸려 화면이 멈추지 않게 하려고 | 비율 탐색(분산 배치)은 약 28초 |
+| 무거운 계산 | Web Worker | 최적화기 탐색이 수십 초~수 분 걸려 화면이 멈추지 않게 하려고 | 비율 탐색 30게임 기본값은 Node 단일 스레드 318초 (Phase 7-1 측정) |
 | 테스트 | Vitest 2, node 환경 | 문서화된 근거 없음 | `src/__tests__/*.test.ts`만 실행, 컴포넌트 테스트 없음 |
 | 운영 서버 | PHP 7.0 + SQLite, 닷홈 FTP 배포 | 문서화된 근거 없음. 호스팅(닷홈) 제약으로 추정 | PHP 7.0 문법만 허용, DB 스키마 변경 금지 |
 | 개발 서버 | Vite + Node 22 ESM 미들웨어 | 운영 PHP 없이 로컬에서 API·인증을 흉내 내려고 | `server/authMockService.mjs`가 모의 인증 |
@@ -104,7 +102,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 명세: [HANDOFF 8절](HANDOFF_PRO_AUTOMATION.md) · 보고: [PHASE5_REPORT](phase_reports/PHASE5_REPORT.md)
 - [x] `windowRule`, `analogSegment` 알고리즘과 테스트 (점수 범위·결정성·50ms 이내)
 - [x] 알고리즘 성적표(무료), 성적표대로 맞추기·매주 자동 적응(PRO)
-- [ ] 성적표·자동 적응 화면 동작 (화면 확인)
+- [x] ~~성적표·자동 적응 화면 동작~~ (Phase 7 G1에서 기능 제거)
 - 명세와 다른 구현: 자동 적응 결과를 `weights`·`enabledMap`에 저장한다(보고서 3절 1항).
 
 ### Phase 6 — 기존 문서 갱신 ✅
@@ -115,8 +113,8 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] 개선 목표 G1~G8 사용자 결정, 명세 작성
 - [x] 명세 검토(Fable 5.2 high, 판정 "조건부 타당") 결과 반영
 - [x] 0. Phase 1~6 미커밋 코드 기준 커밋 (2026-12-11 사용자 요청으로 커밋)
-- [ ] 1. 자동 전략 찾기 속도 기준 측정 (같은 PC 브라우저, K=5·6·7, 5게임·30게임, 캐시 적중률)
-- [ ] 2. G1 알고리즘 성적표·성적표대로 맞추기·매주 자동 적응 제거 (불러올 때 'adaptive' → 'custom')
+- [x] 1. 자동 전략 찾기 속도 기준 측정 (Node 단일 스레드 완료. 브라우저 측정은 G6 완료 후 기준 커밋 `a7dc214`과 비교)
+- [x] 2. G1 알고리즘 성적표·성적표대로 맞추기·매주 자동 적응 제거 (불러올 때 'adaptive' → 'custom')
 - [ ] 3. G2 로또의 용지별 전략·자동 용지별 배분 제거 (불러올 때 `App.tsx`에서만 필드 제거, 엔진은 그대로). 연금복권과 공유 파일 정리는 Phase 9
 - [ ] 4. G3 고정수·제외수·중복 허용을 2단계로 이동
 - [ ] 5. 개편 후 3단계 구성을 보여 주고 단계 분리 여부 사용자 확인
@@ -167,7 +165,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 | 기존 사용자의 번호가 분산 배치로 바뀜 | 이전과 다른 번호가 나와 혼란 | 의도된 변경. 화면 설명 문구 확인 |
 | 같은 시드에서도 분산 배치 결과가 Phase 1과 다름 | 저장해 둔 비교 결과가 재현되지 않을 수 있음 | Phase 4 보고서 3.2에 기록됨. 추가 조치 없음 |
 | 자동 배치 맞춤이 몬테카를로 오차에 민감 | 같은 조건에서 권장 풀 크기가 흔들림(5게임에서 일부 시드 24) | 테스트는 중앙값으로 판정. 화면에서 흔들림이 크면 표본 수 조정 검토 |
-| 최적화기 탐색 시간 | 비율 탐색(분산) 약 28초. 평가 후보 수는 기본값 K=5(전수 10,626개)가 K=6·7보다 많음 | Phase 7 G6(병렬화). 휴대폰은 고성능 코어가 적어 이득이 작음 |
+| 최적화기 탐색 시간 | 자동 전략 찾기가 30게임 기본값에서 Node 단일 스레드 318초(5게임 47초). 병목은 탐색 중 분산 배치 계산 | Phase 7 G6(병렬화, 배치 계산 최적화). 휴대폰은 고성능 코어가 적어 이득이 작음 |
 | 기존 사용자의 번호가 다시 바뀜 | 용지별 전략(G2)·자동 배치 기준(G5) 변경으로 생성 번호가 달라짐 | 사용자가 승인한 변경. 화면 안내 문구 검토 |
 | 자동 전략 찾기 과적합 | 학습 1등이 검증에서 평범해져 기능을 믿기 어려움 | Phase 7 G7(단독 기준선, 단순한 비율 우선) |
 | 로또와 연금복권이 잠시 다른 구조 | Phase 9 전까지 공유 파일(용지별 최적화 모달 등)을 연금복권만 씀 | 배포 전 Phase 9에서 정리. 그 전에는 공유 파일의 기존 export를 바꾸지 않음 |

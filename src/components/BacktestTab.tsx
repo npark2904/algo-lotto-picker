@@ -8,7 +8,6 @@ import {
   stripPersonalCondenser,
   usesPersonalCondenser,
 } from '../algorithms/registry';
-import { ADAPTIVE_PRESET_ID } from '../analytics/adaptiveWeights';
 import { runWalkForwardBacktestAsync } from '../analytics/backtest';
 import type { LottoOptimizedRatioResult } from '../analytics/ratioOptimizer';
 import {
@@ -215,7 +214,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   }, []);
 
   const currentPresetLabel =
-    (activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '') ||
     PREDICTOR_PRESETS.find((p) => p.id === activePreset)?.label ||
     customPresets.find((cp) => cp.id === activePreset)?.label ||
     '현재 조정 비율';
@@ -323,8 +321,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           },
           customPresets,
           computeNullStats: true,
-          // a ratio override (e.g. applying a search result) is a fixed ratio, never adaptive
-          adaptive: !override?.weights && activePreset === ADAPTIVE_PRESET_ID,
         },
         (done, total) => {
           if (runIdRef.current === myRunId) {
@@ -362,8 +358,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     const strategyName =
       new Set(resultSnapshot.slipStrategies.map((s) => s.presetId ?? 'current')).size > 1
         ? '용지별 전략'
-        : (resultSnapshot.activePreset === ADAPTIVE_PRESET_ID ? '자동 적응' : '') ||
-          PREDICTOR_PRESETS.find((p) => p.id === resultSnapshot.activePreset)?.label ||
+        : PREDICTOR_PRESETS.find((p) => p.id === resultSnapshot.activePreset)?.label ||
           customPresets.find((cp) => cp.id === resultSnapshot.activePreset)?.label ||
           '현재 조정 비율';
     const item: ComparisonItem = {

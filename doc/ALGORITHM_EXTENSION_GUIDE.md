@@ -28,7 +28,7 @@
    - 참고 기간을 쓰면 `periodUsage: { kind: 'window', minRounds }`와 `resolveLearningDraws`를 씁니다.
    - 보너스는 `drawContainsNumber` 관례를 따릅니다.
    - 이력이 짧을 때(예: 30회 미만) 오류 없이 중립 점수(50)를 줍니다.
-   - **한 번 평가가 50ms를 넘지 않게 합니다.** 성적표와 자동 적응이 회차마다 모든 알고리즘을 다시 돌리기 때문입니다.
+   - **한 번 평가가 50ms를 넘지 않게 합니다.** 백테스트와 자동 전략 찾기가 회차마다 알고리즘을 다시 돌리기 때문입니다.
 3. **레지스트리 ([src/algorithms/registry.ts](../src/algorithms/registry.ts))**
    - `PREDICTOR_LIST`, `PREDICTOR_MAP`에 등록합니다. 목록 순서가 화면 순서입니다.
    - 단독 프리셋 `only-<id>`(`category: 'single'`)를 추가합니다.
@@ -45,14 +45,13 @@
    - `App.applyLoadedUserState`가 `completePredictorWeights` / `completeEnabledMap`으로 없는 키를 0·false로 채웁니다. 새 경로에서 저장 상태를 읽는다면 같은 함수를 씁니다.
    - 엔진 쪽(`evaluateComposite`, `computeStrategyRatios`, 두 최적화기)은 `weights[id] ?? 0`, `enabled[id]`로 읽으므로 없는 키를 0·꺼짐으로 처리합니다.
 7. **화면 라벨**
-   - `PredictorTab`, `StrategyScoreCard`, `StrategyEditorModal`, 성적표는 알고리즘 객체의 `name`·`shortName`·`description`을 그대로 씁니다. 별도 라벨 맵은 없습니다.
-8. **자동 탐색과 성적표에 미치는 영향**
+   - `PredictorTab`, `StrategyScoreCard`, `StrategyEditorModal`은 알고리즘 객체의 `name`·`shortName`·`description`을 그대로 씁니다. 별도 라벨 맵은 없습니다.
+8. **자동 탐색에 미치는 영향**
    - `ratioOptimizer.ts`는 모달에서 고른 알고리즘만 탐색합니다. 알고리즘이 6개 이상이면 5% 완전 탐색 대신 2단 격자 줌인(10% → 5%)으로 바뀝니다.
    - 로또의 "자동 전략 찾기"는 기본 선택 목록(`BacktestTab.tsx`의 `RATIO_SEARCH_DEFAULT_IDS`)을 따로 둡니다. 기본 꺼짐 알고리즘을 추가하면 여기서 빼 둘지 정합니다.
    - `strategyOptimizer.ts`와 원클릭 자동 설정은 `PREDICTOR_PRESETS` 전체를 후보로 씁니다. 단독 프리셋 하나가 늘면 탐색 조합도 늘어납니다(용지 3장 집중 배치 기준 P³).
-   - 성적표와 자동 적응(`SCOREBOARD_PREDICTOR_IDS`)은 `personalCondenser`를 뺀 `PREDICTOR_LIST` 전체를 자동으로 포함합니다.
 9. **테스트**
-   - 점수 범위(5~98), 결정성, 짧은 이력, 성능, 기간 변경 반응을 검사합니다(예: `phase5Adaptive.test.ts`).
+   - 점수 범위(5~98), 결정성, 짧은 이력, 성능, 기간 변경 반응을 검사합니다(예: `phase5Algorithms.test.ts`).
    - 알고리즘 목록을 고정해 둔 테스트(`phase2Bugfixes.test.ts`의 기간 배지 목록)를 함께 고칩니다.
 
 ## 3. 새 알고리즘 추가 체크리스트 (연금복권 `src/p720/`)

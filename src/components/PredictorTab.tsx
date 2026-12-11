@@ -74,9 +74,7 @@ import { pickSecureRandomLottoNumbers } from '../utils/secureRng';
 import { ArrangementCard, type ArrangementMetric } from './ArrangementCard';
 import { AutoArrangementPanel } from './AutoArrangementPanel';
 import { ProActionButton } from './ProActionButton';
-import type { AdaptiveStrategyControls } from '../hooks/useAdaptiveStrategy';
 import type { AutoArrangementControls } from '../hooks/useAutoArrangement';
-import { ADAPTIVE_PRESET_ID } from '../analytics/adaptiveWeights';
 import { BacktestTab } from './BacktestTab';
 import { LottoBall } from './LottoBall';
 import { NumericInput } from './NumericInput';
@@ -139,7 +137,6 @@ interface PredictorTabProps {
   arrangementMetric: ArrangementMetric | null;
   /** PRO "자동 배치 맞춤" (fit and options). */
   autoArrangement: AutoArrangementControls;
-  adaptiveStrategy: AdaptiveStrategyControls;
   /** Step 4: rebuild the spread arrangement with another seed. */
   onReshuffle: () => void;
   /** Comparison list: restore the settings behind a stored result. */
@@ -183,7 +180,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   onSaveTickets,
   arrangementMetric,
   autoArrangement,
-  adaptiveStrategy,
   onReshuffle,
   onRestoreSettings,
 }) => {
@@ -889,13 +885,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     poolSize: outcome.arrangement.poolSize,
                     auto: currentArrangement.auto ?? false,
                   },
-                  // the current ratio is applied as a fixed ratio: adaptive mode ends here
-                  activePreset:
-                    chosen.id === AUTO_SETUP_CURRENT_ID
-                      ? activePreset === ADAPTIVE_PRESET_ID
-                        ? 'custom'
-                        : activePreset
-                      : chosen.id,
+                  activePreset: chosen.id === AUTO_SETUP_CURRENT_ID ? activePreset : chosen.id,
                 });
                 setAutoSetupOpen(false);
                 if (showFinal) onChangeStep(4);
@@ -924,9 +914,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             onChangeParams={onChangeParams}
             onChangeFilterConfig={onChangeFilterConfig}
             onOpenRatioOptimizer={() => setRatioOptimizerOpen(true)}
-            allDraws={allDraws}
-            includeBonus={includeBonus}
-            adaptive={adaptiveStrategy}
           />
 
           <ArrangementCard

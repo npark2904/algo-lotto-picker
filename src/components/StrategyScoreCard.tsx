@@ -14,7 +14,6 @@ import type {
   AlgorithmParams,
   CombinationFilterConfig,
   CustomPreset,
-  LottoDraw,
   PeriodPreset,
   PredictorEnabledMap,
   PredictorId,
@@ -22,9 +21,6 @@ import type {
 } from '../types/lotto';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import { StrategyAdvancedPanel } from './StrategyEditorModal';
-import { AlgorithmScoreboardPanel } from './AlgorithmScoreboardPanel';
-import { ADAPTIVE_LOOKBACK } from '../analytics/adaptiveWeights';
-import type { AdaptiveStrategyControls } from '../hooks/useAdaptiveStrategy';
 
 const PREDICT_PERIOD_OPTIONS: { id: Exclude<PeriodPreset, 'custom'>; label: string }[] = [
   { id: '3m', label: '최근 3개월' },
@@ -56,10 +52,6 @@ interface StrategyScoreCardProps {
   /** PRO: opens the ratio optimizer (rendered by BacktestTab). */
   onOpenRatioOptimizer: () => void;
   ratioOptimizerDisabled?: boolean;
-  /** For the algorithm scoreboard. */
-  allDraws: LottoDraw[];
-  includeBonus: boolean;
-  adaptive: AdaptiveStrategyControls;
 }
 
 /** Step 3 "점수 전략" card: reference period, presets, algorithm sliders, advanced settings. */
@@ -84,9 +76,6 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
   onChangeFilterConfig,
   onOpenRatioOptimizer,
   ratioOptimizerDisabled = false,
-  allDraws,
-  includeBonus,
-  adaptive,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
@@ -303,28 +292,6 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
         </div>
       )}
 
-      <AlgorithmScoreboardPanel
-        isPremium={isPremium}
-        allDraws={allDraws}
-        includeBonus={includeBonus}
-        periodPreset={predictPeriodPreset}
-        params={params}
-        adaptive={adaptive}
-      />
-
-      {adaptive.active && (
-        <div className="adaptive-banner">
-          <strong>자동 적응 중</strong>
-          <span>
-            새 회차가 반영될 때마다 최근 {ADAPTIVE_LOOKBACK}회 성적으로 비율을 다시 계산합니다. 아래 슬라이더는
-            지금 계산된 비율을 보여 주며 직접 바꿀 수 없습니다. 끄면 이 비율이 수동 값으로 남습니다.
-            {adaptive.computing && ' (다시 계산하는 중…)'}
-            {adaptive.lastResult?.usedFallback &&
-              ' 최근 성적이 무작위보다 나은 알고리즘이 없어 균형 복합 비율을 씁니다.'}
-          </span>
-        </div>
-      )}
-
       <div className="grid-2">
         {PREDICTOR_LIST.map((pred) => {
           const lockedByStep1 = pred.id === 'personalCondenser' && !hasPersonalMarkings;
@@ -350,7 +317,7 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
                 >
                   <input
                     type="checkbox"
-                    disabled={lockedByStep1 || adaptive.active}
+                    disabled={lockedByStep1}
                     checked={isOn}
                     onChange={() => {
                       if (!lockedByStep1) onTogglePredictor(pred.id);
@@ -393,7 +360,7 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
                   min={0}
                   max={100}
                   step={5}
-                  disabled={!isOn || lockedByStep1 || adaptive.active}
+                  disabled={!isOn || lockedByStep1}
                   value={weight}
                   onChange={(e) => {
                     if (!lockedByStep1) onChangeWeight(pred.id, Number(e.target.value));
