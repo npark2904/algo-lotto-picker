@@ -271,7 +271,7 @@
      - 이 규칙은 최종 결과와 상위 10개 선정에만 쓴다. zoom_grid 1차 격자의 지점 선정에는 쓰지 않는다.
    - 로또 전용 새 함수나 선택적 인자로 넣는다. `rankLottoRatioCandidates`의 기존 동작과 `ratioOptimizer.test.ts`는 유지한다. p720은 영향이 없다.
    - 기준선 표와 새 정보는 `RatioOptimizerModal`에 선택적 prop으로만 추가한다.
-   - 검증 구간을 학습 구간과 겹치게 옮기면 경고한다.
+   - 검증 구간을 학습 구간과 겹치게 옮기면 경고한다. → 2026-12-12 사용자 결정으로 로또 호출에서 경고를 끈다(`warnValidationOverlap` prop은 남겨 두고 쓰지 않는다). "구매 계획 기준" 줄도 화면에서 뺐다.
 
 9. **G6 자동 전략 찾기 병렬화**
    - 새 파일에 새 Worker와 클라이언트를 둔다(p720이 import하지 않는 파일). 기존 `runLottoRatiosInWorker`, `optimizer.worker.ts`, p720 경로는 그대로 둔다.

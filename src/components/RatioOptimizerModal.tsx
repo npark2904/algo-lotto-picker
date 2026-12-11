@@ -521,16 +521,6 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
             drawDates={drawDates}
             disabled={running}
           >
-            {kind === 'lotto' && planSummaryNote && (
-              <div className="timeline-slider-field">
-                <div className="timeline-slider-head">
-                  <strong className="optimizer-setting-label">구매 계획 기준</strong>
-                </div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {planSummaryNote}
-                </div>
-              </div>
-            )}
             {kind === 'lotto' && !planSummaryNote && (
               <div className="timeline-slider-field">
                 <div className="timeline-slider-head">

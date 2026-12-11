@@ -634,7 +634,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           startLabel: '비율 찾기 시작',
         }}
         showNoValidationNote
-        warnValidationOverlap
         onRunSearch={async (
           selectedAlgorithmIds,
           searchConfig,

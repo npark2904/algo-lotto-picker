@@ -17,6 +17,20 @@ const MIME_BY_EXT = {
   '.ico': 'image/x-icon',
 };
 
+// 휴대폰 실기기 확인용(DEV_NO_HMR=1). 개발 서버 클라이언트는 연결이 끊겼다가 돌아오면
+// (다른 앱에 갔다 오면 끊긴다) 페이지를 새로고침한다. 그 새로고침 호출만 끈다.
+// 개발 서버에서만 동작하고 운영 빌드에는 영향이 없다.
+function devNoAutoReloadPlugin() {
+  return {
+    name: 'dev-no-auto-reload',
+    apply: 'serve',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')) return null;
+      return { code: code.split('location.reload()').join('void 0'), map: null };
+    },
+  };
+}
+
 function dualAppMiddlewarePlugin() {
   return {
     name: 'dual-lotto-p720-middleware',
@@ -122,6 +136,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       dualAppMiddlewarePlugin(),
+      ...(process.env.DEV_NO_HMR === '1' ? [devNoAutoReloadPlugin()] : []),
       ...(is720 ? [normalize720EntryHtmlPlugin(outDir)] : []),
     ],
     build: {
