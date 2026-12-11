@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-**Phase 9 — 연금복권 재분석과 개선 적용** (명세: 작성 중. Phase 8은 2026-12-12 완료)
+**Phase 9 — 연금복권 재분석과 개선 적용** (명세: [specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md](specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md), 초안. Phase 8은 2026-12-12 완료)
 
 - 2026-12-11: Phase 7 코드 작업을 마쳤다(G6 병렬화로 30게임 기본값 Node 264초 → 91초). Phase 8에서 7-B(비교 목록 스냅샷 시점)를 고쳤다. 사용자 위임으로 Claude가 PC Chrome을 조작해 TESTING 1~6절을 확인했고(자동 전략 찾기 브라우저 2분 4초, G6 목표 달성), 찾은 화면 문제와 개발 서버 저장 파일 손상 버그를 고쳤다. 다음은 사용자의 휴대폰 실기기 확인(TESTING 8절)과 G8 결정이다.
 - 2026-12-12: 휴대폰에서 30게임 자동 전략 찾기 2분 30초, G8은 "지금대로 유지"로 결정. 자동 전략 찾기 창의 "구매 계획 기준" 줄과 구간 겹침 경고를 뺐다. 휴대폰에서 앱을 갔다 오면 새로고침되는 현상은 개발 서버 HMR 연결이 원인이라 `DEV_NO_HMR=1` 옵션을 넣었다. 사용자가 휴대폰에서 새로고침이 사라진 것을 확인했고, 임시 계정·서버를 정리해 Phase 8을 마쳤다.
@@ -136,7 +136,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - 완료 기준: TESTING.md가 모두 통과로 보고되고, 스냅샷 이슈에 테스트가 있으며, 검증 4종이 통과한다. Phase 3~5의 화면 체크박스가 모두 체크된다(제거된 기능 항목은 "제거"로 표시).
 
 ### Phase 9 — 연금복권 재분석과 개선 적용 ← 현재
-명세: 시작 전에 작성. `src/p720/` 수정은 이 단계에서 사용자 승인 아래 한다.
+명세: [specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md](specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md) (초안, 알고리즘·통계 부분은 Fable 중간 effort 검토 대기). `src/p720/` 수정은 이 단계에서 사용자 승인 아래 한다.
 - [ ] 연금복권 점수 전략이 무작위보다 나은지 실험 (로또 `scripts/research/`와 같은 방식, 인과 워크포워드)
 - [ ] 끝자리 분산 등 배치 구조가 당첨 빈도에 주는 효과 측정
 - [ ] 구매 항목별 전략·자동 항목별 배분 제거. 그 뒤 두 앱 공유 파일을 삭제(`StrategyOptimizerModal`, 로또·연금 `strategyOptimizer`, Worker의 용지별 작업, p720 `StrategyDropdown`·`StrategyEditorModal` 등. 로또 쪽 `StrategyDropdown`은 Phase 7에서 삭제했고 `StrategyEditorModal`은 `StrategyAdvancedPanel`로 줄임)
