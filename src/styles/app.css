@@ -3346,6 +3346,10 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.optimizer-baseline {
+  margin-top: 14px;
+}
+
 .optimizer-partial-banner {
   display: flex;
   align-items: center;

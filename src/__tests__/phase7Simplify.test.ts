@@ -2,6 +2,11 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { completeEnabledMap, completePredictorWeights, PREDICTOR_PRESETS } from '../algorithms/registry';
 import { runWalkForwardBacktest } from '../analytics/backtest';
+import {
+  applySimplicityBand,
+  optimizeLottoRatiosAsync,
+  simplicityBandWidth,
+} from '../analytics/ratioOptimizer';
 import type { LottoDraw, PurchasePlan, UserState } from '../types/lotto';
 import { DEFAULT_COMBINATION_FILTER } from '../utils/combinatorics';
 import { DEFAULT_PARAMS } from '../utils/defaults';
@@ -121,5 +126,86 @@ describe('Phase 7 G2: saved per-slip strategies', () => {
     expect(a.hitRounds).toBe(b.hitRounds);
     expect(a.rankCounts).toEqual(b.rankCounts);
     expect(a.details.map((d) => d.generatedLines)).toEqual(b.details.map((d) => d.generatedLines));
+  });
+});
+
+describe('Phase 7 G7: single-algorithm baselines and the simplicity band', () => {
+  it('band width is half a binomial standard deviation, at least 1', () => {
+    expect(simplicityBandWidth(50, 27)).toBe(2); // p ≈ 0.55 (30 games)
+    expect(simplicityBandWidth(50, 10)).toBe(1); // p = 0.2 (5 games)
+    expect(simplicityBandWidth(50, 0)).toBe(1);
+    expect(simplicityBandWidth(0, 0)).toBe(1);
+    expect(simplicityBandWidth(200, 100)).toBe(4);
+  });
+
+  it('inside the band fewer active algorithms come first; outside it the order is kept', () => {
+    const ranked = [
+      { vec: [50, 30, 20], hitRounds: 30 },
+      { vec: [60, 40, 0], hitRounds: 29 },
+      { vec: [100, 0, 0], hitRounds: 28 },
+      { vec: [0, 100, 0], hitRounds: 27 }, // 3 below the leader: outside d = 2
+      { vec: [40, 40, 20], hitRounds: 26 },
+    ];
+    const out = applySimplicityBand(ranked, 50);
+    expect(out.map((c) => c.vec.join(','))).toEqual(['100,0,0', '60,40,0', '50,30,20', '0,100,0', '40,40,20']);
+    expect(ranked[0].vec).toEqual([50, 30, 20]); // input untouched
+  });
+
+  it('the search reports each selected algorithm at 100% and orders its results by the band', async () => {
+    const all = (
+      JSON.parse(fs.readFileSync(new URL('../../data/lotto_draws.json', import.meta.url), 'utf8')) as {
+        draws: LottoDraw[];
+      }
+    ).draws
+      .slice()
+      .sort((a, b) => a.round - b.round)
+      .slice(-150);
+    const ROUNDS = 8;
+    const plan: PurchasePlan = {
+      slips: [{ id: 's1', rows: ['A', 'B', 'C', 'D', 'E'] }],
+      arrangement: { mode: 'spread', poolSize: 24 },
+    };
+    const ids = ['meanReversion', 'gapHazard', 'emaMomentum'] as const;
+    const out = await optimizeLottoRatiosAsync({
+      allDraws: all,
+      testRoundCount: ROUNDS,
+      gamesPerRound: 5,
+      includeBonus: false,
+      params: DEFAULT_PARAMS,
+      filter: DEFAULT_COMBINATION_FILTER,
+      selectedPredictorIds: [...ids],
+      purchasePlan: plan,
+      skipTimeGuard: true,
+      preferSimpleRatios: true,
+    });
+    if (out.status !== 'completed') throw new Error(out.status);
+    expect(out.singleBaselines?.map((b) => b.id)).toEqual([...ids]);
+    for (const b of out.singleBaselines ?? []) {
+      const bt = runWalkForwardBacktest({
+        allDraws: all,
+        testRoundCount: ROUNDS,
+        gamesPerRound: 5,
+        includeBonus: false,
+        weights: b.weights,
+        enabledMap: b.enabledMap,
+        params: DEFAULT_PARAMS,
+        filter: DEFAULT_COMBINATION_FILTER,
+        purchasePlan: plan,
+        customPresets: [],
+      });
+      expect(b.hitRounds).toBe(bt.hitRounds);
+      expect(b.testedRounds).toBe(ROUNDS);
+    }
+    const res = out.topResults;
+    const leader = Math.max(...res.map((r) => r.backtestResult.hitRounds));
+    const d = simplicityBandWidth(ROUNDS, leader);
+    const active = (r: (typeof res)[number]) => r.summaryParts.length;
+    for (let i = 1; i < res.length; i += 1) {
+      const a = res[i - 1];
+      const b = res[i];
+      if (b.backtestResult.hitRounds >= leader - d && a.backtestResult.hitRounds >= leader - d) {
+        expect(active(a)).toBeLessThanOrEqual(active(b));
+      }
+    }
   });
 });

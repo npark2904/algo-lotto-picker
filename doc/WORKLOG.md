@@ -6,6 +6,27 @@
 
 ## 2026-12-11
 
+### Phase 7-8 G7 단독 기준선과 단순한 비율 우선
+
+**한 일**
+- `ratioOptimizer.ts`
+  - `simplicityBandWidth(n, 1위 당첨 회차)`: d = max(1, round(0.5 × √(n·p·(1−p)))). 50회에서 p≈0.55면 2, p=0.2면 1이다.
+  - `applySimplicityBand`: 1위와 d회 이내인 후보는 활성 알고리즘 수 → 당첨 회차 → 기존 순서로 다시 정렬한다. 밴드 밖은 순서를 그대로 둔다.
+  - 선택적 옵션 `preferSimpleRatios`가 켜져 있으면 상위 10개 선정과 최종 순위에만 쓴다. 1차 격자 지점 선정에는 쓰지 않는다. 끄면 예전과 같다(`rankLottoRatioCandidates`, `ratioOptimizer.test.ts`는 그대로).
+  - 결과에 `singleBaselines`를 더했다. 고른 알고리즘마다 100% 벡터의 학습 당첨 회차다. 두 격자 모두 100% 벡터를 평가하므로 추가 계산은 없다.
+- `RatioOptimizerModal`(연금복권 공유)에는 선택적 항목만 더했다.
+  - 응답의 `baselines`: 있으면 결과 아래에 "알고리즘 하나만 썼을 때" 표를 그린다. 검증은 결과와 함께 `onValidateItems` 한 번으로 한다.
+  - `warnValidationOverlap`: 검증 구간이 학습 구간과 겹치면 경고한다.
+  - `OptimizerValidationSummary.hitRounds`(선택)
+- 로또 검증 카드가 `preferSimpleRatios`, 기준선, 경고를 켠다.
+- 테스트(`phase7Simplify.test.ts`): d 계산, 밴드 정렬, 실제 데이터 탐색에서 기준선 = 같은 비율의 백테스트, 결과 순서가 밴드 규칙을 따름
+
+**결과·발견**
+- 검증 4종이 통과했다. 테스트 16개 파일 147개, build 경고 없음(메인 청크 430.3kB), build:720pgc, verify 통과.
+
+**다음 할 일**
+- 9번 G6: 자동 전략 찾기 여러 Worker 병렬화
+
 ### Phase 7-7 G5 후보 번호 개수 자동화와 점수 동점 처리
 
 **한 일**

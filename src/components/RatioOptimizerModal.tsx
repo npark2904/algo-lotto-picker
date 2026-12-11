@@ -49,6 +49,16 @@ export interface RatioResultCardItem {
   rankSummaryPills: { label: string; count: number; highlight?: boolean; text?: string }[];
 }
 
+/** Optional (lotto): one selected algorithm at 100% (Phase 7 G7 baseline table). */
+export interface RatioBaselineRow {
+  label: string;
+  /** Training-range rounds with at least one win, and the rounds tested. */
+  trainHitRounds: number;
+  trainRounds: number;
+  /** Validated with `onValidateItems` together with the results. */
+  item: RatioResultCardItem;
+}
+
 export type RatioOptimizerRunResponse =
   | {
       status: 'completed';
@@ -60,6 +70,7 @@ export type RatioOptimizerRunResponse =
       elapsedMs: number;
       abortedEarly?: boolean;
       items: RatioResultCardItem[];
+      baselines?: RatioBaselineRow[];
     }
   | {
       status: 'timeout_predicted';
@@ -141,6 +152,10 @@ interface RatioOptimizerModalProps {
     /** Start button label. */
     startLabel?: string;
   };
+  /** Optional: warn when the validation range overlaps the training range. */
+  warnValidationOverlap?: boolean;
+  /** Optional: title of the baseline table (shown only when the response has `baselines`). */
+  baselineTitle?: string;
 }
 
 const PHASE_LABELS: Record<RatioOptimizerProgressState['phase'], string> = {
@@ -199,6 +214,8 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   subtitleOverride,
   footerNoteOverride,
   resultWording,
+  warnValidationOverlap = false,
+  baselineTitle,
   planSummaryNote,
   applyNote,
   showNoValidationNote = false,
@@ -283,6 +300,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   const [validationResults, setValidationResults] = useState<OptimizerValidationSummary[] | null>(
     null,
   );
+  const [baselineValidation, setBaselineValidation] = useState<OptimizerValidationSummary[] | null>(null);
   const [presetDrafts, setPresetDrafts] = useState<Record<number, string>>({});
   const abortRef = useRef(false);
 
@@ -369,12 +387,16 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     startRound: number,
     endRound: number,
     cfg: RatioOptimizerSearchConfig,
+    baselines?: RatioBaselineRow[],
   ) => {
     if (!onValidateItems || items.length === 0 || endRound < startRound || startRound <= 0) return;
     setValidating(true);
     try {
       const roundsToTest = endRound - startRound + 1;
-      const summaries = await onValidateItems(items, roundsToTest, cfg, endRound);
+      const baselineItems = (baselines ?? []).map((b) => b.item);
+      const all = await onValidateItems([...items, ...baselineItems], roundsToTest, cfg, endRound);
+      const summaries = all.slice(0, items.length);
+      setBaselineValidation(baselineItems.length > 0 ? all.slice(items.length) : null);
       setValidationResults(summaries);
       setLastValidatedRange({ start: startRound, end: endRound });
     } finally {
@@ -391,6 +413,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
     setTimeoutNotice(null);
     setCompleted(null);
     setValidationResults(null);
+    setBaselineValidation(null);
     setPresetDrafts({});
 
     const searchCfg: RatioOptimizerSearchConfig = {
@@ -431,7 +454,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
         setLastSearchConfig(searchCfg);
         setLastValidatedRange(null);
         if (onValidateItems && plannedHoldoutRounds > 0) {
-          void runValidation(res.items, valStartRound, valEndRound, searchCfg);
+          void runValidation(res.items, valStartRound, valEndRound, searchCfg, res.baselines);
         }
       }
     } finally {
@@ -589,6 +612,19 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
               </div>
             )}
           </OptimizerScopeFields>
+          {warnValidationOverlap &&
+            plannedHoldoutRounds > 0 &&
+            valStartRound <= effectiveCutoffRound &&
+            valEndRound >= effectiveCutoffRound - modalSearchRounds + 1 && (
+              <div className="optimizer-partial-banner">
+                <AlertTriangle size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
+                <span>
+                  검증 구간이 학습 구간({Math.max(1, effectiveCutoffRound - modalSearchRounds + 1)}~
+                  {effectiveCutoffRound}회)과 겹칩니다. 학습에 쓴 회차로 검증하면 성적이 실제보다 좋게
+                  나옵니다. 검증 구간을 학습 구간 뒤로 옮겨 주세요.
+                </span>
+              </div>
+            )}
 
           <div className="optimizer-preset-box">
             <div
@@ -763,7 +799,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                         className={`btn btn-sm ${isValRangeDirty ? 'btn-amber' : 'btn-primary'}`}
                         disabled={validating || plannedHoldoutRounds <= 0}
                         onClick={() =>
-                          void runValidation(completed.items, valStartRound, valEndRound, lastSearchConfig)
+                          void runValidation(completed.items, valStartRound, valEndRound, lastSearchConfig, completed.baselines)
                         }
                         title="위 타임라인에서 검증 구간을 조절한 뒤 클릭하면 백테스트만 다시 수행합니다"
                       >
@@ -971,6 +1007,40 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                 );
               })}
               </div>
+              {completed.baselines && completed.baselines.length > 0 && (
+                <div className="optimizer-baseline">
+                  <strong style={{ fontSize: 13 }}>{baselineTitle ?? '알고리즘 하나만 썼을 때'}</strong>
+                  <table className="data-table" style={{ marginTop: 6 }}>
+                    <thead>
+                      <tr>
+                        <th>알고리즘(100%)</th>
+                        <th>학습 당첨 회차</th>
+                        <th>검증 당첨 회차</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {completed.baselines.map((b, bIdx) => {
+                        const v = baselineValidation?.[bIdx];
+                        return (
+                          <tr key={b.label}>
+                            <td>{b.label}</td>
+                            <td>
+                              {b.trainHitRounds}/{b.trainRounds}
+                            </td>
+                            <td>
+                              {v && v.hitRounds !== undefined
+                                ? `${v.hitRounds}/${v.testedRounds}`
+                                : validating
+                                  ? '검증 중...'
+                                  : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

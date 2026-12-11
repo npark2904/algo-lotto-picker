@@ -109,6 +109,22 @@ export interface LottoRatioOptimizerOptions {
   purchasePlan?: PurchasePlan;
   maxDurationMs?: number;
   skipTimeGuard?: boolean;
+  /**
+   * Phase 7 G7 (lotto screen): candidates within `simplicityBandWidth` hit rounds of the leader
+   * are ordered by fewer active algorithms first, for the top-10 re-check and the final results.
+   * Off: the ranking of `rankLottoRatioCandidates` only (previous behaviour).
+   */
+  preferSimpleRatios?: boolean;
+}
+
+/** One selected algorithm at 100%: its training-range result (Phase 7 G7 baseline). */
+export interface LottoRatioSingleBaseline {
+  id: PredictorId;
+  label: string;
+  weights: PredictorWeights;
+  enabledMap: PredictorEnabledMap;
+  hitRounds: number;
+  testedRounds: number;
 }
 
 export type LottoRatioOptimizerOutput =
@@ -122,6 +138,8 @@ export type LottoRatioOptimizerOutput =
       elapsedMs: number;
       abortedEarly?: boolean;
       topResults: LottoOptimizedRatioResult[];
+      /** Each selected algorithm at 100% on the training range (missing ones were not evaluated). */
+      singleBaselines?: LottoRatioSingleBaseline[];
     }
   | {
       status: 'timeout_predicted';
@@ -313,6 +331,39 @@ export function rankLottoRatioCandidates(
   });
 
   return { ranked: scored, avgBaseHits };
+}
+
+/**
+ * Hit-round margin within which a simpler ratio is preferred: half a binomial standard deviation
+ * of the leader's hit rounds, at least 1 (Phase 7 G7). 50 rounds: p≈0.55 → 2, p≈0.2 → 1.
+ */
+export function simplicityBandWidth(testedRounds: number, leaderHitRounds: number): number {
+  if (testedRounds <= 0) return 1;
+  const p = Math.min(1, Math.max(0, leaderHitRounds / testedRounds));
+  return Math.max(1, Math.round(0.5 * Math.sqrt(testedRounds * p * (1 - p))));
+}
+
+/**
+ * Reorders a ranked list (Phase 7 G7): candidates whose hit rounds are within
+ * `simplicityBandWidth` of the leader come first, fewer active algorithms first, then more hit
+ * rounds, then their previous order. The rest keep their order behind them.
+ */
+export function applySimplicityBand<T extends { vec: number[]; hitRounds?: number }>(
+  ranked: T[],
+  testedRounds: number,
+): T[] {
+  if (ranked.length === 0) return ranked;
+  const leader = Math.max(...ranked.map((c) => c.hitRounds ?? 0));
+  const d = simplicityBandWidth(testedRounds, leader);
+  const activeOf = (c: T) => c.vec.filter((w) => w > 0).length;
+  const indexed = ranked.map((c, i) => ({ c, i }));
+  const band = indexed.filter(({ c }) => (c.hitRounds ?? 0) >= leader - d);
+  const rest = indexed.filter(({ c }) => (c.hitRounds ?? 0) < leader - d);
+  band.sort(
+    (a, b) =>
+      activeOf(a.c) - activeOf(b.c) || (b.c.hitRounds ?? 0) - (a.c.hitRounds ?? 0) || a.i - b.i,
+  );
+  return [...band, ...rest].map(({ c }) => c);
 }
 
 function buildWeightsAndEnabled(
@@ -890,9 +941,29 @@ export async function optimizeLottoRatiosAsync(
   }
 
   // Phase 4: Cross-validate Top candidates using actual runWalkForwardBacktest (0% error)
-  const { ranked: searchRanked, avgBaseHits } = rankLottoRatioCandidates(collected);
+  const { ranked: searchRankedRaw, avgBaseHits } = rankLottoRatioCandidates(collected);
+  const searchRanked = opts.preferSimpleRatios
+    ? applySimplicityBand(searchRankedRaw, testedRounds)
+    : searchRankedRaw;
   const validateLimit = abortedEarly ? 3 : 10;
   const topCandidates = searchRanked.slice(0, validateLimit);
+
+  // single-algorithm baselines from the evaluated vectors (each 100% vector is in both grids)
+  const labelOf = new Map(PREDICTOR_LIST.map((p) => [p.id, p.shortName]));
+  const singleBaselines: LottoRatioSingleBaseline[] = [];
+  activeIds.forEach((id, idx) => {
+    const found = collected.find((c) => c.vec[idx] === 100);
+    if (!found) return;
+    const { weights, enabledMap } = buildWeightsAndEnabled(activeIds, found.vec);
+    singleBaselines.push({
+      id,
+      label: labelOf.get(id) ?? id,
+      weights,
+      enabledMap,
+      hitRounds: found.hitRounds ?? 0,
+      testedRounds,
+    });
+  });
 
   const validated: {
     weights: PredictorWeights;
@@ -974,7 +1045,7 @@ export async function optimizeLottoRatiosAsync(
   // Keep evaluateCompositeFromResults imported/verified if needed; silence unused if unused
   void evaluateCompositeFromResults;
 
-  const { ranked: finalRanked } = rankLottoRatioCandidates(
+  const { ranked: finalRankedRaw } = rankLottoRatioCandidates(
     validated.map((v) => ({
       vec: v.vec,
       hitRounds: v.btResult.hitRounds,
@@ -989,6 +1060,9 @@ export async function optimizeLottoRatiosAsync(
     })),
     avgBaseHits,
   );
+  const finalRanked = opts.preferSimpleRatios
+    ? applySimplicityBand(finalRankedRaw, testedRounds)
+    : finalRankedRaw;
 
   const labelById = new Map(PREDICTOR_LIST.map((p) => [p.id, p.shortName]));
   const topResults: LottoOptimizedRatioResult[] = finalRanked.slice(0, 3).map((item, idx) => {
@@ -1026,5 +1100,6 @@ export async function optimizeLottoRatiosAsync(
     elapsedMs: eta.getElapsedMs(),
     ...(abortedEarly ? { abortedEarly: true } : {}),
     topResults,
+    singleBaselines,
   };
 }

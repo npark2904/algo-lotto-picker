@@ -20,6 +20,8 @@ export interface OptimizerValidationSummary {
   /** `text`, when given, is shown instead of "label count". */
   rankSummaryPills: { label: string; count: number; highlight?: boolean; text?: string }[];
   extraSummary?: string;
+  /** Optional: rounds with at least one win (lotto single-algorithm baseline table). */
+  hitRounds?: number;
 }
 
 export function computeMinValidCutoff(latestRound: number): number {

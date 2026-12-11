@@ -637,6 +637,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           startLabel: '비율 찾기 시작',
         }}
         showNoValidationNote
+        warnValidationOverlap
         onRunSearch={async (
           selectedAlgorithmIds,
           searchConfig,
@@ -660,6 +661,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               manualPickHistory,
               selectedPredictorIds: selectedAlgorithmIds as PredictorId[],
               purchasePlan: normalizedPlan,
+              preferSimpleRatios: true,
             },
             onProg,
             shouldAbort,
@@ -709,6 +711,24 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 { label: '5등', count: r.backtestResult.rankCounts.rank5 },
               ],
             })),
+            baselines: (out.singleBaselines ?? []).map((b) => ({
+              label: b.label,
+              trainHitRounds: b.hitRounds,
+              trainRounds: b.testedRounds,
+              item: {
+                rank: 0,
+                weights: b.weights,
+                enabledMap: b.enabledMap,
+                summaryParts: [{ id: b.id, label: b.label, weight: 100 }],
+                tier: 1,
+                baseHits: 0,
+                avgBaseHits: 0,
+                totalCost: 0,
+                totalPrize: 0,
+                roiPct: 0,
+                rankSummaryPills: [],
+              },
+            })),
           };
         }}
         onValidateItems={async (items, validationRounds, searchCfg, valEndRound): Promise<OptimizerValidationSummary[]> => {
@@ -744,6 +764,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               );
               summaries.push({
                 testedRounds: btRes.testedRounds,
+                hitRounds: btRes.hitRounds,
                 totalCost: btRes.totalCost,
                 totalPrize: btRes.totalPrize,
                 roiPct: btRes.roiPct,
