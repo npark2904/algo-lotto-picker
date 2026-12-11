@@ -39,5 +39,5 @@ export function applySnapshotToPlan(plan: PurchasePlan, snapshot: StrategySnapsh
 /** Short arrangement label such as "분산 32" or "집중". */
 export function describeArrangement(arrangement: ArrangementConfig | undefined): string {
   if (!arrangement || arrangement.mode === 'concentrated') return '집중';
-  return `분산 ${arrangement.poolSize}`;
+  return `분산 · 후보 ${arrangement.poolSize}개`;
 }

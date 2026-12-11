@@ -51,11 +51,12 @@ export const ArrangementCard: React.FC<ArrangementCardProps> = ({
       <div className="card-header">
         <div>
           <h2 className="step-hero-title">
-            <LayoutGrid size={20} color="#38bdf8" /> 번호 배치
+            <LayoutGrid size={20} color="#38bdf8" /> ② 번호 배치
           </h2>
           <p className="step-hero-desc">
-            전략 점수 상위 V개 번호만 써서, 게임끼리 번호가 겹치지 않게 나눕니다. 풀이 작을수록 전략을
-            강하게 따르고, 클수록 당첨이 여러 회차에 고르게 퍼집니다.
+            점수가 높은 번호 몇 개를 후보로 골라, 여러 게임에 겹치지 않게 나눠 담습니다. 한 회차에 5등
+            이상이 나올 확률을 가장 크게 바꾸는 설정입니다. 후보 번호가 적을수록 점수 전략을 더 따르고,
+            많을수록 확률이 높아집니다.
           </p>
         </div>
         {headerAction}
@@ -90,7 +91,7 @@ export const ArrangementCard: React.FC<ArrangementCardProps> = ({
       {isSpread && (
         <div className="arrangement-pool-row">
           <label htmlFor="arrangement-pool" style={{ fontSize: 12, fontWeight: 700, minWidth: 92 }}>
-            풀 크기 {draftPool}개
+            후보 번호 {draftPool}개
           </label>
           <input
             id="arrangement-pool"
@@ -109,7 +110,7 @@ export const ArrangementCard: React.FC<ArrangementCardProps> = ({
           <button
             type="button"
             className="btn btn-sm"
-            title={`고유 ${distinctGames}게임 기준 권장값`}
+            title={`서로 다른 ${distinctGames}게임 기준으로 권장하는 후보 번호 개수`}
             onClick={() => {
               setDraftPool(recommended);
               if (recommended !== arrangement.poolSize) {

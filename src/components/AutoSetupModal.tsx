@@ -79,7 +79,7 @@ export const AutoSetupModal: React.FC<AutoSetupModalProps> = (props) => {
     let alive = true;
     const run = async () => {
       const p = propsRef.current;
-      setStage({ kind: 'running', step: 1, detail: '게임 수에 맞는 풀 크기 계산 중', percent: 3 });
+      setStage({ kind: 'running', step: 1, detail: '게임 수에 맞는 후보 번호 개수 계산 중', percent: 3 });
       await new Promise((r) => window.setTimeout(r, 30));
       if (!alive || abortRef.current) return;
       const arrangement = p.computeArrangement();

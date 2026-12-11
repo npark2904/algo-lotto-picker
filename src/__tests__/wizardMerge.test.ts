@@ -91,7 +91,7 @@ describe('comparison list snapshots', () => {
   });
 
   it('describes the arrangement briefly', () => {
-    expect(describeArrangement({ mode: 'spread', poolSize: 32 })).toBe('분산 32');
+    expect(describeArrangement({ mode: 'spread', poolSize: 32 })).toBe('분산 · 후보 32개');
     expect(describeArrangement({ mode: 'concentrated', poolSize: 32 })).toBe('집중');
     expect(describeArrangement(undefined)).toBe('집중');
   });

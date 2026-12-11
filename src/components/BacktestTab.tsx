@@ -317,10 +317,11 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           <div>
             <h2 className="step-hero-title">
               <FlaskConical size={20} color="#38bdf8" style={{ flexShrink: 0 }} />
-              검증
+              ③ 검증
             </h2>
             <p className="step-hero-desc">
-              지금의 구매 계획(용지·그룹·고정수·제외수·번호 배치)으로 과거 회차를 모의실험합니다.
+              지금 설정(구매 계획·점수 전략·번호 배치)으로 과거 회차에 샀다면 어땠을지 확인합니다. 과거
+              결과가 다음 추첨을 알려 주지는 않습니다.
             </p>
           </div>
         </div>
@@ -631,6 +632,11 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           normalizedPlan.arrangement,
         )} 기준으로 계산합니다.`}
         applyNote="적용하면 점수 전략의 알고리즘 비율이 바뀝니다."
+        resultWording={{
+          abortedSuffix: '만으로 성적이 좋았던 비율을 골랐습니다.',
+          presetPrefix: '찾은 비율',
+          startLabel: '비율 찾기 시작',
+        }}
         showNoValidationNote
         onRunSearch={async (
           selectedAlgorithmIds,
@@ -774,8 +780,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             const rangeText = describeValidationRange(valEnd, validatedRounds);
             const notice =
               lastRatioCutoff > 0 && lastRatioCutoff < latestRound
-                ? `${lastRatioCutoff}회차까지 학습해 찾은 최적 비율을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
-                : `선택한 최적 비율을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
+                ? `${lastRatioCutoff}회차까지의 성적으로 고른 비율을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
+                : `선택한 비율을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
             if (cached) {
               setResult(cached);
               setHoldoutNotice(notice);
@@ -792,7 +798,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           } else if (lastRatioCutoff > 0 && lastRatioCutoff < latestRound) {
             setResult(null);
             setHoldoutNotice(
-              `${lastRatioCutoff}회차까지 기준으로 찾은 최적 비율이 적용되었습니다. 위 [백테스트 실행]을 눌러 최신 ${
+              `${lastRatioCutoff}회차까지의 성적으로 고른 비율을 적용했습니다. 위 [백테스트 실행]을 눌러 최신 ${
                 latestRound - lastRatioCutoff
               }회차 성과를 검증해 보세요.`,
             );

@@ -129,6 +129,18 @@ interface RatioOptimizerModalProps {
   defaultValidationRounds?: number;
   /** Optional: algorithms ticked when nothing is saved yet. Default: every usable algorithm. */
   defaultSelectedIds?: string[];
+  /**
+   * Optional: replaces the wording that calls a result the optimum. Each field falls back to the
+   * existing text when left out.
+   */
+  resultWording?: {
+    /** End of the banner shown after a stopped search (follows "N건"). */
+    abortedSuffix?: string;
+    /** Default preset name prefix before a search config exists. */
+    presetPrefix?: string;
+    /** Start button label. */
+    startLabel?: string;
+  };
 }
 
 const PHASE_LABELS: Record<RatioOptimizerProgressState['phase'], string> = {
@@ -186,6 +198,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
   titleOverride,
   subtitleOverride,
   footerNoteOverride,
+  resultWording,
   planSummaryNote,
   applyNote,
   showNoValidationNote = false,
@@ -711,7 +724,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                 <div className="optimizer-partial-banner">
                   <AlertTriangle size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
                   <span>
-                    중단 요청에 따라 <strong>지금까지 탐색한 {completed.evaluatedCount.toLocaleString()}건</strong>의 분석만으로 최적 비율을 도출했습니다.
+                    중단 요청에 따라 <strong>지금까지 탐색한 {completed.evaluatedCount.toLocaleString()}건</strong>{resultWording?.abortedSuffix ?? '의 분석만으로 최적 비율을 도출했습니다.'}
                   </span>
                 </div>
               )}
@@ -783,7 +796,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                     ? valEndRound
                     : undefined;
                 const buildDefaultPresetName = (): string => {
-                  if (!lastSearchConfig) return `최적 비율 ${item.rank}순위`;
+                  if (!lastSearchConfig) return `${resultWording?.presetPrefix ?? '최적 비율'} ${item.rank}순위`;
                   const trainEnd = lastSearchConfig.cutoffRound;
                   const trainStart = Math.max(1, trainEnd - lastSearchConfig.testRounds + 1);
                   const parts: string[] = [`학습${trainStart}~${trainEnd}`];
@@ -987,7 +1000,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
                 </>
               ) : (
                 <>
-                  <Play size={16} /> 최적 비율 탐색 시작
+                  <Play size={16} /> {resultWording?.startLabel ?? '최적 비율 탐색 시작'}
                 </>
               )}
             </button>

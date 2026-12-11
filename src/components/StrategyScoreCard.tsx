@@ -105,10 +105,10 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
       <div className="card-header">
         <div>
           <h2 className="step-hero-title">
-            <Sliders size={20} color="#38bdf8" /> 점수 전략
+            <Sliders size={20} color="#38bdf8" /> ① 점수 전략
           </h2>
           <p className="step-hero-desc">
-            알고리즘이 참고할 데이터 기간과 비율을 정합니다. 점수가 높은 번호가 번호 배치의 후보가 됩니다.
+            어떤 번호에 점수를 더 줄지 고르세요. 점수가 높은 번호가 아래 번호 배치의 후보가 됩니다.
           </p>
         </div>
         <ProActionButton
@@ -117,7 +117,7 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
           disabled={ratioOptimizerDisabled}
           onClick={onOpenRatioOptimizer}
           manualHint="이 카드의 알고리즘 비율과 아래 검증 카드의 비교 목록"
-          title="과거 구간에서 성적이 좋았던 알고리즘 비율을 5% 단위로 찾습니다"
+          title="알고리즘 비율을 여러 가지로 바꿔 과거 회차에 대 보고, 성적이 좋았던 비율을 골라 줍니다"
         />
       </div>
 

@@ -778,8 +778,8 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 검증
                 </h2>
                 <p className="step-hero-desc">
-                  점수 전략과 번호 배치를 정하고, 지금의 구매 계획으로 과거 회차를 모의실험해 확인하세요.
-                  자동 설정은 배치 맞춤 → 전략 비교 → 검증을 한 번에 실행합니다.
+                  위에서부터 ① 점수 전략과 ② 번호 배치를 정하고, ③ 검증에서 과거 회차에 샀다면 어땠을지
+                  확인하세요. 원클릭 자동 설정은 준비된 전략 몇 가지를 비교해 세 가지를 한 번에 채워 줍니다.
                 </p>
               </div>
               <ProActionButton
@@ -787,7 +787,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 isPremium={isPremium}
                 onClick={() => setAutoSetupOpen(true)}
                 manualHint="아래 점수 전략·번호 배치 카드와 검증 카드"
-                title="과거 구간에서 성적이 좋았던 배치와 전략을 찾아 넣습니다"
+                title="후보 번호 개수를 맞추고, 준비된 전략 몇 가지 중 과거 구간에서 성적이 좋았던 것을 넣습니다"
               />
             </div>
           </div>
@@ -858,8 +858,8 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 disabled={currentArrangement.mode !== 'spread' || autoArrangement.running}
                 disabledHint={currentArrangement.mode !== 'spread' ? '분산 배치에서 쓸 수 있습니다' : undefined}
                 onClick={autoArrangement.run}
-                manualHint="풀 크기 슬라이더(아래 확률을 보며)"
-                title="게임 수·고정수·제외수·필터를 반영해 풀 크기를 계산해 넣습니다"
+                manualHint="후보 번호 슬라이더(아래 확률을 보며)"
+                title="게임 수·고정수·제외수를 반영해, 당첨 확률이 가장 높은 후보 번호 개수 중 가장 적은 것을 넣습니다"
               />
             }
           >
