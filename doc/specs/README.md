@@ -7,7 +7,8 @@
 | 단계 | 명세 |
 |---|---|
 | Phase 1~6 | [../HANDOFF_PRO_AUTOMATION.md](../HANDOFF_PRO_AUTOMATION.md) (3·4·5·7·8·9절). 이 폴더를 만들기 전에 작성된 명세라 옮기지 않고 그대로 둔다. |
-| Phase 7 | [PHASE7_UI_CHECK_AND_FIXES.md](PHASE7_UI_CHECK_AND_FIXES.md) |
+| Phase 7 | [PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](PHASE7_SIMPLIFY_AND_FAST_SEARCH.md) |
+| Phase 8 | [PHASE8_UI_CHECK_AND_FIXES.md](PHASE8_UI_CHECK_AND_FIXES.md) |
 
 ## 파일 이름
 

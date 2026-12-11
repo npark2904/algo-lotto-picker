@@ -933,7 +933,7 @@ export const App: React.FC = () => {
     nextEnabled: PredictorEnabledMap,
     presetLabel?: string,
     options?: TunedApplyOptions,
-  ) => {
+  ): string => {
     const cleanWeights = { ...nextWeights };
     const cleanEnabled = { ...nextEnabled };
     setEnabledMap(cleanEnabled);
@@ -959,15 +959,17 @@ export const App: React.FC = () => {
         enabledMap: cleanEnabled,
         customPresets: [newPreset, ...userState.customPresets].slice(0, 30),
       });
-    } else {
-      persistUserState({
-        ...userState,
-        ...planPatch,
-        activePreset: options?.activePreset ?? 'custom',
-        weights: cleanWeights,
-        enabledMap: cleanEnabled,
-      });
+      return newPreset.id;
     }
+    const activePreset = options?.activePreset ?? 'custom';
+    persistUserState({
+      ...userState,
+      ...planPatch,
+      activePreset,
+      weights: cleanWeights,
+      enabledMap: cleanEnabled,
+    });
+    return activePreset;
   };
 
   const handleChangeParams = (nextParams: AlgorithmParams) => {

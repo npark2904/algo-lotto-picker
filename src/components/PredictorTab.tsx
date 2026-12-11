@@ -124,7 +124,7 @@ interface PredictorTabProps {
     enabledMap: PredictorEnabledMap,
     presetLabel?: string,
     options?: TunedApplyOptions,
-  ) => void;
+  ) => string | void;
   onChangeParams: (next: AlgorithmParams) => void;
   onChangePersonalInput: (next: PersonalCondenserInput) => void;
   onChangePurchasePlan: (next: PurchasePlan) => void;

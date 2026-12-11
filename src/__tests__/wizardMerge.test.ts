@@ -66,6 +66,21 @@ describe('validation card uses the real purchase plan', () => {
 });
 
 describe('comparison list snapshots', () => {
+  it('a snapshot taken when a run starts keeps those settings when they change during the run (Phase 8 7-B)', () => {
+    const weights = { ...balanced.weights };
+    const enabledMap = { ...balanced.enabled };
+    const running: PurchasePlan = { slips: plan.slips, arrangement: { mode: 'spread', poolSize: 28 } };
+    const atStart = captureStrategySnapshot({ weights, enabledMap, activePreset: 'balanced', purchasePlan: running });
+    const before = JSON.parse(JSON.stringify(atStart));
+    // the user edits the same objects before the result comes back
+    const firstId = Object.keys(weights)[0] as keyof typeof weights;
+    weights[firstId] = (weights[firstId] ?? 0) + 17;
+    enabledMap[firstId] = !enabledMap[firstId];
+    running.arrangement!.poolSize = 40;
+    running.arrangement!.mode = 'concentrated';
+    expect(atStart).toEqual(before);
+  });
+
   it('captures and restores strategy and arrangement, never the slips', () => {
     const snap = captureStrategySnapshot({
       weights: balanced.weights,

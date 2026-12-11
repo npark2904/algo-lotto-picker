@@ -69,7 +69,7 @@ interface BacktestTabProps {
     enabledMap: PredictorEnabledMap,
     presetLabel?: string,
     options?: TunedApplyOptions,
-  ) => void;
+  ) => string | void;
   /** The ratio optimizer is opened from the strategy card, so its open state lives in the parent. */
   ratioOptimizerOpen: boolean;
   onCloseRatioOptimizer: () => void;
@@ -157,8 +157,12 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   onRestoreSettings,
 }) => {
   const [testRounds, setTestRounds] = useState(30);
-  const [result, setResult] = useState<BacktestResult | null>(null);
-  const [resultSnapshot, setResultSnapshot] = useState<StrategySnapshot | null>(null);
+  // the shown result and the settings that produced it, always set together (Phase 8 7-B)
+  const [shown, setShown] = useState<{ result: BacktestResult; snapshot: StrategySnapshot } | null>(
+    null,
+  );
+  const result = shown?.result ?? null;
+  const resultSnapshot = shown?.snapshot ?? null;
   const [comparison, setComparison] = useState<ComparisonItem[]>([]);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [lastRatioResults, setLastRatioResults] = useState<LottoOptimizedRatioResult[]>([]);
@@ -202,19 +206,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     allDraws.length - Math.min(60, Math.max(20, Math.floor(allDraws.length * 0.25))),
   );
 
-  // Snapshot of the settings that produced the shown result. Taken after the render that shows it,
-  // so settings applied together with a result (optimizer apply) are already in the props.
-  useEffect(() => {
-    if (!result) {
-      setResultSnapshot(null);
-      return;
-    }
-    setResultSnapshot(
-      captureStrategySnapshot({ weights, enabledMap, activePreset, purchasePlan: normalizedPlan }),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result]);
-
   const handleRun = async (override?: {
     testRounds?: number;
     weights?: PredictorWeights;
@@ -223,7 +214,13 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     notice?: string | null;
     /** Run on draws up to this round (validation range of an optimizer result). */
     endRound?: number;
+    /** Settings to pair with the result; default: the current settings when the run starts. */
+    snapshot?: StrategySnapshot;
   }) => {
+    // taken now: settings changed while the run is going must not be paired with its result
+    const runSnapshot =
+      override?.snapshot ??
+      captureStrategySnapshot({ weights, enabledMap, activePreset, purchasePlan: normalizedPlan });
     const myRunId = runIdRef.current + 1;
     runIdRef.current = myRunId;
     const targetRounds = override?.testRounds ?? testRounds;
@@ -268,7 +265,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         () => runIdRef.current !== myRunId,
       );
       if (!res || runIdRef.current !== myRunId) return;
-      setResult(res);
+      setShown({ result: res, snapshot: runSnapshot });
     } finally {
       if (runIdRef.current === myRunId) {
         setRunning(false);
@@ -787,8 +784,14 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         onApplyRatio={(rankIdx, presetLabel, validatedRounds, valEndRound) => {
           const matched = lastRatioResults[rankIdx];
           if (!matched) return;
-          onApplyTunedWeights(matched.weights, matched.enabledMap, presetLabel, {
+          const appliedPreset = onApplyTunedWeights(matched.weights, matched.enabledMap, presetLabel, {
             resetSlipStrategies: true,
+          });
+          const appliedSnapshot = captureStrategySnapshot({
+            weights: matched.weights,
+            enabledMap: matched.enabledMap,
+            activePreset: appliedPreset || 'custom',
+            purchasePlan: resetSlipStrategies(normalizedPlan),
           });
           if (validatedRounds && validatedRounds > 0) {
             setTestRounds(validatedRounds);
@@ -803,7 +806,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 ? `${lastRatioCutoff}회차까지의 성적으로 고른 비율을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
                 : `선택한 비율을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
             if (cached) {
-              setResult(cached);
+              setShown({ result: cached, snapshot: appliedSnapshot });
               setHoldoutNotice(notice);
             } else {
               void handleRun({
@@ -813,10 +816,11 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 slips: resetSlipStrategies(normalizedPlan).slips,
                 notice,
                 endRound: valEnd,
+                snapshot: appliedSnapshot,
               });
             }
           } else if (lastRatioCutoff > 0 && lastRatioCutoff < latestRound) {
-            setResult(null);
+            setShown(null);
             setHoldoutNotice(
               `${lastRatioCutoff}회차까지의 성적으로 고른 비율을 적용했습니다. 위 [백테스트 실행]을 눌러 최신 ${
                 latestRound - lastRatioCutoff
@@ -824,7 +828,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             );
           } else {
             setHoldoutNotice(null);
-            setResult(matched.backtestResult);
+            setShown({ result: matched.backtestResult, snapshot: appliedSnapshot });
           }
         }}
         onClose={onCloseRatioOptimizer}

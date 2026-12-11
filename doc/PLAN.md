@@ -4,9 +4,9 @@
 
 ## 현재 단계
 
-**Phase 7 — 3단계 화면 단순화와 자동 전략 찾기 속도 개선** (명세: [specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md))
+**Phase 8 — 화면 확인과 미해결 이슈 정리** (명세: [specs/PHASE8_UI_CHECK_AND_FIXES.md](specs/PHASE8_UI_CHECK_AND_FIXES.md))
 
-- 2026-12-11: 1번 속도 측정을 마쳤다. 30게임 기본값은 Node 단일 스레드로 5분 넘게 걸리고, 병목은 탐색 중 분산 배치 계산이다. 2~10번을 마쳤다. G6 병렬화로 30게임 기본값이 Node에서 264초 → 91초(Worker 4개, 결과 같음)가 됐다. Phase 7 코드 작업이 끝났고, 다음은 Phase 8 로또 화면 확인이다(브라우저 속도 측정 포함).
+- 2026-12-11: Phase 7 코드 작업을 마쳤다(G6 병렬화로 30게임 기본값 Node 264초 → 91초). Phase 8을 시작해 7-B(비교 목록 스냅샷 시점)를 고치고 TESTING.md를 개편 뒤 화면에 맞췄다. 다음은 사용자의 화면 확인(TESTING.md 1~6절, 자동 전략 찾기 브라우저 시간 포함)이다.
 - 사용자 확정(2026-12-11): G5 허용 오차 0.5%p, G2 로또 전용 파일 삭제.
 - 단계 순서: 7 로또 개편 → 8 로또 화면 확인 → 9 연금복권 재분석·개선 적용 → 10 운영 배포.
 - 모든 단계가 끝나기 전에는 배포하지 않는다(사용자 결정).
@@ -108,7 +108,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 ### Phase 6 — 기존 문서 갱신 ✅
 - [x] PROJECT_OVERVIEW, ALGORITHM_ARCHITECTURE, ALGORITHM_EXTENSION_GUIDE 갱신
 
-### Phase 7 — 3단계 화면 단순화와 자동 전략 찾기 속도 개선 ← 현재
+### Phase 7 — 3단계 화면 단순화와 자동 전략 찾기 속도 개선 ✅ (코드)
 명세: [specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md)
 - [x] 개선 목표 G1~G8 사용자 결정, 명세 작성
 - [x] 명세 검토(Fable 5.2 high, 판정 "조건부 타당") 결과 반영
@@ -126,12 +126,12 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - 완료 기준: 명세 5절. 핵심은 병렬 결과 = 단일 스레드 결과(순수 함수 테스트), 같은 PC 브라우저에서 K=5·50회·30게임 탐색 시간이 기준 측정의 1/2 이하, 검증 4종 통과.
 - 보류: G8 원클릭 자동 설정 재설계 (G6 이후 다시 결정)
 
-### Phase 8 — 화면 확인과 미해결 이슈 정리
+### Phase 8 — 화면 확인과 미해결 이슈 정리 ← 현재
 명세: [specs/PHASE8_UI_CHECK_AND_FIXES.md](specs/PHASE8_UI_CHECK_AND_FIXES.md) (원래 Phase 7, 개편 뒤로 미룸)
-- [ ] TESTING.md를 개편 후 화면 기준으로 고치고, 사용자가 확인한 결과 전달
+- [ ] TESTING.md를 개편 후 화면 기준으로 고치고(완료), 사용자가 확인한 결과 전달
 - [ ] 화면 확인에서 나온 실패 수정
 - [x] ~~자동 용지별 배분 customParams 불일치~~ (Phase 7 G2로 기능 제거, 폐기)
-- [ ] 비교 목록: 실행 중 설정을 바꾸면 결과와 스냅샷이 어긋나는 문제 해소
+- [x] 비교 목록: 실행 중 설정을 바꾸면 결과와 스냅샷이 어긋나는 문제 해소 (실행 시작 때 스냅샷. 화면 확인은 TESTING 2-5)
 - 완료 기준: TESTING.md가 모두 통과로 보고되고, 스냅샷 이슈에 테스트가 있으며, 검증 4종이 통과한다. Phase 3~5의 화면 체크박스가 모두 체크된다(제거된 기능 항목은 "제거"로 표시).
 
 ### Phase 9 — 연금복권 재분석과 개선 적용
