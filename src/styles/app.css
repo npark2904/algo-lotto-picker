@@ -2240,7 +2240,8 @@ select {
 
 .slips-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  /* never wider than the screen: a 380px minimum overflowed 390px phones (Phase 8) */
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -5469,3 +5470,35 @@ select {
   }
 }
 
+
+/* Phase 8: step and card headers keep their action button or tag on one line. On narrow screens
+   the button moves under the title instead of being squeezed into a one-character column. */
+.card-header:has(.step-hero-title) > .pro-action,
+.card-header:has(.step-hero-title) > .btn,
+.card-header:has(.step-hero-title) > .tag {
+  flex-shrink: 0;
+}
+.card-header:has(.step-hero-title) > .pro-action > .btn,
+.card-header:has(.step-hero-title) > .btn,
+.card-header:has(.step-hero-title) > .tag {
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .card-header:has(.step-hero-title) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .card-header:has(.step-hero-title) > .pro-action {
+    align-items: flex-start;
+  }
+}
+/* Phase 8: on phones a result row is letter chip + 6 balls + score; the group tag repeats the
+   letter, so it is hidden to keep the score inside the row. */
+@media (max-width: 420px) {
+  .result-slip-row .row-wrap > .tag {
+    display: none;
+  }
+  .result-slip-row .balls-row {
+    gap: 4px;
+  }
+}

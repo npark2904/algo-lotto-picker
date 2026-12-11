@@ -1406,8 +1406,8 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   <Sparkles size={20} color="#22d3ee" /> 4단계: {nextRound}회차 최종 추천 번호
                   <span className="tag tag-emerald">
                     {isSpreadArrangement
-                      ? `분산 배치 · 상위 ${normalizedPlan.arrangement?.poolSize}개`
-                      : '최고점 순위 조합'}
+                      ? `분산 배치 · 후보 ${normalizedPlan.arrangement?.poolSize}개`
+                      : '집중 배치'}
                   </span>
                 </h2>
                 <p className="step-hero-desc">
@@ -1612,7 +1612,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               <div>
                 <h2 className="card-title">1~45번 알고리즘 종합 점수 자세히 보기</h2>
                 <p className="card-subtitle">
-                  각 번호가 5개 알고리즘에서 몇 점을 받아 조합되었는지 확인하고 싶을 때 펼쳐보세요.
+                  각 번호가 알고리즘마다 몇 점을 받아 조합되었는지 확인하고 싶을 때 펼쳐보세요.
                 </p>
               </div>
               <button

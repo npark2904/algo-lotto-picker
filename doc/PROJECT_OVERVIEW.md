@@ -49,7 +49,7 @@ lottoPGC/
 │   ├── deploy-ftp.mjs               # .env 설정으로 FTP 업로드(요청 시에만 실행)
 │   ├── sync-p720-draws.mjs
 │   └── research/lotto_research.ts   # 연구 실험 스크립트(분산 배치·새 알고리즘의 참조 구현)와 결과 원본
-├── server/                          # 개발용 Node 미들웨어: lottoService, p720Service, entropyService, authMockService
+├── server/                          # 개발용 Node 미들웨어: lottoService, p720Service, entropyService, authMockService, devJsonFile(data/*.json 안전한 읽기·쓰기)
 └── src/
     ├── App.tsx                      # 상단 메뉴, 사용자 상태(불러오기·저장), 번호 생성 연결
     ├── types/lotto.ts               # 핵심 타입(PredictorId, PurchasePlan, ArrangementConfig, UserState …)

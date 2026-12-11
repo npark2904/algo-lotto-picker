@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readDevJson, writeDevJson } from './devJsonFile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -432,13 +433,8 @@ function normalizeUserStatePayload(raw) {
 
 async function loadDevUserStatesMap() {
   await ensureDataDir();
-  try {
-    const raw = await fs.readFile(DEV_USER_STATES_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = await readDevJson(DEV_USER_STATES_FILE, () => ({}));
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 export async function readAllDevP720UserStates() {
@@ -461,7 +457,7 @@ export async function writeP720UserStateForUser(userId, nextState) {
   const key = String(userId);
   const normalized = normalizeUserStatePayload(nextState);
   map[key] = normalized;
-  await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+  await writeDevJson(DEV_USER_STATES_FILE, map);
   return normalized;
 }
 
@@ -470,6 +466,6 @@ export async function deleteP720UserStateForUser(userId) {
   const key = String(userId);
   if (Object.prototype.hasOwnProperty.call(map, key)) {
     delete map[key];
-    await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+    await writeDevJson(DEV_USER_STATES_FILE, map);
   }
 }

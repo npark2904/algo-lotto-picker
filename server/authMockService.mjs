@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readDevJson, writeDevJson } from './devJsonFile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -119,27 +120,25 @@ function makeEmptyStore() {
 
 async function loadStore() {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  try {
-    const raw = await fs.readFile(AUTH_STORE_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      ...makeEmptyStore(),
-      ...parsed,
-      users: Array.isArray(parsed?.users) ? parsed.users : [],
-      sessions: parsed?.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-      resets: Array.isArray(parsed?.resets) ? parsed.resets : [],
-      attempts: parsed?.attempts && typeof parsed.attempts === 'object' ? parsed.attempts : {},
-    };
-  } catch {
+  const parsed = await readDevJson(AUTH_STORE_FILE, () => null);
+  if (parsed === null) {
     const empty = makeEmptyStore();
     await saveStore(empty);
     return empty;
   }
+  return {
+    ...makeEmptyStore(),
+    ...parsed,
+    users: Array.isArray(parsed?.users) ? parsed.users : [],
+    sessions: parsed?.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+    resets: Array.isArray(parsed?.resets) ? parsed.resets : [],
+    attempts: parsed?.attempts && typeof parsed.attempts === 'object' ? parsed.attempts : {},
+  };
 }
 
 async function saveStore(store) {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(AUTH_STORE_FILE, JSON.stringify(store, null, 2), 'utf8');
+  await writeDevJson(AUTH_STORE_FILE, store);
 }
 
 function ensureSession(req, res, store) {

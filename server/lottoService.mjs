@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readDevJson, writeDevJson } from './devJsonFile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -625,25 +626,23 @@ export function getDefaultUserState() {
 
 export async function readUserState() {
   await ensureDataDir();
-  try {
-    const raw = await fs.readFile(USER_STATE_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
+  const parsed = await readDevJson(USER_STATE_FILE, () => null);
+  if (parsed === null) {
     const defaults = getDefaultUserState();
-    return {
-      ...defaults,
-      ...parsed,
-      weights: { ...defaults.weights, ...(parsed?.weights || {}) },
-      personalInput: normalizePersonalInput(parsed?.personalInput),
-      purchasePlan: normalizePurchasePlan(parsed?.purchasePlan),
-      savedTickets: Array.isArray(parsed?.savedTickets) ? parsed.savedTickets : [],
-      manualPickHistory: Array.isArray(parsed?.manualPickHistory) ? parsed.manualPickHistory : [],
-      customPresets: Array.isArray(parsed?.customPresets) ? parsed.customPresets : [],
-    };
-  } catch {
-    const defaults = getDefaultUserState();
-    await fs.writeFile(USER_STATE_FILE, JSON.stringify(defaults, null, 2), 'utf8');
+    await writeDevJson(USER_STATE_FILE, defaults);
     return defaults;
   }
+  const defaults = getDefaultUserState();
+  return {
+    ...defaults,
+    ...parsed,
+    weights: { ...defaults.weights, ...(parsed?.weights || {}) },
+    personalInput: normalizePersonalInput(parsed?.personalInput),
+    purchasePlan: normalizePurchasePlan(parsed?.purchasePlan),
+    savedTickets: Array.isArray(parsed?.savedTickets) ? parsed.savedTickets : [],
+    manualPickHistory: Array.isArray(parsed?.manualPickHistory) ? parsed.manualPickHistory : [],
+    customPresets: Array.isArray(parsed?.customPresets) ? parsed.customPresets : [],
+  };
 }
 
 export async function writeUserState(nextState) {
@@ -659,7 +658,7 @@ export async function writeUserState(nextState) {
     manualPickHistory: Array.isArray(nextState?.manualPickHistory) ? nextState.manualPickHistory : [],
     customPresets: Array.isArray(nextState?.customPresets) ? nextState.customPresets : [],
   };
-  await fs.writeFile(USER_STATE_FILE, JSON.stringify(merged, null, 2), 'utf8');
+  await writeDevJson(USER_STATE_FILE, merged);
   return merged;
 }
 
@@ -680,13 +679,8 @@ function normalizeUserStatePayload(raw) {
 
 async function loadDevUserStatesMap() {
   await ensureDataDir();
-  try {
-    const raw = await fs.readFile(DEV_USER_STATES_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = await readDevJson(DEV_USER_STATES_FILE, () => ({}));
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 export async function readAllDevUserStates() {
@@ -709,7 +703,7 @@ export async function writeUserStateForUser(userId, nextState) {
   const key = String(userId);
   const normalized = normalizeUserStatePayload(nextState);
   map[key] = normalized;
-  await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+  await writeDevJson(DEV_USER_STATES_FILE, map);
   return normalized;
 }
 
@@ -718,6 +712,6 @@ export async function deleteUserStateForUser(userId) {
   const key = String(userId);
   if (Object.prototype.hasOwnProperty.call(map, key)) {
     delete map[key];
-    await fs.writeFile(DEV_USER_STATES_FILE, JSON.stringify(map, null, 2), 'utf8');
+    await writeDevJson(DEV_USER_STATES_FILE, map);
   }
 }
