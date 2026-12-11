@@ -6,6 +6,32 @@
 
 ## 2026-12-11
 
+### Phase 7-3 G2 로또 용지별 전략·자동 용지별 배분 제거
+
+**한 일**
+- 화면에서 뺀 것
+  - 용지별 설정 카드의 전략 드롭다운과 "자동 용지별 배분" 버튼, 그 모달(`StrategyOptimizerModal` 호출)
+  - 용지별 커스텀 전략 모달
+  - 새 용지·복제 용지에 현재 프리셋을 찍어 두던 동작. 이제 새 용지는 항상 점수 전략을 따른다.
+- 지운 파일: `components/StrategyDropdown.tsx`(로또 전용)
+- `components/StrategyEditorModal.tsx`는 점수 전략 카드가 쓰는 `StrategyAdvancedPanel`만 남기고 `StrategyAdvancedPanel.tsx`로 이름을 바꿨다.
+- 비교 목록 스냅샷(`utils/strategySnapshot.ts`)은 용지별 전략을 더 이상 담지 않는다. 비교 목록은 메모리에만 있어서 따로 옮길 데이터가 없다.
+- 불러오기: `migrateLoadedUserState`가 용지마다 `resetSlipStrategies`를 적용한다. 전략 필드만 지우고, 고정수·제외수·줄 그룹·중복 허용·배치는 그대로 둔다.
+- 남긴 것(명세대로): 백테스트·번호 생성 엔진의 용지별 필드 처리, 로또 `analytics/strategyOptimizer.ts`와 그 테스트, 공유 `StrategyOptimizerModal`. 공유 Worker 클라이언트가 import하므로 Phase 9에서 연금복권과 함께 정리한다.
+- 테스트: `phase7Simplify.test.ts`에 2개를 더했다. 불러온 뒤 필드가 정리되는지, 그리고 정리된 계획의 백테스트가 전략 필드 없이 쓴 같은 계획과 같은지 본다. `wizardMerge.test.ts`의 스냅샷 테스트는 "용지는 복원하지 않는다"로 바꿨다.
+- 문서 갱신: PROJECT_OVERVIEW(4.1·4.2·4.5절), TESTING 3·4절, ALGORITHM_ARCHITECTURE, ALGORITHM_EXTENSION_GUIDE, PLAN.
+
+**결과·발견**
+- 검증 4종이 통과했다.
+  - 테스트: 16개 파일, 139개 통과
+  - build: 경고 없음, 메인 청크 435.3kB (전 473.8kB)
+  - build:720pgc, verify 통과
+- 작업 중 실수 하나를 타입 검사에서 잡았다. `PredictorTab`에서 프리셋 계산 몇 줄을 지우려다 그 아래 직감 번호 마킹 핸들러와 `normalizedPlan` 등 약 150줄까지 함께 지웠다. 커밋 전 HEAD에서 그 블록을 그대로 되살렸고, 최종 diff는 용지별 전략 코드만 지운다.
+- 쓰지 않게 된 `BacktestTab`의 `isPremium` prop도 뺐다(자동 용지별 배분 버튼에만 쓰였다).
+
+**다음 할 일**
+- 4번 G3: 고정수·제외수·중복 허용을 2단계 용지 카드로 옮기고 `SlipSettingsCard.tsx`를 지운다.
+
 ### Phase 7-2 G1 알고리즘 성적표·자동 적응 제거
 
 **한 일**

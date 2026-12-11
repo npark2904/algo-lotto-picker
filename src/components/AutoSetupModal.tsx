@@ -288,8 +288,7 @@ const AutoSetupSummary: React.FC<{ outcome: AutoSetupOutcome }> = ({ outcome }) 
         </table>
       </details>
       <div className="muted" style={{ fontSize: 11.5 }}>
-        검증 구간 성적은 고른 전략을 확인만 한 것이고, 후보를 고르는 데 쓰지 않았습니다. 적용하면 모든 용지의
-        전략이 '현재 전략'으로 돌아갑니다.
+        검증 구간 성적은 고른 전략을 확인만 한 것이고, 후보를 고르는 데 쓰지 않았습니다.
       </div>
     </div>
   );

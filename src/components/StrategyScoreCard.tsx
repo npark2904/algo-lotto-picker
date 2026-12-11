@@ -20,7 +20,7 @@ import type {
   PredictorWeights,
 } from '../types/lotto';
 import { computeStrategyRatios } from '../utils/strategyRatio';
-import { StrategyAdvancedPanel } from './StrategyEditorModal';
+import { StrategyAdvancedPanel } from './StrategyAdvancedPanel';
 
 const PREDICT_PERIOD_OPTIONS: { id: Exclude<PeriodPreset, 'custom'>; label: string }[] = [
   { id: '3m', label: '최근 3개월' },

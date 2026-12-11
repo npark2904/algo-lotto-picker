@@ -911,17 +911,10 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteCustomPreset = (presetId: string) => {
-    const normalizedPlan = normalizePurchasePlan(userState.purchasePlan);
     persistUserState({
       ...userState,
       activePreset: userState.activePreset === presetId ? 'custom' : userState.activePreset,
       customPresets: userState.customPresets.filter((p) => p.id !== presetId),
-      purchasePlan: {
-        ...normalizedPlan,
-        slips: normalizedPlan.slips.map((slip) =>
-          slip.presetId === presetId ? { ...slip, presetId: 'balanced' } : slip,
-        ),
-      },
     });
   };
 

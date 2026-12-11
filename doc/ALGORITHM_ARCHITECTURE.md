@@ -130,7 +130,7 @@
 
 ### 1.6 자동 탐색 엔진
 
-- `strategyOptimizer.ts`(자동 용지별 배분)와 `ratioOptimizer.ts`(자동 전략 찾기)는 구매 계획 전체를 `PlanArranger`로 평가합니다. 정렬 첫 키는 당첨 회차 수(`hitRounds`)입니다.
+- `strategyOptimizer.ts`(예전 자동 용지별 배분. 로또 화면에서는 Phase 7에 제거)와 `ratioOptimizer.ts`(자동 전략 찾기)는 구매 계획 전체를 `PlanArranger`로 평가합니다. 정렬 첫 키는 당첨 회차 수(`hitRounds`)입니다.
 - 분산 배치에서는 용지별 결과를 표로 미리 계산할 수 없습니다(앞 용지에 좌우됨). 그래서 다음처럼 탐색합니다.
   - 조합 수가 300 이하면 전수 탐색합니다.
   - 넘으면 `spread_local`(모든 용지를 같은 프리셋으로 둔 상태에서 시작해 용지별로 순차 개선)을 씁니다.

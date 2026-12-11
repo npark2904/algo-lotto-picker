@@ -1,8 +1,6 @@
 import { BarChart3, FlaskConical, ListPlus, Loader2, Play, Trash2, Undo2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  getPresetDisplayLabel,
-  isPresetDisabledWithoutPersonal,
   PREDICTOR_LIST,
   PREDICTOR_PRESETS,
   stripPersonalCondenser,
@@ -10,14 +8,7 @@ import {
 } from '../algorithms/registry';
 import { runWalkForwardBacktestAsync } from '../analytics/backtest';
 import type { LottoOptimizedRatioResult } from '../analytics/ratioOptimizer';
-import {
-  buildLottoCandidatePresets,
-  type LottoOptimizedComboResult,
-} from '../analytics/strategyOptimizer';
-import {
-  runLottoRatiosInWorker,
-  runLottoStrategiesInWorker,
-} from '../workers/optimizerWorkerClient';
+import { runLottoRatiosInWorker } from '../workers/optimizerWorkerClient';
 import type {
   AlgorithmParams,
   BacktestResult,
@@ -47,7 +38,6 @@ import type { OptimizerValidationSummary } from './OptimizerScopeFields';
 import type { RatioOptimizerRunResponse } from './RatioOptimizerModal';
 import { SlipSettingsCard } from './SlipSettingsCard';
 import type { SlipNumberTab } from './SlipNumberModal';
-import type { OptimizerRunResponse } from './StrategyOptimizerModal';
 
 /**
  * Algorithms ticked by default in "자동 전략 찾기": the two research algorithms (default weight 0)
@@ -57,17 +47,13 @@ const RATIO_SEARCH_DEFAULT_IDS: string[] = PREDICTOR_LIST.map((p) => p.id).filte
   (id) => id !== 'windowRule' && id !== 'analogSegment',
 );
 
-// The two PRO search modals live in their own chunk: they stay mounted (closed) so their state
+// The PRO search modal lives in its own chunk: it stays mounted (closed) so its state
 // survives between opens, but their code loads after the main bundle.
-const StrategyOptimizerModal = React.lazy(() =>
-  import('./StrategyOptimizerModal').then((m) => ({ default: m.StrategyOptimizerModal })),
-);
 const RatioOptimizerModal = React.lazy(() =>
   import('./RatioOptimizerModal').then((m) => ({ default: m.RatioOptimizerModal })),
 );
 
 interface BacktestTabProps {
-  isPremium?: boolean;
   allDraws: LottoDraw[];
   includeBonus: boolean;
   periodPreset: Exclude<PeriodPreset, 'custom'>;
@@ -80,12 +66,8 @@ interface BacktestTabProps {
   personalInput: PersonalCondenserInput;
   manualPickHistory: ManualPickRecord[];
   purchasePlan: PurchasePlan;
-  resolvedDefaultSlipPresetId: string;
-  onSelectSlipStrategy: (slipIdx: number, presetId: string) => void;
-  onOpenSlipCustomModal: (slipIdx: number) => void;
   onOpenSlipNumberModal: (slipIdx: number, tab: SlipNumberTab) => void;
   onToggleSlipAllowDuplicate: (slipIdx: number, allow: boolean) => void;
-  onApplyOptimizedStrategies: (presetIds: string[]) => void;
   onApplyTunedWeights: (
     weights: PredictorWeights,
     enabledMap: PredictorEnabledMap,
@@ -161,7 +143,6 @@ function resultRangeOf(result: BacktestResult | null): { start: number; end: num
  * comparison list and the two optimizer modals.
  */
 export const BacktestTab: React.FC<BacktestTabProps> = ({
-  isPremium = false,
   allDraws,
   includeBonus,
   periodPreset,
@@ -174,12 +155,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   personalInput,
   manualPickHistory,
   purchasePlan,
-  resolvedDefaultSlipPresetId,
-  onSelectSlipStrategy,
-  onOpenSlipCustomModal,
   onOpenSlipNumberModal,
   onToggleSlipAllowDuplicate,
-  onApplyOptimizedStrategies,
   onApplyTunedWeights,
   ratioOptimizerOpen,
   onCloseRatioOptimizer,
@@ -190,21 +167,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   const [resultSnapshot, setResultSnapshot] = useState<StrategySnapshot | null>(null);
   const [comparison, setComparison] = useState<ComparisonItem[]>([]);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [optimizerOpen, setOptimizerOpen] = useState(false);
-  const [lastOptimizedResults, setLastOptimizedResults] = useState<LottoOptimizedComboResult[]>([]);
   const [lastRatioResults, setLastRatioResults] = useState<LottoOptimizedRatioResult[]>([]);
-  const [lastStrategyCutoff, setLastStrategyCutoff] = useState<number>(0);
   const [lastRatioCutoff, setLastRatioCutoff] = useState<number>(0);
   const [holdoutNotice, setHoldoutNotice] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [customRoundsMode, setCustomRoundsMode] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const runIdRef = useRef(0);
-  const validatedStrategyCacheRef = useRef<Map<string, BacktestResult>>(new Map());
   const validatedRatioCacheRef = useRef<Map<string, BacktestResult>>(new Map());
 
   useBackOverlay(detailModalOpen, () => setDetailModalOpen(false));
-  useBackOverlay(optimizerOpen, () => setOptimizerOpen(false));
   useBackOverlay(ratioOptimizerOpen, onCloseRatioOptimizer);
 
   useEffect(() => {
@@ -249,34 +221,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
 
-  const resolveEffectiveSlips = (targetSlips = normalizedPlan.slips) =>
-    !hasStep1PersonalPicks
-      ? targetSlips.map((slip) => {
-          if (slip.presetId === 'slip-custom' && slip.customWeights && slip.customEnabled) {
-            const cleaned = stripPersonalCondenser(slip.customWeights, slip.customEnabled);
-            return { ...slip, customWeights: cleaned.weights, customEnabled: cleaned.enabledMap };
-          }
-          if (slip.presetId && slip.presetId !== 'current') {
-            const pObj =
-              PREDICTOR_PRESETS.find((p) => p.id === slip.presetId) ||
-              customPresets.find((cp) => cp.id === slip.presetId);
-            if (pObj && usesPersonalCondenser(pObj.weights, pObj.enabled)) {
-              if (pObj.id === 'balanced') {
-                const cleaned = stripPersonalCondenser(pObj.weights, pObj.enabled);
-                return {
-                  ...slip,
-                  presetId: 'slip-custom',
-                  customWeights: cleaned.weights,
-                  customEnabled: cleaned.enabledMap,
-                };
-              }
-              return { ...slip, presetId: 'convergence' };
-            }
-          }
-          return slip;
-        })
-      : targetSlips;
-
   const handleRun = async (override?: {
     testRounds?: number;
     weights?: PredictorWeights;
@@ -296,7 +240,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
     try {
       const effectiveWeights = override?.weights ?? effectiveBaseStrategy.weights;
       const effectiveEnabled = override?.enabledMap ?? effectiveBaseStrategy.enabledMap;
-      const effectiveSlips = resolveEffectiveSlips(override?.slips ?? normalizedPlan.slips);
+      const effectiveSlips = override?.slips ?? normalizedPlan.slips;
 
       const endRound = override?.endRound;
       const runDraws =
@@ -348,19 +292,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   const totalWinningCount = result ? countWins(result) : 0;
   const topPct = result ? toTopPct(result) : null;
 
-  const slipLabels = new Set(planSlips.map((s) => s.presetId ?? 'current'));
-  const comparisonName = `${slipLabels.size > 1 ? '용지별 전략' : currentPresetLabel} · ${describeArrangement(
+  const comparisonName = `${currentPresetLabel} · ${describeArrangement(
     normalizedPlan.arrangement,
   )}`;
 
   const addToComparison = () => {
     if (!result || !resultRange || !resultSnapshot) return;
     const strategyName =
-      new Set(resultSnapshot.slipStrategies.map((s) => s.presetId ?? 'current')).size > 1
-        ? '용지별 전략'
-        : PREDICTOR_PRESETS.find((p) => p.id === resultSnapshot.activePreset)?.label ||
-          customPresets.find((cp) => cp.id === resultSnapshot.activePreset)?.label ||
-          '현재 조정 비율';
+      PREDICTOR_PRESETS.find((p) => p.id === resultSnapshot.activePreset)?.label ||
+      customPresets.find((cp) => cp.id === resultSnapshot.activePreset)?.label ||
+      '현재 조정 비율';
     const item: ComparisonItem = {
       id: `cmp-${Date.now()}`,
       name: `${strategyName} · ${describeArrangement(resultSnapshot.arrangement)}`,
@@ -378,21 +319,10 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   return (
     <>
       <SlipSettingsCard
-        isPremium={isPremium}
         planSlips={planSlips}
         planSummary={planSummary}
-        weights={weights}
-        enabledMap={enabledMap}
-        currentPresetLabel={currentPresetLabel}
-        customPresets={customPresets}
-        resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
-        hasStep1PersonalPicks={hasStep1PersonalPicks}
-        onSelectSlipStrategy={onSelectSlipStrategy}
-        onOpenSlipCustomModal={onOpenSlipCustomModal}
         onOpenSlipNumberModal={onOpenSlipNumberModal}
         onToggleSlipAllowDuplicate={onToggleSlipAllowDuplicate}
-        onOpenComboOptimizer={() => setOptimizerOpen(true)}
-        comboOptimizerDisabled={running}
       />
 
       <div className="card">
@@ -656,7 +586,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                             type="button"
                             className="btn btn-sm"
                             onClick={() => onRestoreSettings(item.snapshot)}
-                            title="가중치·활성 여부·프리셋·번호 배치·용지별 전략을 이 결과를 낸 설정으로 되돌립니다."
+                            title="가중치·활성 여부·프리셋·번호 배치를 이 결과를 낸 설정으로 되돌립니다."
                           >
                             <Undo2 size={13} /> 이 설정 적용
                           </button>
@@ -691,202 +621,6 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
       )}
 
       <React.Suspense fallback={null}>
-      <StrategyOptimizerModal
-        isOpen={optimizerOpen}
-        unitName="용지"
-        unitCount={planSlips.length}
-        latestRound={latestRound}
-        drawDates={allDraws}
-        hasPersonalMarkings={hasStep1PersonalPicks}
-        defaultTestRounds={testRounds}
-        testRoundOptions={LOTTO_TEST_ROUND_OPTIONS}
-        presetOptions={buildLottoCandidatePresets(customPresets).map((p) => {
-          const reqPersonal = usesPersonalCondenser(p.weights, p.enabled);
-          return {
-            id: p.id,
-            label: getPresetDisplayLabel(p.id, p.label, hasStep1PersonalPicks),
-            isCustom: p.isCustom,
-            requiresPersonal: reqPersonal,
-            disabled: isPresetDisabledWithoutPersonal(
-              p.id,
-              p.weights,
-              p.enabled,
-              hasStep1PersonalPicks,
-            ),
-          };
-        })}
-        titleOverride="자동 용지별 배분"
-        subtitleOverride="과거 구간에서 성적이 가장 좋았던 용지별 전략 조합을 찾고, 다른 구간에서 다시 확인합니다. 과거 성적은 다음 추첨 결과와 무관할 수 있습니다."
-        footerNoteOverride={AUTO_SEARCH_FOOTER}
-        onRunSearch={async (
-          selectedPresetIds,
-          selectedTestRounds,
-          cutoffRound,
-          onProg,
-          shouldAbort,
-        ): Promise<OptimizerRunResponse> => {
-          const scopedDraws =
-            cutoffRound > 0 ? allDraws.filter((d) => d.round <= cutoffRound) : allDraws;
-          const out = await runLottoStrategiesInWorker(
-            {
-              allDraws: scopedDraws,
-              testRoundCount: selectedTestRounds,
-              includeBonus,
-              periodPreset,
-              weights: { ...effectiveBaseStrategy.weights },
-              enabledMap: { ...effectiveBaseStrategy.enabledMap },
-              params: { ...params },
-              filter: { ...filterConfig },
-              personalInput,
-              manualPickHistory,
-              purchasePlan: normalizedPlan,
-              customPresets,
-              candidatePresetIds: selectedPresetIds,
-              excludePersonalPresetsIfEmpty: true,
-            },
-            onProg,
-            shouldAbort,
-          );
-          if (out.status !== 'completed') return out;
-          validatedStrategyCacheRef.current.clear();
-          setLastOptimizedResults(out.topResults);
-          setLastStrategyCutoff(cutoffRound);
-          return {
-            status: 'completed',
-            mode: out.mode === 'spread_local' ? 'beam_local' : out.mode,
-            ...(out.mode === 'spread_local' ? { modeLabel: '분산 배치 기준 용지별 순차 개선' } : {}),
-            evaluatedCount: out.evaluatedCount,
-            totalPermutations: out.totalPermutations,
-            avgBaseHits: out.avgBaseHits,
-            elapsedMs: out.elapsedMs,
-            abortedEarly: out.abortedEarly,
-            items: out.topResults.map((r) => ({
-              rank: r.rank,
-              presetIds: r.presetIds,
-              presetLabels: r.presetLabels,
-              tier: r.tier,
-              baseHits: r.baseHits,
-              avgBaseHits: r.avgBaseHits,
-              rankSummaryPills: [
-                hitRoundsPill(r.backtestResult),
-                { label: '1등', count: r.backtestResult.rankCounts.rank1, highlight: r.backtestResult.rankCounts.rank1 > 0 },
-                { label: '2등', count: r.backtestResult.rankCounts.rank2, highlight: r.backtestResult.rankCounts.rank2 > 0 },
-                { label: '3등', count: r.backtestResult.rankCounts.rank3, highlight: r.backtestResult.rankCounts.rank3 > 0 },
-                { label: '4등', count: r.backtestResult.rankCounts.rank4 },
-                { label: '5등', count: r.backtestResult.rankCounts.rank5 },
-              ],
-              extraSummary: `평균 일치 ${r.backtestResult.avgMatchesPerGame.toFixed(2)}개`,
-            })),
-          };
-        }}
-        onValidateItems={async (items, validationRounds, valEndRound): Promise<OptimizerValidationSummary[]> => {
-          const targetDraws =
-            valEndRound && valEndRound < latestRound
-              ? allDraws.filter((d) => d.round <= valEndRound)
-              : allDraws;
-          const summaries: OptimizerValidationSummary[] = [];
-          for (let idx = 0; idx < items.length; idx += 1) {
-            const item = items[idx];
-            const candPlan: PurchasePlan = {
-              ...(normalizedPlan.arrangement ? { arrangement: normalizedPlan.arrangement } : {}),
-              slips: resolveEffectiveSlips(
-                normalizedPlan.slips.map((slip, sIdx) => ({
-                  ...slip,
-                  presetId: item.presetIds[sIdx] ?? slip.presetId,
-                  customWeights: undefined,
-                  customEnabled: undefined,
-                })),
-              ),
-            };
-            const btRes = await runWalkForwardBacktestAsync({
-              allDraws: targetDraws,
-              testRoundCount: validationRounds,
-              gamesPerRound: planSummary.totalGames,
-              includeBonus,
-              periodPreset,
-              weights: { ...effectiveBaseStrategy.weights },
-              enabledMap: { ...effectiveBaseStrategy.enabledMap },
-              params: { ...params },
-              filter: { ...filterConfig },
-              personalInput,
-              manualPickHistory,
-              purchasePlan: candPlan,
-              customPresets,
-              computeNullStats: true,
-            });
-            if (btRes) {
-              validatedStrategyCacheRef.current.set(
-                `${idx}:${validationRounds}:${valEndRound ?? latestRound}`,
-                btRes,
-              );
-              summaries.push({
-                testedRounds: btRes.testedRounds,
-                totalCost: btRes.totalCost,
-                totalPrize: btRes.totalPrize,
-                roiPct: btRes.roiPct,
-                rankSummaryPills: [
-                  hitRoundsPill(btRes),
-                  { label: '1등', count: btRes.rankCounts.rank1, highlight: btRes.rankCounts.rank1 > 0 },
-                  { label: '2등', count: btRes.rankCounts.rank2, highlight: btRes.rankCounts.rank2 > 0 },
-                  { label: '3등', count: btRes.rankCounts.rank3, highlight: btRes.rankCounts.rank3 > 0 },
-                  { label: '4등', count: btRes.rankCounts.rank4 },
-                  { label: '5등', count: btRes.rankCounts.rank5 },
-                ],
-                extraSummary: [nullStatsSummary(btRes), `평균 일치 ${btRes.avgMatchesPerGame.toFixed(2)}개`]
-                  .filter(Boolean)
-                  .join(' · '),
-              });
-            }
-          }
-          return summaries;
-        }}
-        onApplyCombo={(rankIdx, presetIds, validatedRounds, valEndRound) => {
-          onApplyOptimizedStrategies(presetIds);
-          const matched = lastOptimizedResults[rankIdx];
-          if (validatedRounds && validatedRounds > 0) {
-            setTestRounds(validatedRounds);
-            setCustomRoundsMode(!LOTTO_TEST_ROUND_OPTIONS.some((o) => o.value === validatedRounds));
-            const valEnd = valEndRound && valEndRound < latestRound ? valEndRound : latestRound;
-            const cached = validatedStrategyCacheRef.current.get(
-              `${rankIdx}:${validatedRounds}:${valEnd}`,
-            );
-            const rangeText = describeValidationRange(valEnd, validatedRounds);
-            const notice =
-              lastStrategyCutoff > 0 && lastStrategyCutoff < latestRound
-                ? `${lastStrategyCutoff}회차까지 학습해 찾은 최적 조합을 적용하고, ${rangeText} 검증 결과를 반영했습니다.`
-                : `선택한 최적 조합을 적용하고 ${rangeText} 검증 결과를 반영했습니다.`;
-            if (cached) {
-              setResult(cached);
-              setHoldoutNotice(notice);
-            } else {
-              const nextSlips = normalizedPlan.slips.map((slip, sIdx) => ({
-                ...slip,
-                presetId: presetIds[sIdx] ?? slip.presetId,
-                customWeights: undefined,
-                customEnabled: undefined,
-              }));
-              void handleRun({
-                testRounds: validatedRounds,
-                slips: nextSlips,
-                notice,
-                endRound: valEnd,
-              });
-            }
-          } else if (lastStrategyCutoff > 0 && lastStrategyCutoff < latestRound) {
-            setResult(null);
-            setHoldoutNotice(
-              `${lastStrategyCutoff}회차까지 기준으로 찾은 최적 조합이 적용되었습니다. 위 [백테스트 실행]을 눌러 최신 ${
-                latestRound - lastStrategyCutoff
-              }회차 성과를 검증해 보세요.`,
-            );
-          } else if (matched) {
-            setHoldoutNotice(null);
-            setResult(matched.backtestResult);
-          }
-        }}
-        onClose={() => setOptimizerOpen(false)}
-      />
-
       <RatioOptimizerModal
         isOpen={ratioOptimizerOpen}
         kind="lotto"
@@ -908,8 +642,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         footerNoteOverride={AUTO_SEARCH_FOOTER}
         planSummaryNote={`용지 ${planSlips.length}장 · ${planSummary.totalGames}게임 · ${describeArrangement(
           normalizedPlan.arrangement,
-        )} — 모든 용지가 찾은 비율을 쓴다고 보고 계산합니다.`}
-        applyNote="적용하면 기본 전략 비율이 바뀌고, 모든 용지의 전략이 '현재 전략'으로 돌아갑니다."
+        )} 기준으로 계산합니다.`}
+        applyNote="적용하면 점수 전략의 알고리즘 비율이 바뀝니다."
         showNoValidationNote
         onRunSearch={async (
           selectedAlgorithmIds,

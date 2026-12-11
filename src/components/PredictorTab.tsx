@@ -81,10 +81,6 @@ import { NumericInput } from './NumericInput';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
 import { StrategyScoreCard } from './StrategyScoreCard';
 import type { StrategySnapshot } from '../utils/strategySnapshot';
-import {
-  StrategyEditorModal,
-  type StrategyDraftConfig,
-} from './StrategyEditorModal';
 
 /** Candidate id of "the current ratio" in the one-click setup. */
 const AUTO_SETUP_CURRENT_ID = '__current__';
@@ -192,8 +188,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const [ratioOptimizerOpen, setRatioOptimizerOpen] = useState(false);
   const [autoSetupOpen, setAutoSetupOpen] = useState(false);
   const [step2Notice, setStep2Notice] = useState<string | null>(null);
-  const [customModalSlipIdx, setCustomModalSlipIdx] = useState<number | null>(null);
-  const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
   const [numberModalState, setNumberModalState] = useState<{
     slipIdx: number;
     tab: SlipNumberTab;
@@ -215,19 +209,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const personalFreq = getPersonalNumberFrequencies(normalizedPersonal);
   const hasPersonalMarkings =
     personalFreq.uniqueA.length > 0 || personalFreq.uniqueB.length > 0;
-  const activePresetObj =
-    PREDICTOR_PRESETS.find((p) => p.id === activePreset) ||
-    customPresets.find((cp) => cp.id === activePreset);
-  const resolvedDefaultSlipPresetId = !activePresetObj
-    ? 'slip-custom'
-    : isPresetDisabledWithoutPersonal(
-          activePresetObj.id,
-          activePresetObj.weights,
-          activePresetObj.enabled,
-          hasPersonalMarkings,
-        )
-      ? 'convergence'
-      : activePreset;
 
   const flashStep2Notice = (msg: string) => {
     setStep2Notice(msg);
@@ -401,13 +382,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     const nextSlip = createSlipPlan(planSlips.length + 1, {
       id: `slip-${Date.now()}-${planSlips.length + 1}`,
       rows: ['A'],
-      presetId: resolvedDefaultSlipPresetId,
-      ...(resolvedDefaultSlipPresetId === 'slip-custom'
-        ? {
-            customWeights: { ...weights },
-            customEnabled: { ...enabledMap },
-          }
-        : {}),
     });
     commitSlips([...planSlips, nextSlip]);
   };
@@ -420,11 +394,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
       id: `slip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       rows: [...target.rows],
       allowSameNumbersWithOtherSets: target.allowSameNumbersWithOtherSets,
-      presetId: target.presetId,
-      customWeights: target.customWeights,
-      customEnabled: target.customEnabled,
-      customParams: target.customParams,
-      customFilterConfig: target.customFilterConfig,
       fixedNumbers: target.fixedNumbers,
       excludedNumbers: target.excludedNumbers,
     });
@@ -451,21 +420,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     commitSlips(next);
   };
 
-  const applyOptimizedStrategies = (presetIds: string[]) => {
-    const nextSlips = planSlips.map((slip, idx) => {
-      const nextPresetId = presetIds[idx] ?? slip.presetId;
-      return {
-        ...slip,
-        presetId: nextPresetId,
-        customWeights: undefined,
-        customEnabled: undefined,
-        customParams: undefined,
-        customFilterConfig: undefined,
-      };
-    });
-    commitSlips(nextSlips);
-  };
-
   const appendSlipRow = (slipIdx: number, groupKey: SlipGroupKey) => {
     const target = planSlips[slipIdx];
     if (!target || target.rows.length >= MAX_GAMES_PER_SLIP) return;
@@ -478,79 +432,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     updateSlip(slipIdx, { rows: target.rows.filter((_, idx) => idx !== rowIdx) });
   };
 
-  const resolveSlipStrategyConfig = (slip: SlipPlan) => {
-    if (slip.presetId === 'slip-custom' && slip.customWeights && slip.customEnabled) {
-      return {
-        weights: { ...slip.customWeights },
-        enabled: { ...slip.customEnabled },
-      };
-    }
-    const pid = slip.presetId || 'current';
-    if (pid !== 'current') {
-      const found =
-        PREDICTOR_PRESETS.find((p) => p.id === pid) ||
-        customPresets.find((p) => p.id === pid);
-      if (found) {
-        return {
-          weights: { ...found.weights },
-          enabled: { ...found.enabled },
-        };
-      }
-    }
-    return {
-      weights: { ...weights },
-      enabled: { ...enabledMap },
-    };
-  };
-
-  const openSlipCustomModal = (slipIdx: number) => {
-    const target = planSlips[slipIdx];
-    if (!target) return;
-    const base = resolveSlipStrategyConfig(target);
-    setModalDraft({
-      weights: base.weights,
-      enabled: base.enabled,
-      params: { ...(target.customParams ?? params) },
-      filterConfig: { ...(target.customFilterConfig ?? filterConfig) },
-    });
-    setCustomModalSlipIdx(slipIdx);
-  };
-
-  const handleSelectSlipStrategy = (slipIdx: number, nextPresetId: string) => {
-    const target = planSlips[slipIdx];
-    if (!target) return;
-    if (nextPresetId === 'slip-custom') {
-      openSlipCustomModal(slipIdx);
-      return;
-    }
-    updateSlip(slipIdx, {
-      presetId: nextPresetId,
-      customWeights: undefined,
-      customEnabled: undefined,
-      customParams: undefined,
-      customFilterConfig: undefined,
-    });
-  };
-
-  const closeCustomModal = () => {
-    setCustomModalSlipIdx(null);
-    setModalDraft(null);
-  };
-
-  useBackOverlay(customModalSlipIdx !== null && Boolean(modalDraft), closeCustomModal);
   useBackOverlay(Boolean(numberModalState), () => setNumberModalState(null));
-
-  const applyCustomModal = () => {
-    if (customModalSlipIdx === null || !modalDraft) return;
-    updateSlip(customModalSlipIdx, {
-      presetId: 'slip-custom',
-      customWeights: { ...modalDraft.weights },
-      customEnabled: { ...modalDraft.enabled },
-      customParams: { ...modalDraft.params },
-      customFilterConfig: { ...modalDraft.filterConfig },
-    });
-    closeCustomModal();
-  };
 
   const copyAllTickets = async () => {
     const grouped = new Map<number, GeneratedTicket[]>();
@@ -945,7 +827,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </ArrangementCard>
 
           <BacktestTab
-            isPremium={isPremium}
             allDraws={allDraws}
             includeBonus={includeBonus}
             periodPreset={predictPeriodPreset}
@@ -958,14 +839,10 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             personalInput={personalInput}
             manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
-            resolvedDefaultSlipPresetId={resolvedDefaultSlipPresetId}
-            onSelectSlipStrategy={handleSelectSlipStrategy}
-            onOpenSlipCustomModal={openSlipCustomModal}
             onOpenSlipNumberModal={(slipIdx, tab) => setNumberModalState({ slipIdx, tab })}
             onToggleSlipAllowDuplicate={(slipIdx, allow) =>
               updateSlip(slipIdx, { allowSameNumbersWithOtherSets: allow })
             }
-            onApplyOptimizedStrategies={applyOptimizedStrategies}
             onApplyTunedWeights={onApplyTunedWeights}
             ratioOptimizerOpen={ratioOptimizerOpen}
             onCloseRatioOptimizer={() => setRatioOptimizerOpen(false)}
@@ -1826,21 +1703,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             )}
           </div>
         </div>
-      )}
-
-      {/* Per-Slip Custom Strategy Overlay Modal */}
-      {customModalSlipIdx !== null && planSlips[customModalSlipIdx] && modalDraft && (
-        <StrategyEditorModal
-          title={`${customModalSlipIdx + 1}번째 용지 커스텀 전략 설정`}
-          subtitle="이 용지에만 적용할 알고리즘 ON/OFF, 가중치 비율, 고급 설정을 즉석에서 조정하세요."
-          draft={modalDraft}
-          convergedWindow={convergedWindow}
-          customPresets={customPresets}
-          onChangeDraft={setModalDraft}
-          onSaveAsPreset={(label, w, e) => onAddCustomPreset(label, w, e)}
-          onCancel={closeCustomModal}
-          onApply={applyCustomModal}
-        />
       )}
 
       {numberModalState && planSlips[numberModalState.slipIdx] && (

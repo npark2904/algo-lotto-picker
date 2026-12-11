@@ -66,7 +66,7 @@ describe('validation card uses the real purchase plan', () => {
 });
 
 describe('comparison list snapshots', () => {
-  it('captures and restores strategy, arrangement and per-slip presets', () => {
+  it('captures and restores strategy and arrangement, never the slips', () => {
     const snap = captureStrategySnapshot({
       weights: balanced.weights,
       enabledMap: balanced.enabled,
@@ -74,27 +74,18 @@ describe('comparison list snapshots', () => {
       purchasePlan: plan,
     });
     expect(snap.arrangement).toEqual({ mode: 'spread', poolSize: 28 });
-    expect(snap.slipStrategies.map((s) => s.presetId)).toEqual(['current', 'only-emaMomentum', 'current']);
+    expect(snap.activePreset).toBe('balanced');
+    expect('slipStrategies' in snap).toBe(false);
 
     // user changes things afterwards
     const changed: PurchasePlan = {
-      slips: [
-        { ...plan.slips[0], presetId: 'only-gapHazard' },
-        { ...plan.slips[1], presetId: 'current' },
-        plan.slips[2],
-        { id: 's4', rows: ['A'], presetId: 'only-hurstSpectral' },
-      ],
+      slips: [plan.slips[0], plan.slips[1], plan.slips[2], { id: 's4', rows: ['A'] }],
       arrangement: { mode: 'concentrated', poolSize: 40 },
     };
     const restored = applySnapshotToPlan(changed, snap);
     expect(restored.arrangement).toEqual({ mode: 'spread', poolSize: 28 });
-    expect(restored.slips.map((s) => s.presetId)).toEqual([
-      'current',
-      'only-emaMomentum',
-      'current',
-      'only-hurstSpectral', // slip the snapshot did not know keeps its setting
-    ]);
     // slip structure and numbers are untouched
+    expect(restored.slips).toHaveLength(4);
     expect(restored.slips[0].rows).toEqual(['A', 'A', 'B', 'C', 'D']);
     expect(restored.slips[0].fixedNumbers).toEqual([7]);
   });

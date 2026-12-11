@@ -45,7 +45,7 @@
    - `App.applyLoadedUserState`가 `completePredictorWeights` / `completeEnabledMap`으로 없는 키를 0·false로 채웁니다. 새 경로에서 저장 상태를 읽는다면 같은 함수를 씁니다.
    - 엔진 쪽(`evaluateComposite`, `computeStrategyRatios`, 두 최적화기)은 `weights[id] ?? 0`, `enabled[id]`로 읽으므로 없는 키를 0·꺼짐으로 처리합니다.
 7. **화면 라벨**
-   - `PredictorTab`, `StrategyScoreCard`, `StrategyEditorModal`은 알고리즘 객체의 `name`·`shortName`·`description`을 그대로 씁니다. 별도 라벨 맵은 없습니다.
+   - `PredictorTab`, `StrategyScoreCard`, `StrategyAdvancedPanel`은 알고리즘 객체의 `name`·`shortName`·`description`을 그대로 씁니다. 별도 라벨 맵은 없습니다.
 8. **자동 탐색에 미치는 영향**
    - `ratioOptimizer.ts`는 모달에서 고른 알고리즘만 탐색합니다. 알고리즘이 6개 이상이면 5% 완전 탐색 대신 2단 격자 줌인(10% → 5%)으로 바뀝니다.
    - 로또의 "자동 전략 찾기"는 기본 선택 목록(`BacktestTab.tsx`의 `RATIO_SEARCH_DEFAULT_IDS`)을 따로 둡니다. 기본 꺼짐 알고리즘을 추가하면 여기서 빼 둘지 정합니다.

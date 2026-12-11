@@ -6,7 +6,7 @@
 
 **Phase 7 — 3단계 화면 단순화와 자동 전략 찾기 속도 개선** (명세: [specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](specs/PHASE7_SIMPLIFY_AND_FAST_SEARCH.md))
 
-- 2026-12-11: 1번 속도 측정을 마쳤다. 30게임 기본값은 Node 단일 스레드로 5분 넘게 걸리고, 병목은 탐색 중 분산 배치 계산이다. 2번(G1)을 마쳤다. 다음은 3번 G2(로또 용지별 전략 제거)다.
+- 2026-12-11: 1번 속도 측정을 마쳤다. 30게임 기본값은 Node 단일 스레드로 5분 넘게 걸리고, 병목은 탐색 중 분산 배치 계산이다. 2번(G1), 3번(G2)을 마쳤다. 다음은 4번 G3(고정수·제외수·중복 허용을 2단계로 이동)다.
 - 사용자 확정(2026-12-11): G5 허용 오차 0.5%p, G2 로또 전용 파일 삭제.
 - 단계 순서: 7 로또 개편 → 8 로또 화면 확인 → 9 연금복권 재분석·개선 적용 → 10 운영 배포.
 - 모든 단계가 끝나기 전에는 배포하지 않는다(사용자 결정).
@@ -115,7 +115,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] 0. Phase 1~6 미커밋 코드 기준 커밋 (2026-12-11 사용자 요청으로 커밋)
 - [x] 1. 자동 전략 찾기 속도 기준 측정 (Node 단일 스레드 완료. 브라우저 측정은 G6 완료 후 기준 커밋 `a7dc214`과 비교)
 - [x] 2. G1 알고리즘 성적표·성적표대로 맞추기·매주 자동 적응 제거 (불러올 때 'adaptive' → 'custom')
-- [ ] 3. G2 로또의 용지별 전략·자동 용지별 배분 제거 (불러올 때 `App.tsx`에서만 필드 제거, 엔진은 그대로). 연금복권과 공유 파일 정리는 Phase 9
+- [x] 3. G2 로또의 용지별 전략·자동 용지별 배분 제거 (불러올 때 `App.tsx`에서만 필드 제거, 엔진은 그대로). 연금복권과 공유 파일 정리는 Phase 9
 - [ ] 4. G3 고정수·제외수·중복 허용을 2단계로 이동
 - [ ] 5. 개편 후 3단계 구성을 보여 주고 단계 분리 여부 사용자 확인
 - [ ] 6. G4 "풀 크기" → "후보 번호 개수", 3단계 카드 설명 쉬운 문구로 (p720 공유 모달은 선택적 prop만)
@@ -138,7 +138,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 명세: 시작 전에 작성. `src/p720/` 수정은 이 단계에서 사용자 승인 아래 한다.
 - [ ] 연금복권 점수 전략이 무작위보다 나은지 실험 (로또 `scripts/research/`와 같은 방식, 인과 워크포워드)
 - [ ] 끝자리 분산 등 배치 구조가 당첨 빈도에 주는 효과 측정
-- [ ] 구매 항목별 전략·자동 항목별 배분 제거. 그 뒤 두 앱 공유 파일을 삭제(`StrategyOptimizerModal`, 로또·연금 `strategyOptimizer`, Worker의 용지별 작업, `StrategyDropdown`·`StrategyEditorModal` 등 약 5,900줄)
+- [ ] 구매 항목별 전략·자동 항목별 배분 제거. 그 뒤 두 앱 공유 파일을 삭제(`StrategyOptimizerModal`, 로또·연금 `strategyOptimizer`, Worker의 용지별 작업, p720 `StrategyDropdown`·`StrategyEditorModal` 등. 로또 쪽 `StrategyDropdown`은 Phase 7에서 삭제했고 `StrategyEditorModal`은 `StrategyAdvancedPanel`로 줄임)
 - [ ] Phase 7 개선 중 연금복권에 맞는 것 적용 (쉬운 문구, 자동 비율 찾기 단독 기준선·단순한 비율 우선, 병렬 탐색, 근거 약한 기능 정리)
 - [ ] 연금복권 화면 확인
 - 완료 기준: 시작 전에 명세에서 정한다.
