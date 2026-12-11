@@ -1,6 +1,8 @@
-# Phase 7 — 화면 확인과 미해결 이슈 정리
+# Phase 8 — 화면 확인과 미해결 이슈 정리
 
-작성일 2026-12-11 · 상태: 진행 중 (사용자 화면 확인 대기)
+작성일 2026-12-11 · 상태: 대기 (Phase 7 개편 뒤 시작)
+
+> 2026-12-11: 원래 Phase 7이었으나, 사용자가 3단계 개편([PHASE7_SIMPLIFY_AND_FAST_SEARCH.md](PHASE7_SIMPLIFY_AND_FAST_SEARCH.md))을 먼저 하기로 해서 Phase 8로 미뤘다. 개편으로 화면이 바뀌므로 TESTING.md도 개편 뒤 기준으로 다시 맞춘다. 기준 커밋은 Phase 7의 0번 항목으로 옮겼다. 7-A는 용지별 전략 제거(Phase 7 G2)로 대상이 없어졌다.
 
 ## 1. 목표
 
@@ -21,7 +23,7 @@ Phase 1~6에서 자동 테스트로 확인하지 못한 화면 동작을 사용�
 
 ## 3. 현재 상태
 
-### 7-A. 자동 용지별 배분: 검증과 적용의 불일치
+### 7-A. 자동 용지별 배분: 검증과 적용의 불일치 — 폐기 (Phase 7 G2로 기능 제거)
 - 검증: `src/analytics/strategyOptimizer.ts`의 `optimizeLottoStrategiesAsync`는 용지마다 `slip.customParams ?? opts.params`, `slip.customFilterConfig ?? opts.filter`로 백테스트한다.
 - 적용: `src/components/PredictorTab.tsx`의 `applyOptimizedStrategies`는 `presetId`만 바꾸고 `customWeights`, `customEnabled`, `customParams`, `customFilterConfig`를 모두 지운다.
 - 결과: 용지에 개별 파라미터나 필터가 있으면, 모달에 나온 검증 수치와 적용 뒤 실제 설정의 성적이 다르다.
@@ -38,7 +40,7 @@ Phase 1~6에서 자동 테스트로 확인하지 못한 화면 동작을 사용�
 1. **기준 커밋** (사용자 승인 후): Phase 1~6 변경(코드, 테스트, `doc/HANDOFF_PRO_AUTOMATION.md`, `doc/phase_reports/`)을 한 커밋으로 남긴다. `doc/last_chat.md`를 넣을지도 함께 묻는다.
 2. **화면 확인**: 사용자가 TESTING.md 1~6절을 진행하고 결과를 알려 준다. 받은 결과는 WORKLOG에 적고, 통과한 항목은 PLAN의 Phase 3~5 체크박스를 체크한다.
 3. **실패 수정**: 실패 항목마다 원인을 찾아 고친다. 자동 테스트로 재현할 수 있으면 테스트를 먼저 추가한다. 고친 뒤 해당 TESTING 절을 다시 확인해 달라고 요청한다.
-4. **7-A 수정**. 권장안은 적용을 검증에 맞추는 것이다.
+4. ~~**7-A 수정**~~ 폐기: Phase 7 G2에서 용지별 전략을 없애므로 고칠 대상이 없다. 아래는 기록으로 남긴다.
    - `applyOptimizedStrategies`에서 `customWeights`, `customEnabled`만 지우고 `customParams`, `customFilterConfig`는 유지한다. 프리셋은 가중치와 사용 여부만 정하기 때문이다.
    - 반대 방향(검증에서도 지우기)은 사용자가 용지별로 정한 파라미터·필터를 말없이 버리므로 택하지 않는다.
    - 공유 파일이 아니므로 p720 영향은 없다. 구현 전에 이 방향을 사용자에게 한 번 확인한다(저장 상태 동작이 바뀜).
@@ -50,7 +52,7 @@ Phase 1~6에서 자동 테스트로 확인하지 못한 화면 동작을 사용�
 ## 5. 완료 기준
 
 **자동 확인**
-- 7-A 테스트가 통과한다.
+- (7-A 폐기)
 - 7-B는 단위 테스트를 통과하거나, TESTING.md에 확인 단계가 추가되어 있다.
 - 검증 4종(`npm.cmd test`, `npm.cmd run build`, `npm.cmd run build:720pgc`, `npm.cmd run verify`)이 통과한다.
 
