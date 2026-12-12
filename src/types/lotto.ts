@@ -85,6 +85,11 @@ export interface AlgorithmParams {
   convergenceWindowOverride: number | null;
   emaHalfLife: number;
   markovBlend: number;
+  /**
+   * Recency weighting of the learning window (Phase 9B): a draw `age` rounds before the latest one
+   * counts 0.5^(age / decayHalfLife). Missing, 0 or invalid (NaN, < 1) = every draw counts the same.
+   */
+  decayHalfLife?: number;
 }
 
 export type PersonalPickFillType = 'manual' | 'semi' | 'auto';

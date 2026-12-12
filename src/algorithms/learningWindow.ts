@@ -12,6 +12,17 @@ export function resolveLearningDraws(ctx: PredictorContext, minRounds: number): 
   return size >= ctx.allDraws.length ? ctx.allDraws : ctx.allDraws.slice(-size);
 }
 
+/** Recency half-life in rounds from the params; 0 = off. NaN, negative, < 1 and non-numbers mean off. */
+export function resolveDecayHalfLife(params: { decayHalfLife?: number } | undefined): number {
+  const h = params?.decayHalfLife;
+  return typeof h === 'number' && Number.isFinite(h) && h >= 1 ? h : 0;
+}
+
+/** Weight of a draw `age` rounds before the latest one. Exactly 1 when the half-life is off (0). */
+export function decayWeight(age: number, halfLife: number): number {
+  return halfLife > 0 ? Math.pow(0.5, age / halfLife) : 1;
+}
+
 /** Short label shown next to each algorithm: how it uses the reference period. */
 export function describePeriodUsage(usage: PredictorPeriodUsage | undefined): string {
   if (!usage || usage.kind === 'full') return '전체 이력 사용';

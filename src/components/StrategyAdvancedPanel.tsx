@@ -2,6 +2,9 @@ import React from 'react';
 import { NumericInput } from './NumericInput';
 import type { AlgorithmParams, CombinationFilterConfig } from '../types/lotto';
 
+/** Recency half-life choices in rounds (0 = off). Phase 9B: refined after the decay experiment. */
+const DECAY_OPTIONS = [0, 26, 52, 104, 208];
+
 /** "고급 설정" of the score strategy card: algorithm parameters and combination filters. */
 export const StrategyAdvancedPanel: React.FC<{
   params: AlgorithmParams;
@@ -73,6 +76,27 @@ export const StrategyAdvancedPanel: React.FC<{
               <span className="muted">회차</span>
             </div>
           </div>
+          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+            <span>최근 가중 반감기</span>
+            <div className="row-wrap">
+              <select
+                className="input-field"
+                style={{ width: 96, padding: '3px 6px' }}
+                value={DECAY_OPTIONS.includes(params.decayHalfLife ?? 0) ? params.decayHalfLife ?? 0 : 0}
+                onChange={(e) => onChangeParams({ ...params, decayHalfLife: Number(e.target.value) })}
+              >
+                {DECAY_OPTIONS.map((h) => (
+                  <option key={h} value={h}>
+                    {h === 0 ? '끔' : `${h}회`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: 11 }}>
+            직전 회차 연관·오래 안 나온 번호·평균 수렴 분석에서 최근 회차에 더 무게를 둡니다. 끄면 참고
+            기간 안의 회차를 똑같이 셉니다.
+          </p>
         </div>
 
         <div className="stack-sm" style={{ fontSize: 12 }}>

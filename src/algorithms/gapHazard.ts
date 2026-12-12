@@ -1,6 +1,6 @@
 import { drawContainsNumber } from '../analytics/frequency';
 import type { LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
-import { resolveLearningDraws } from './learningWindow';
+import { decayWeight, resolveDecayHalfLife, resolveLearningDraws } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export const gapHazardPredictor: LottoPredictor = {
@@ -17,17 +17,21 @@ export const gapHazardPredictor: LottoPredictor = {
     const draws = ctx.allDraws.length > 0 ? ctx.allDraws : ctx.filteredDraws;
     const windowDraws = resolveLearningDraws(ctx, 156);
     const windowStart = Math.max(0, draws.length - windowDraws.length);
+    const halfLife = resolveDecayHalfLife(ctx.params);
     const raw: Record<number, number> = {};
     const reasons: Record<number, string> = {};
 
     for (let num = 1; num <= 45; num += 1) {
       const gaps: number[] = [];
+      // weight of each gap sample: age of the draw that ended the gap (1 when the decay is off)
+      const gapW: number[] = [];
       let lastIdx = -1;
 
       for (let i = 0; i < draws.length; i += 1) {
         if (drawContainsNumber(draws[i], num, ctx.includeBonus)) {
           if (lastIdx !== -1 && lastIdx >= windowStart) {
             gaps.push(i - lastIdx - 1);
+            gapW.push(decayWeight(draws.length - 1 - i, halfLife));
           }
           lastIdx = i;
         }
@@ -41,13 +45,29 @@ export const gapHazardPredictor: LottoPredictor = {
         continue;
       }
 
-      const avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
-      const leCount = gaps.filter((g) => g <= currentGap).length;
-      const cdf = leCount / gaps.length;
-
-      const atOrAbove = gaps.filter((g) => g >= currentGap);
-      const hitSoon = atOrAbove.filter((g) => g <= currentGap + 2).length;
-      const localHazard = atOrAbove.length >= 3 ? hitSoon / atOrAbove.length : cdf * 0.5;
+      // weighted sums; with the decay off every weight is 1, so they equal the plain counts
+      let wAll = 0;
+      let wGapSum = 0;
+      let wLe = 0;
+      let wAtOrAbove = 0;
+      let wHitSoon = 0;
+      let nAtOrAbove = 0;
+      for (let k = 0; k < gaps.length; k += 1) {
+        const g = gaps[k];
+        const w = gapW[k];
+        wAll += w;
+        wGapSum += g * w;
+        if (g <= currentGap) wLe += w;
+        if (g >= currentGap) {
+          nAtOrAbove += 1;
+          wAtOrAbove += w;
+          if (g <= currentGap + 2) wHitSoon += w;
+        }
+      }
+      const avgGap = wGapSum / wAll;
+      const cdf = wLe / wAll;
+      // the "enough samples" rule counts raw samples (not weights) so a long half-life matches the off case
+      const localHazard = nAtOrAbove >= 3 ? wHitSoon / wAtOrAbove : cdf * 0.5;
 
       raw[num] = cdf * 0.65 + localHazard * 0.35;
       reasons[num] =

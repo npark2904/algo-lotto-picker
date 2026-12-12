@@ -1,5 +1,5 @@
 import type { LottoDraw, LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
-import { resolveLearningDraws } from './learningWindow';
+import { decayWeight, resolveDecayHalfLife, resolveLearningDraws } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export function buildCoOccurrenceMatrix(
@@ -66,8 +66,11 @@ export const markovSynergyPredictor: LottoPredictor = {
 
     const trans: number[][] = Array.from({ length: 46 }, () => new Array(46).fill(0));
     const prevCounts = new Float64Array(46);
+    const halfLife = resolveDecayHalfLife(ctx.params);
 
     for (let t = 1; t < draws.length; t += 1) {
+      // transition into draw t: the latest transition (t = last) has age 0
+      const w = decayWeight(draws.length - 1 - t, halfLife);
       const prevNums = ctx.includeBonus
         ? [...draws[t - 1].numbers, draws[t - 1].bonus]
         : draws[t - 1].numbers;
@@ -76,9 +79,9 @@ export const markovSynergyPredictor: LottoPredictor = {
         : draws[t].numbers;
 
       for (const p of prevNums) {
-        prevCounts[p] += 1;
+        prevCounts[p] += w;
         for (const c of currNums) {
-          trans[p][c] += 1;
+          trans[p][c] += w;
         }
       }
     }

@@ -48,22 +48,35 @@ export function computeNumberFrequencies(
   draws: LottoDraw[],
   includeBonus: boolean,
   referenceDrawsForGap?: LottoDraw[],
+  /** Recency half-life in rounds (Phase 9B). 0 or missing = every draw counts the same. */
+  decayHalfLife = 0,
 ): NumberStat[] {
   const n = draws.length;
   const p = getTheoreticalProbability(includeBonus);
   const expectedRatePct = p * 100;
   const expectedCount = n * p;
-  const sigma = n > 0 ? Math.sqrt((p * (1 - p)) / n) : 0;
-
+  const decayOn = Number.isFinite(decayHalfLife) && decayHalfLife >= 1 && n > 0;
+  // weighted counts and the effective sample size (Σw)² / Σw² (= n when every weight is 1)
+  const wCounts = decayOn ? new Float64Array(46) : null;
+  let wSum = 0;
+  let wSqSum = 0;
   const counts = new Int32Array(46);
-  for (const draw of draws) {
+  for (let idx = 0; idx < draws.length; idx += 1) {
+    const draw = draws[idx];
+    const w = decayOn ? Math.pow(0.5, (n - 1 - idx) / decayHalfLife) : 1;
+    wSum += w;
+    wSqSum += w * w;
     for (const num of draw.numbers) {
       counts[num] += 1;
+      if (wCounts) wCounts[num] += w;
     }
     if (includeBonus) {
       counts[draw.bonus] += 1;
+      if (wCounts) wCounts[draw.bonus] += w;
     }
   }
+  const nEff = decayOn ? (wSum * wSum) / wSqSum : n;
+  const sigma = nEff > 0 ? Math.sqrt((p * (1 - p)) / nEff) : 0;
 
   const gapDraws = referenceDrawsForGap && referenceDrawsForGap.length > 0 ? referenceDrawsForGap : draws;
   const lastSeenRound = new Int32Array(46).fill(-1);
@@ -87,7 +100,7 @@ export function computeNumberFrequencies(
   const stats: NumberStat[] = [];
   for (let num = 1; num <= 45; num += 1) {
     const count = counts[num];
-    const rate = n > 0 ? count / n : 0;
+    const rate = n > 0 ? (wCounts ? wCounts[num] / wSum : count / n) : 0;
     const ratePct = rate * 100;
     const diffPct = ratePct - expectedRatePct;
     const zScore = sigma > 0 ? (rate - p) / sigma : 0;

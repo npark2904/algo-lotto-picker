@@ -1,5 +1,6 @@
 import { computeNumberFrequencies } from '../analytics/frequency';
 import type { LottoPredictor, PredictorContext, PredictorResult } from '../types/lotto';
+import { resolveDecayHalfLife } from './learningWindow';
 import { normalizeScoresTo100 } from './normalize';
 
 export const meanReversionPredictor: LottoPredictor = {
@@ -18,7 +19,12 @@ export const meanReversionPredictor: LottoPredictor = {
       Math.min(sourceDraws.length, ctx.convergence.targetWindow || 52),
     );
     const windowDraws = sourceDraws.slice(-targetW);
-    const stats = computeNumberFrequencies(windowDraws, ctx.includeBonus, sourceDraws);
+    const stats = computeNumberFrequencies(
+      windowDraws,
+      ctx.includeBonus,
+      sourceDraws,
+      resolveDecayHalfLife(ctx.params),
+    );
 
     const raw: Record<number, number> = {};
     const reasons: Record<number, string> = {};

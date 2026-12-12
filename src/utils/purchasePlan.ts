@@ -233,6 +233,10 @@ export function createSlipPlan(index: number, overrides: LegacySlipShape = {}): 
               : Number(overrides.customParams.convergenceWindowOverride),
           emaHalfLife: Number(overrides.customParams.emaHalfLife ?? DEFAULT_PARAMS.emaHalfLife),
           markovBlend: Number(overrides.customParams.markovBlend ?? DEFAULT_PARAMS.markovBlend),
+          // Phase 9B: stored only when the recency weighting is on, so old plans stay byte-identical
+          ...(Number(overrides.customParams.decayHalfLife) >= 1
+            ? { decayHalfLife: Number(overrides.customParams.decayHalfLife) }
+            : {}),
         }
       : undefined;
   const customFilterConfig =
