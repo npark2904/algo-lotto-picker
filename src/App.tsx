@@ -97,6 +97,8 @@ import {
 import { DEFAULT_PARAMS } from './utils/defaults';
 import { applySnapshotToPlan, type StrategySnapshot } from './utils/strategySnapshot';
 import { useArrangementMetric } from './hooks/useArrangementMetric';
+import { useAutoDrawSync } from './hooks/useAutoDrawSync';
+import { LOTTO_DRAW_SCHEDULE } from './utils/drawFreshness';
 import { migrateLoadedUserState } from './utils/userStateMigration';
 import {
   consumeInstallQueryFlag,
@@ -582,6 +584,23 @@ export const App: React.FC = () => {
       });
     }
   };
+
+  useAutoDrawSync({
+    ready: drawsPayload !== null,
+    latestRound: drawsPayload?.latestRound ?? 0,
+    schedule: LOTTO_DRAW_SCHEDULE,
+    sync: syncDrawsNow,
+    refetch: fetchDraws,
+    onPayload: setDrawsPayload,
+    onBusy: setSyncing,
+    onResult: (notice, error) => {
+      if (error) setErrorMsg(error);
+      else if (notice) {
+        setErrorMsg(null);
+        setSyncNotice(notice);
+      }
+    },
+  });
 
   const handleSyncNow = async () => {
     const prevLatest = drawsPayload?.latestRound ?? 0;

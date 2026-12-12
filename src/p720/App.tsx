@@ -57,6 +57,8 @@ import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
 import { SavedTab } from './components/SavedTab';
+import { useAutoDrawSync } from '../hooks/useAutoDrawSync';
+import { P720_DRAW_SCHEDULE } from '../utils/drawFreshness';
 import {
   AuthRequiredError,
   fetchDraws,
@@ -417,6 +419,23 @@ const App: React.FC = () => {
     },
     [handleAuthSuccess],
   );
+
+  useAutoDrawSync({
+    ready: drawsPayload !== null,
+    latestRound: drawsPayload?.latestRound ?? 0,
+    schedule: P720_DRAW_SCHEDULE,
+    sync: syncDrawsNow,
+    refetch: fetchDraws,
+    onPayload: setDrawsPayload,
+    onBusy: setSyncing,
+    onResult: (notice, error) => {
+      if (error) setErrorMsg(error);
+      else if (notice) {
+        setErrorMsg(null);
+        setSyncNotice(notice);
+      }
+    },
+  });
 
   const handleSyncNow = async () => {
     if (syncing) return;
