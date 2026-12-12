@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   BookmarkCheck,
   Download,
@@ -31,7 +32,7 @@ import {
   type AuthPortalTab,
   type AuthUser,
 } from '../services/authClient';
-import { installAppBackGuard } from '../utils/backNavigation';
+import { installAppBackGuard, useBackOverlay } from '../utils/backNavigation';
 import {
   consumeInstallQueryFlag,
   detectMobileInstallEnv,
@@ -78,6 +79,15 @@ import type {
 import { DEFAULT_PENSION_FILTER } from './utils/pensionRules';
 import { DEFAULT_PERSONAL_INPUT, normalizePersonalInput } from './utils/personalInput';
 import { DEFAULT_PURCHASE_PLAN, normalizePurchasePlan } from './utils/purchasePlan';
+import {
+  MAX_SHEETS_PER_ROUND,
+  SHEET_PRICE_WON,
+  countSavedSheets,
+  countSheets,
+  fitTicketsToSheetLimit,
+  setHasWinningTicket,
+  type SaveTicketsResult,
+} from './utils/savedTickets';
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
@@ -168,6 +178,18 @@ const App: React.FC = () => {
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [noticeModalOpen, setNoticeModalOpen] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [saveLimitModal, setSaveLimitModal] = useState<{
+    mode: 'full' | 'partial';
+    round: number;
+    existingSheets: number;
+    requestedSheets: number;
+    remainingSheets: number;
+    savableCombos: number;
+    savableSheets: number;
+    onConfirm?: () => void;
+  } | null>(null);
+
+  useBackOverlay(Boolean(saveLimitModal), () => setSaveLimitModal(null));
 
   const [topMenu, setTopMenu] = useState<TopMenu>('info');
   const [infoSub, setInfoSub] = useState<InfoSubMenu>('convergence');
@@ -632,7 +654,11 @@ const App: React.FC = () => {
     }
   };
 
-  const handleSaveTickets = () => {
+  const executeSaveTickets = (
+    ticketsToSave: typeof generatedTickets,
+    onSaved?: (result: SaveTicketsResult) => void,
+  ) => {
+    if (ticketsToSave.length === 0) return;
     const presetLabel =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset)?.label ||
       userState.customPresets.find((cp) => cp.id === userState.activePreset)?.label ||
@@ -644,7 +670,7 @@ const App: React.FC = () => {
       targetRound: nextRound,
       presetName: presetLabel,
       purchasePlan: normalizePurchasePlan(userState.purchasePlan),
-      tickets: generatedTickets,
+      tickets: ticketsToSave,
     };
 
     const normPersonal = normalizePersonalInput(userState.personalInput);
@@ -677,6 +703,43 @@ const App: React.FC = () => {
       savedTickets: [newSet, ...userState.savedTickets],
       manualPickHistory: nextHistory,
     });
+    onSaved?.({ savedCombos: ticketsToSave.length, savedSheets: countSheets(ticketsToSave) });
+  };
+
+  const handleSaveTickets = (onSaved?: (result: SaveTicketsResult) => void) => {
+    const existingSheets = countSavedSheets(userState.savedTickets, nextRound);
+    const remainingSheets = Math.max(0, MAX_SHEETS_PER_ROUND - existingSheets);
+    const requestedSheets = countSheets(generatedTickets);
+    const fit = fitTicketsToSheetLimit(generatedTickets, remainingSheets);
+
+    if (fit.tickets.length === 0) {
+      setSaveLimitModal({
+        mode: 'full',
+        round: nextRound,
+        existingSheets,
+        requestedSheets,
+        remainingSheets,
+        savableCombos: 0,
+        savableSheets: 0,
+      });
+      return;
+    }
+
+    if (fit.tickets.length < generatedTickets.length) {
+      setSaveLimitModal({
+        mode: 'partial',
+        round: nextRound,
+        existingSheets,
+        requestedSheets,
+        remainingSheets,
+        savableCombos: fit.tickets.length,
+        savableSheets: fit.sheets,
+        onConfirm: () => executeSaveTickets(fit.tickets, onSaved),
+      });
+      return;
+    }
+
+    executeSaveTickets(generatedTickets, onSaved);
   };
 
   const showMobileInstallUi = installEnv.isMobile && !installEnv.isStandalone;
@@ -1100,12 +1163,17 @@ const App: React.FC = () => {
                       ),
                     })
                   }
-                  onDeleteTicketSet={(id) =>
+                  onDeleteTicketSet={(id) => {
+                    const target = userState.savedTickets.find((s) => s.id === id);
+                    if (target) {
+                      const actual = allDraws.find((d) => d.round === target.targetRound);
+                      if (setHasWinningTicket(target, actual)) return;
+                    }
                     persistUserState({
                       ...userState,
                       savedTickets: userState.savedTickets.filter((s) => s.id !== id),
-                    })
-                  }
+                    });
+                  }}
                 />
               )}
             </>
@@ -1195,6 +1263,105 @@ const App: React.FC = () => {
         }}
         onClose={() => setInstallGuideOpen(false)}
       />
+
+      {saveLimitModal && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="회차당 구매 한도 안내"
+          onClick={() => setSaveLimitModal(null)}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(460px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <AlertTriangle size={17} color="#f59e0b" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                  {saveLimitModal.mode === 'full'
+                    ? '회차당 최대 구매 한도 초과'
+                    : '구매 한도 초과 · 가능 수량만 저장'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSaveLimitModal(null)}
+                aria-label="구매 한도 안내 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="strategy-modal-body" style={{ fontSize: 13 }}>
+              <div>
+                연금복권은 한 회차에 최대{' '}
+                <strong>
+                  {MAX_SHEETS_PER_ROUND}장({(MAX_SHEETS_PER_ROUND * SHEET_PRICE_WON).toLocaleString()}원)
+                </strong>
+                까지만 구매 번호로 저장할 수 있습니다.
+              </div>
+              {saveLimitModal.mode === 'full' ? (
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  현재 <strong>{saveLimitModal.round}회차</strong> 추첨 대기 중인 구매 번호가 이미{' '}
+                  <strong>{saveLimitModal.existingSheets}장</strong>(
+                  {(saveLimitModal.existingSheets * SHEET_PRICE_WON).toLocaleString()}원) 저장되어
+                  있어
+                  {saveLimitModal.remainingSheets > 0
+                    ? ` 남은 ${saveLimitModal.remainingSheets}장 안에는 다음 조합(세트는 5장 단위)을 담을 수 없습니다.`
+                    : ' 더 이상 추가 저장할 수 없습니다.'}
+                </div>
+              ) : (
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  현재 <strong>{saveLimitModal.round}회차</strong> 추첨 대기 중인 번호가{' '}
+                  <strong>{saveLimitModal.existingSheets}장</strong>(
+                  {(saveLimitModal.existingSheets * SHEET_PRICE_WON).toLocaleString()}원) 있어, 요청하신{' '}
+                  <strong>{saveLimitModal.requestedSheets}장</strong> 중 앞쪽{' '}
+                  <strong style={{ color: '#6ee7b7' }}>
+                    {saveLimitModal.savableCombos}조합 · {saveLimitModal.savableSheets}장(
+                    {(saveLimitModal.savableSheets * SHEET_PRICE_WON).toLocaleString()}원)
+                  </strong>
+                  만 구매 번호로 저장합니다. 5조 세트는 나누지 않고 한 조합 단위로 저장합니다. 진행하시겠습니까?
+                </div>
+              )}
+            </div>
+            <div className="strategy-modal-footer">
+              {saveLimitModal.mode === 'full' ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setSaveLimitModal(null)}
+                >
+                  확인
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSaveLimitModal(null)}
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-emerald btn-sm"
+                    onClick={() => {
+                      const confirmFn = saveLimitModal.onConfirm;
+                      setSaveLimitModal(null);
+                      confirmFn?.();
+                    }}
+                  >
+                    {saveLimitModal.savableSheets}장만 저장
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {exitToastVisible && (
         <div className="app-exit-toast" role="status" aria-live="polite">

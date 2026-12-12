@@ -74,6 +74,7 @@ import {
   summarizePurchasePlan,
 } from '../utils/purchasePlan';
 import { computeStrategyRatios } from '../utils/strategyRatio';
+import type { SaveTicketsResult } from '../utils/savedTickets';
 import { BacktestTab } from './BacktestTab';
 import { PensionTicketRow } from './PensionTicketRow';
 import { SlotNumberModal, type SlotNumberTab } from './SlotNumberModal';
@@ -130,7 +131,7 @@ interface PredictorTabProps {
   onChangePurchasePlan: (next: PurchasePlan) => void;
   onChangeFilterConfig: (next: PensionFilterConfig) => void;
   onRegenerateTickets: () => void;
-  onSaveTickets: () => void;
+  onSaveTickets: (onSaved?: (result: SaveTicketsResult) => void) => void;
 }
 
 type PickPaintMode = 'A' | 'B';
@@ -1529,14 +1530,19 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   type="button"
                   className="btn btn-emerald"
                   onClick={() => {
-                    onSaveTickets();
-                    const hasManual =
-                      normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
+                    onSaveTickets((result) => {
+                      const hasManual =
+                        normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
+                      const partial =
+                        result.savedCombos < tickets.length
+                          ? `${tickets.length}조합 중 ${result.savedCombos}조합(${result.savedSheets}장)만 `
+                          : '';
                       flashToast(
                         hasManual
-                          ? `${nextRound}회차 추천 조합(품절 대안 포함)이 저장되었고, 직감 마킹 번호도 적중 통계에 자동 기록되었습니다.`
-                          : `${nextRound}회차 추천 조합과 품절 대안 후보가 결과 확인 저장함에 보관되었습니다.`,
+                          ? `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되었고` : '(품절 대안 포함)이 저장되었고'}, 직감 마킹 번호도 적중 통계에 자동 기록되었습니다.`
+                          : `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되어` : '과 품절 대안 후보가'} 결과 확인 저장함에 보관되었습니다.`,
                       );
+                    });
                   }}
                 >
                   <BookmarkPlus size={14} /> 구매 번호로 저장

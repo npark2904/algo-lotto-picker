@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Lock,
   Trash2,
   X,
 } from 'lucide-react';
@@ -12,7 +13,11 @@ import type { PensionDraw, SavedPensionTicketSet } from '../types/p720';
 import { useBackOverlay } from '../../utils/backNavigation';
 import { evaluateGeneratedTicket, formatKrwCompact } from '../utils/pensionRules';
 import { groupTicketsBySlot } from '../utils/purchasePlan';
-import { promoteBackupToPrimary, toggleTicketPurchased } from '../utils/savedTickets';
+import {
+  promoteBackupToPrimary,
+  setHasWinningTicket,
+  toggleTicketPurchased,
+} from '../utils/savedTickets';
 import { PensionTicketRow } from './PensionTicketRow';
 
 interface SavedTabProps {
@@ -91,6 +96,14 @@ export const SavedTab: React.FC<SavedTabProps> = ({
     }));
   };
 
+  const setAllExpanded = (val: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const set of savedTickets) {
+      next[set.id] = val;
+    }
+    setExpandedMap(next);
+  };
+
   return (
     <div className="stack-md">
       <div className="card">
@@ -102,6 +115,16 @@ export const SavedTab: React.FC<SavedTabProps> = ({
               체크하거나 대안 후보를 대표 번호로 변경할 수 있습니다.
             </p>
           </div>
+          {savedTickets.length > 1 && (
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(true)}>
+                모두 펼치기
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(false)}>
+                모두 접기
+              </button>
+            </div>
+          )}
         </div>
 
         {savedTickets.length === 0 ? (
@@ -182,6 +205,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
               );
               const totalSheets = totalCost / 1000;
               const expanded = isExpanded(set.id, setIdx);
+              const hasWinningTicket = setHasWinningTicket(set, actual);
 
               const statusClass = !actual
                 ? 'status-pending'
@@ -261,12 +285,25 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       <button
                         type="button"
                         className="btn btn-sm"
+                        disabled={hasWinningTicket}
+                        title={
+                          hasWinningTicket
+                            ? '당첨 내역이 있는 회차는 삭제할 수 없습니다.'
+                            : `${set.targetRound}회차 저장 세트 삭제`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (hasWinningTicket) return;
                           setConfirmDeleteSet(set);
                         }}
+                        aria-label={
+                          hasWinningTicket
+                            ? `${set.targetRound}회차 당첨 내역이 있어 삭제 불가`
+                            : `${set.targetRound}회차 저장 세트 삭제`
+                        }
                       >
-                        <Trash2 size={13} /> 삭제
+                        {hasWinningTicket ? <Lock size={13} /> : <Trash2 size={13} />}
+                        {hasWinningTicket ? '삭제 불가' : '삭제'}
                       </button>
                       <span className="muted" style={{ display: 'inline-flex', alignItems: 'center' }}>
                         {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
