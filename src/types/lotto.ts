@@ -207,6 +207,12 @@ export interface ArrangementConfig {
   poolSize: number;
   /** Retired PRO "keep auto arrangement" flag (Phase 7: the pool size always follows the table). Kept so old saved states parse; nothing reads it. */
   auto?: boolean;
+  /**
+   * Phase 9B "고배당" option, spread mode only: prefer combinations fewer buyers pick when the
+   * coverage objective ties. 1 = normal, 2 = strong. Missing or 0 = off. The win probability does
+   * not change.
+   */
+  crowdAvoid?: 1 | 2;
 }
 
 export interface PurchasePlan {

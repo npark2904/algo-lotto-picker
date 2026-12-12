@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { generateTickets, type SlipEvaluationInput } from '../algorithms/ticketGenerator';
+import { averageCrowdMultiplier } from '../analytics/crowdScore';
 import { estimateRoundHitProbability } from '../analytics/roundHitProbability';
 import type { ArrangementMetric } from '../components/ArrangementCard';
 import type {
@@ -52,7 +53,11 @@ export function useArrangementMetric(input: {
         arrangementSeed,
       });
       const maxHitProb = estimateRoundHitProbability(distinctGames(maxTickets), SAMPLES, 1);
-      setMetric({ hitProb, maxHitProb: Math.max(hitProb, maxHitProb) });
+      setMetric({
+        hitProb,
+        maxHitProb: Math.max(hitProb, maxHitProb),
+        crowdMultiplier: averageCrowdMultiplier(distinctGames(tickets)),
+      });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [tickets, evaluation, personalInput, filterConfig, purchasePlan, slipEvaluations, arrangementSeed]);

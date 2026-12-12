@@ -7,6 +7,8 @@ export interface ArrangementMetric {
   hitProb: number;
   /** Same plan with spread arrangement over all 45 numbers (0~1). */
   maxHitProb: number;
+  /** Estimated chance that other buyers pick these games, relative to an average combination (1 = average). */
+  crowdMultiplier?: number;
 }
 
 interface ArrangementCardProps {
@@ -25,6 +27,12 @@ export const ArrangementCard: React.FC<ArrangementCardProps> = ({ arrangement, m
     if (mode !== arrangement.mode) onChange({ ...arrangement, mode });
   };
   const isSpread = arrangement.mode === 'spread';
+  const crowdLevel = arrangement.crowdAvoid ?? 0;
+  const setCrowd = (level: 0 | 1 | 2) => {
+    if (level === crowdLevel) return;
+    const { crowdAvoid: _drop, ...rest } = arrangement;
+    onChange(level === 0 ? rest : { ...rest, crowdAvoid: level });
+  };
 
   return (
     <div className="card">
@@ -72,6 +80,35 @@ export const ArrangementCard: React.FC<ArrangementCardProps> = ({ arrangement, m
           후보 번호 <strong>{arrangement.poolSize >= 45 ? '45개(전체)' : `${arrangement.poolSize}개`}</strong>
           {' · '}게임 수에 맞춰, 회차 당첨 확률이 최고 수준이 되는 개수로 자동으로 정합니다.
         </p>
+      )}
+
+      {isSpread && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>다른 사람과 덜 겹치는 번호 고르기</div>
+          <div className="row-wrap" style={{ gap: 6 }} role="radiogroup" aria-label="다른 사람과 덜 겹치는 번호 고르기">
+            {([0, 1, 2] as const).map((level) => (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={crowdLevel === level}
+                className={`btn btn-sm ${crowdLevel === level ? 'btn-primary' : ''}`}
+                onClick={() => setCrowd(level)}
+              >
+                {level === 0 ? '끔' : level === 1 ? '보통' : '강하게'}
+              </button>
+            ))}
+          </div>
+          <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
+            당첨됐을 때 다른 사람과 나눠 가질 가능성을 줄이는 쪽으로 고릅니다. 당첨 확률은 같습니다.
+          </p>
+          {crowdLevel > 0 && metric?.crowdMultiplier !== undefined && (
+            <p className="muted" style={{ fontSize: 12, margin: '4px 0 0' }}>
+              이 번호들을 다른 구매자가 고를 가능성(추정): 평균 조합의 약{' '}
+              <strong>{metric.crowdMultiplier.toFixed(2)}배</strong>
+            </p>
+          )}
+        </div>
       )}
 
       <div className="arrangement-metric">

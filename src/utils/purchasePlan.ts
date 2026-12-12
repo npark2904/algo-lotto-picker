@@ -312,12 +312,19 @@ export function withAutoPoolSize(plan: PurchasePlan): PurchasePlan {
   if (!arrangement || arrangement.mode !== 'spread') return plan;
   const poolSize = recommendedPoolSize(countDistinctGames(plan));
   if (arrangement.poolSize === poolSize && arrangement.auto === undefined) return plan;
-  return { ...plan, arrangement: { mode: 'spread', poolSize } };
+  return {
+    ...plan,
+    arrangement: {
+      mode: 'spread',
+      poolSize,
+      ...(arrangement.crowdAvoid ? { crowdAvoid: arrangement.crowdAvoid } : {}),
+    },
+  };
 }
 
 function normalizeArrangement(raw: unknown, slips: SlipPlan[]): ArrangementConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const obj = raw as { mode?: unknown; poolSize?: unknown; auto?: unknown };
+  const obj = raw as { mode?: unknown; poolSize?: unknown; auto?: unknown; crowdAvoid?: unknown };
   if (obj.mode !== 'spread' && obj.mode !== 'concentrated') return undefined;
   const poolSize = clampInt(
     obj.poolSize,
@@ -329,6 +336,12 @@ function normalizeArrangement(raw: unknown, slips: SlipPlan[]): ArrangementConfi
     mode: obj.mode,
     poolSize,
     ...(typeof obj.auto === 'boolean' ? { auto: obj.auto } : {}),
+    // Phase 9B: anything but 1 or 2 means off, and off is not stored
+    ...(typeof obj.crowdAvoid === 'number' || typeof obj.crowdAvoid === 'string'
+      ? Number(obj.crowdAvoid) === 1 || Number(obj.crowdAvoid) === 2
+        ? { crowdAvoid: Number(obj.crowdAvoid) as 1 | 2 }
+        : {}
+      : {}),
   };
 }
 

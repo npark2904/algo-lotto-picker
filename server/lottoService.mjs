@@ -499,6 +499,12 @@ function normalizeArrangement(raw, slips) {
     mode: raw.mode,
     poolSize: clampInt(raw.poolSize, 15, 45, recommendedPoolSize(distinctGames)),
     ...(typeof raw.auto === 'boolean' ? { auto: raw.auto } : {}),
+    // Phase 9B: only 1 or 2 are stored (0 / anything else = off)
+    ...(typeof raw.crowdAvoid === 'number' || typeof raw.crowdAvoid === 'string'
+      ? Number(raw.crowdAvoid) === 1 || Number(raw.crowdAvoid) === 2
+        ? { crowdAvoid: Number(raw.crowdAvoid) }
+        : {}
+      : {}),
   };
 }
 

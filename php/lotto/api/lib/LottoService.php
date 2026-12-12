@@ -629,6 +629,13 @@ function lotto_normalize_arrangement($raw, $slips) {
     if (isset($raw['auto']) && is_bool($raw['auto'])) {
         $out['auto'] = $raw['auto'];
     }
+    // Phase 9B: only 1 or 2 are stored (0 / anything else = off)
+    if (isset($raw['crowdAvoid']) && is_numeric($raw['crowdAvoid'])) {
+        $crowd = (int) $raw['crowdAvoid'];
+        if ($crowd === 1 || $crowd === 2) {
+            $out['crowdAvoid'] = $crowd;
+        }
+    }
     return $out;
 }
 

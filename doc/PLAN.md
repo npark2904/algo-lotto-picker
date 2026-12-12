@@ -149,13 +149,13 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] 연금복권 화면 확인 — 2026-12-12 PC Chrome 자동 확인(TESTING 6절 1~7번, 사용자 위임). 휴대폰 실기기 시간 측정은 선택
 - 완료 기준: 시작 전에 명세에서 정한다.
 
-### Phase 9B — 로또 시간 감쇠와 고배당 옵션 ← 현재
+### Phase 9B — 로또 시간 감쇠와 고배당 옵션 (코드 완료, 화면 확인 대기)
 명세: [specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md](specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md) (사용자 지시 2026-12-12, Fable 검토 반영 완료). 두 옵션의 기본값은 끔.
 - [x] 명세 초안 작성, Fable 검토 반영
 - [x] 0. 기준 스냅샷 테스트 (`phase9bBaseline.test.ts`)
 - [x] A1 시간 감쇠 실험(효과 없음, `scripts/research/p9b_decay_report.md`) → A2 구현(기본 끔, 고급 설정 선택). 화면 확인은 TESTING 9절
 - [x] B1 군중도 연구 통과(`scripts/research/p9b_crowd_report.md`)
-- [ ] B2 사전 측정과 사용자 결정((가) 동점 깨기만 / (나) 풀 경계 교체) → B3 구현
+- [x] B2 사전 측정과 사용자 결정(사용자가 (가) 동점 깨기만 선택, 2026-12-12) → B3 구현(2026-12-12 코드·자동 검증 완료. 켜면 약 2.5배 느려져 명세 속도 기준 미충족, 명세 7절 참고). 화면 확인은 TESTING 9절
 - 완료 기준: 명세 5절.
 
 ### Phase 10 — 운영 배포와 운영 확인

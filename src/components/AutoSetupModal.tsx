@@ -96,7 +96,13 @@ export const AutoSetupModal: React.FC<AutoSetupModalProps> = (props) => {
           customPresets: p.customPresets,
           purchasePlan: {
             ...p.purchasePlan,
-            arrangement: { mode: 'spread', poolSize: arrangement.poolSize },
+            arrangement: {
+              mode: 'spread',
+              poolSize: arrangement.poolSize,
+              ...(p.purchasePlan.arrangement?.crowdAvoid
+                ? { crowdAvoid: p.purchasePlan.arrangement.crowdAvoid }
+                : {}),
+            },
           },
           candidates: p.candidates,
         },

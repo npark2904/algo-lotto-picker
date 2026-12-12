@@ -11,6 +11,7 @@
  *
  * Deterministic: the same inputs and the same rng sequence always give the same games.
  */
+import { crowdZ } from '../analytics/crowdScore';
 import type { CombinationFilterConfig } from '../types/lotto';
 import type { PersonalQuota } from './ticketGenerator';
 
@@ -152,13 +153,72 @@ export interface SpreadArrangeOptions {
    * [0, 0.008] so it never outweighs a coverage difference. Omitted: no bonus (previous behaviour).
    */
   numberBonus?: ArrayLike<number>;
+  /**
+   * Phase 9B crowd avoidance as a tie-break only (0 = off, 1 = normal, 2 = strong). It adds a small
+   * per-combination term that prefers combinations fewer buyers pick, never larger than the gap
+   * between two different coverage results:
+   * - 1: below half of the 0.002 step of `numberBonus`, so it only decides where the number bonus ties.
+   * - 2: up to 0.02 and the number bonus is ignored (the term stays below the 0.05 step of the
+   *   number-reuse penalty), so the crowd term decides every coverage tie.
+   */
+  crowdAvoid?: 0 | 1 | 2;
 }
 
 /** Largest allowed `numberBonus` value. */
 export const MAX_NUMBER_BONUS = 0.008;
 
-/** Builds `count` games with the spread objective. Returned games are sorted ascending. */
+/** Largest |crowd term| per level of `crowdAvoid` (index = level). */
+const CROWD_WEIGHT = [0, 0.0009, 0.02];
+
+function cloneState(state: SpreadState): SpreadState {
+  return { cov: state.cov.slice(), pairCnt: state.pairCnt.slice(), useCnt: state.useCnt.slice() };
+}
+
+/** The coverage objective (new 3-subsets − pair reuse − number reuse) of adding `games` to `base`. */
+function coverageScore(base: SpreadState, games: number[][]): number {
+  const { cov, pairCnt, useCnt } = cloneState(base);
+  let s = 0;
+  for (const T of games) {
+    for (let a = 0; a < 6; a += 1) {
+      const x = T[a];
+      s -= BETA * useCnt[x];
+      useCnt[x] += 1;
+      for (let b = a + 1; b < 6; b += 1) {
+        const y = T[b];
+        s -= ALPHA * pairCnt[x * 46 + y];
+        pairCnt[x * 46 + y] += 1;
+        for (let c = b + 1; c < 6; c += 1) {
+          const idx = x * 2116 + y * 46 + T[c];
+          if (!cov[idx]) s += 1;
+          cov[idx] += 1;
+        }
+      }
+    }
+  }
+  return s;
+}
+
+/**
+ * Builds `count` games with the spread objective. Returned games are sorted ascending.
+ *
+ * With `crowdAvoid` on, the plain arrangement (the result the option off gives, from the same rng
+ * stream) is built too and the crowd-aware one is used only if its coverage objective is not lower.
+ * Small plans can otherwise end a little below the plain result, because every earlier choice changes
+ * the start of the next game.
+ */
 export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
+  if (opts.crowdAvoid !== 1 && opts.crowdAvoid !== 2) return arrangeGamesCore(opts);
+  const base = cloneState(opts.state);
+  const plain = arrangeGamesCore({ ...opts, crowdAvoid: 0, state: cloneState(base) });
+  const crowdRng = createSeededRng(Math.floor(opts.rng() * 4294967296));
+  const crowd = arrangeGamesCore({ ...opts, rng: crowdRng, state: cloneState(base) });
+  const chosen =
+    coverageScore(base, crowd) >= coverageScore(base, plain) - 1e-9 ? crowd : plain;
+  for (const T of chosen) applyGameToState(opts.state, T, 1);
+  return chosen;
+}
+
+function arrangeGamesCore(opts: SpreadArrangeOptions): number[][] {
   const { state, filter, rng } = opts;
   const quota = opts.personalQuota ?? null;
   const restarts = opts.restarts ?? DEFAULT_RESTARTS;
@@ -170,7 +230,20 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
   const needed = 6 - fixed.length;
   const used = new Set(opts.usedKeys ?? []);
   const { cov, pairCnt, useCnt } = state;
-  const bonus = opts.numberBonus ?? ZERO_BONUS;
+  const crowdLevel = opts.crowdAvoid === 1 || opts.crowdAvoid === 2 ? opts.crowdAvoid : 0;
+  const crowdMax = CROWD_WEIGHT[crowdLevel];
+  const baseBonus = opts.numberBonus ?? ZERO_BONUS;
+  // Two phases per restart. Phase 1 is exactly the plain search (no crowd term, strategy bonus), so
+  // the coverage never ends below what the option off would find. Phase 2 then only moves between
+  // results of equal coverage: its crowd term is smaller than one step of every other objective
+  // term (strong level: the strategy bonus is dropped so the term may reach 0.02 < 0.05).
+  let crowdW = 0;
+  let bonus: ArrayLike<number> = baseBonus;
+  const crowdTerm = (T: number[]): number => (crowdW > 0 ? -crowdW * crowdZ(T) : 0);
+  const setPhase = (crowdOn: boolean) => {
+    crowdW = crowdOn ? crowdMax : 0;
+    bonus = crowdOn && crowdLevel === 2 ? ZERO_BONUS : baseBonus;
+  };
 
   // ascending order: the result depends only on which numbers are in the pool (and on numberBonus),
   // not on their score order
@@ -196,7 +269,7 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
         }
       }
     }
-    return s;
+    return s + crowdTerm(T);
   };
   /** objOf's terms that involve only these five (ascending) numbers. */
   const objOfFive = (F: number[]): number => {
@@ -254,62 +327,76 @@ export function spreadArrangeGames(opts: SpreadArrangeOptions): number[][] {
       }
       cur.sort((a, b) => a - b);
       let curV = violOf(cur) + (used.has(cur.join(',')) ? DUPLICATE_PENALTY : 0);
-      let curO = objOf(cur);
+      let curO = 0;
       const T2 = [0, 0, 0, 0, 0, 0];
       const R = [0, 0, 0, 0, 0];
-      for (let iter = 0; iter < MAX_ITER; iter += 1) {
-        let nT: number[] | null = null;
-        let nV = curV;
-        let nO = curO;
-        for (let pos = 0; pos < 6; pos += 1) {
-          if (fixedSet.has(cur[pos])) continue;
-          // the other five numbers (ascending) and their part of the objective
-          let k = 0;
-          for (let q = 0; q < 6; q += 1) if (q !== pos) R[k++] = cur[q];
-          const baseO = objOfFive(R);
-          for (const x of pool) {
-            if (cur.includes(x)) continue;
-            // objective of R ∪ {x}: values lie on a 0.002 grid (0.05 without a bonus), far above the
-            // rounding error, so with the 1e-12 margin every comparison below is decided exactly
-            // as a full recount would
-            let o = baseO - (BETA * useCnt[x] - bonus[x]);
-            for (let i = 0; i < 5; i += 1) {
-              const r = R[i];
-              o -= ALPHA * pairCnt[x < r ? x * 46 + r : r * 46 + x];
-            }
-            for (let i = 0; i < 5; i += 1) {
-              const a = R[i];
-              for (let j = i + 1; j < 5; j += 1) {
-                const b = R[j];
-                const idx = x < a ? x * 2116 + a * 46 + b : x < b ? a * 2116 + x * 46 + b : a * 2116 + b * 46 + x;
-                if (!cov[idx]) o += 1;
+      const climb = () => {
+        for (let iter = 0; iter < MAX_ITER; iter += 1) {
+          let nT: number[] | null = null;
+          let nV = curV;
+          let nO = curO;
+          for (let pos = 0; pos < 6; pos += 1) {
+            if (fixedSet.has(cur[pos])) continue;
+            // the other five numbers (ascending) and their part of the objective
+            let k = 0;
+            for (let q = 0; q < 6; q += 1) if (q !== pos) R[k++] = cur[q];
+            const baseO = objOfFive(R);
+            for (const x of pool) {
+              if (cur.includes(x)) continue;
+              // objective of R ∪ {x}: values lie on a 0.002 grid (0.05 without a bonus), far above the
+              // rounding error, so with the 1e-12 margin every comparison below is decided exactly
+              // as a full recount would
+              let o = baseO - (BETA * useCnt[x] - bonus[x]);
+              for (let i = 0; i < 5; i += 1) {
+                const r = R[i];
+                o -= ALPHA * pairCnt[x < r ? x * 46 + r : r * 46 + x];
               }
-            }
-            if (nV === 0 && !(o > nO + 1e-12)) continue; // nothing beats zero violations
-            // sorted copy of cur with cur[pos] replaced by x
-            let t = 0;
-            let placed = false;
-            for (let q = 0; q < 5; q += 1) {
-              if (!placed && x < R[q]) {
-                T2[t++] = x;
-                placed = true;
+              for (let i = 0; i < 5; i += 1) {
+                const a = R[i];
+                for (let j = i + 1; j < 5; j += 1) {
+                  const b = R[j];
+                  const idx = x < a ? x * 2116 + a * 46 + b : x < b ? a * 2116 + x * 46 + b : a * 2116 + b * 46 + x;
+                  if (!cov[idx]) o += 1;
+                }
               }
-              T2[t++] = R[q];
+              // nothing beats zero violations (the crowd term can add at most crowdW)
+              if (nV === 0 && !(o + crowdW > nO + 1e-12)) continue;
+              // sorted copy of cur with cur[pos] replaced by x
+              let t = 0;
+              let placed = false;
+              for (let q = 0; q < 5; q += 1) {
+                if (!placed && x < R[q]) {
+                  T2[t++] = x;
+                  placed = true;
+                }
+                T2[t++] = R[q];
+              }
+              if (!placed) T2[5] = x;
+              const oc = crowdW > 0 ? o + crowdTerm(T2) : o;
+              if (crowdW > 0 && nV === 0 && !(oc > nO + 1e-12)) continue;
+              const v = violOf(T2);
+              if (v > nV) continue;
+              if (!(v < nV || oc > nO + 1e-12)) continue;
+              if (used.has(T2.join(','))) continue;
+              nT = T2.slice();
+              nV = v;
+              nO = oc;
             }
-            if (!placed) T2[5] = x;
-            const v = violOf(T2);
-            if (v > nV) continue;
-            if (!(v < nV || o > nO + 1e-12)) continue;
-            if (used.has(T2.join(','))) continue;
-            nT = T2.slice();
-            nV = v;
-            nO = o;
           }
+          if (!nT) break;
+          cur.splice(0, 6, ...nT);
+          curV = nV;
+          curO = nO;
         }
-        if (!nT) break;
-        cur.splice(0, 6, ...nT);
-        curV = nV;
-        curO = nO;
+      };
+      setPhase(false);
+      curO = objOf(cur);
+      climb();
+      if (crowdMax > 0) {
+        setPhase(true);
+        curO = objOf(cur);
+        climb();
+        setPhase(false);
       }
       // ties keep the earlier restart (objective values lie on a 0.002 grid)
       if (curV < bestV || (curV === bestV && curO > bestO + 1e-12)) {

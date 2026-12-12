@@ -602,7 +602,8 @@ export function spreadRequestKey(req: SlipComboRequest): string | null {
     ? `${[...q.setA].sort((a, b) => a - b).join('.')}/${[...q.setB].sort((a, b) => a - b).join('.')}/${q.minA}-${q.maxA}/${q.minB}-${q.maxB}`
     : '-';
   const topKey = [...spreadTopTier(req.sortedPool)].sort((a, b) => a - b).join('.');
-  return `${pool.join('.')}|${topKey}|${quotaKey}`;
+  // crowdAvoid changes which combinations are tie-broken, so it belongs to the key (0 = off)
+  return `${pool.join('.')}|${topKey}|${quotaKey}|c${req.arrangement.crowdAvoid ?? 0}`;
 }
 
 /**
@@ -634,6 +635,7 @@ export function selectSlipCombinations(req: SlipComboRequest): TopComboResult[] 
     rng: createSeededRng(req.seed ?? 0),
     fallbackPool: req.sortedPool,
     numberBonus: spreadNumberBonus(req.sortedPool),
+    crowdAvoid: req.arrangement.crowdAvoid,
   });
   return games.map((numbers) => ({ numbers, scoreSum: comboScoreSum(numbers, req.scores) }));
 }

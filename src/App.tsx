@@ -940,7 +940,13 @@ export const App: React.FC = () => {
     // one save for weights and slips: two saves from the same render would overwrite each other
     let nextPlan = userState.purchasePlan;
     if (options?.resetSlipStrategies) nextPlan = resetSlipStrategies(nextPlan);
-    if (options?.arrangement) nextPlan = { ...nextPlan, arrangement: { ...options.arrangement } };
+    if (options?.arrangement) {
+      const keepCrowd = nextPlan.arrangement?.crowdAvoid;
+      nextPlan = {
+        ...nextPlan,
+        arrangement: { ...options.arrangement, ...(keepCrowd ? { crowdAvoid: keepCrowd } : {}) },
+      };
+    }
     const planPatch = nextPlan !== userState.purchasePlan ? { purchasePlan: nextPlan } : {};
     const trimmed = presetLabel?.trim();
     if (trimmed) {
