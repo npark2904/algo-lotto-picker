@@ -22,3 +22,6 @@ data/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Research raw data (public API response; not committed)
+scripts/research/data/
