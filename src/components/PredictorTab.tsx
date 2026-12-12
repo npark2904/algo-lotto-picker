@@ -782,7 +782,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 label="원클릭 자동 설정"
                 isPremium={isPremium}
                 onClick={() => setAutoSetupOpen(true)}
-                manualHint="아래 점수 전략·번호 배치 카드와 검증 카드"
                 title="후보 번호 개수를 맞추고, 준비된 전략 몇 가지 중 과거 구간에서 성적이 좋았던 것을 넣습니다"
               />
             </div>

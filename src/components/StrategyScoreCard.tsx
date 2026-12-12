@@ -116,7 +116,6 @@ export const StrategyScoreCard: React.FC<StrategyScoreCardProps> = ({
           isPremium={isPremium}
           disabled={ratioOptimizerDisabled}
           onClick={onOpenRatioOptimizer}
-          manualHint="이 카드의 알고리즘 비율과 아래 검증 카드의 비교 목록"
           title="알고리즘 비율을 여러 가지로 바꿔 과거 회차에 대 보고, 성적이 좋았던 비율을 골라 줍니다"
         />
       </div>
