@@ -152,9 +152,10 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 ### Phase 9B — 로또 시간 감쇠와 고배당 옵션 ← 현재
 명세: [specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md](specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md) (사용자 지시 2026-12-12, Fable 검토 반영 완료). 두 옵션의 기본값은 끔.
 - [x] 명세 초안 작성, Fable 검토 반영
-- [ ] 0. 기준 스냅샷 테스트
-- [ ] A1 시간 감쇠 실험 → A2 구현
-- [ ] B1 군중도 연구(확인 재현, 통과 기준은 명세 4절) → B2 사전 측정과 사용자 결정 → B3 구현
+- [x] 0. 기준 스냅샷 테스트 (`phase9bBaseline.test.ts`)
+- [x] A1 시간 감쇠 실험(효과 없음, `scripts/research/p9b_decay_report.md`) → A2 구현(기본 끔, 고급 설정 선택). 화면 확인은 TESTING 9절
+- [x] B1 군중도 연구 통과(`scripts/research/p9b_crowd_report.md`)
+- [ ] B2 사전 측정과 사용자 결정((가) 동점 깨기만 / (나) 풀 경계 교체) → B3 구현
 - 완료 기준: 명세 5절.
 
 ### Phase 10 — 운영 배포와 운영 확인
