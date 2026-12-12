@@ -161,7 +161,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 ### Phase 10 — 운영 배포와 운영 확인
 명세: 시작 전에 작성
 - [ ] PHP 정규화 실행 확인 (로컬 PHP 설치 또는 운영 서버에서. `crowdAvoid`, `decayHalfLife` 유지 포함)
-- [ ] `build:release` → 사용자 승인 → `deploy:ftp`
+- [x] `build:release` → 사용자 승인 → `deploy:ftp` (2026-12-12 배포·push 완료)
 - [ ] 운영에서 저장 후 새로고침 시 고정수·제외수·배치 설정 유지 확인 (TESTING.md 7절)
 - [ ] 다음 주간 동기화 워크플로 실행 결과 확인
 - 완료 기준: 운영 URL에서 TESTING.md 7절이 통과하고, 동기화 후 최신 회차가 반영된다.
