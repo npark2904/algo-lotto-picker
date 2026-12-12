@@ -1,16 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import type { LottoDraw, SavedTicketSet } from '../types/lotto';
 import { getBallColorTheme } from '../utils/ballColors';
 import { useBackOverlay } from '../utils/backNavigation';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { groupTicketsBySlip, SLIP_GROUP_KEYS } from '../utils/purchasePlan';
+import { isWinningTicket, type TicketSelection } from '../utils/savedTicketEdit';
 import { LottoBall } from './LottoBall';
 
 interface SavedTabProps {
   allDraws: LottoDraw[];
   savedTickets: SavedTicketSet[];
   onDeleteTicketSet: (id: string) => void;
+  /** 삭제 모드에서 고른 게임을 지운다(세트 id → 게임 번호 목록). 당첨 게임은 지우지 않는다. */
+  onDeleteTickets: (selection: TicketSelection) => void;
 }
 
 function summarizeRankLabels(
@@ -46,17 +49,85 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   allDraws,
   savedTickets,
   onDeleteTicketSet,
+  onDeleteTickets,
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedTicketSet | null>(null);
 
+  const [deleteMode, setDeleteMode] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteGames, setConfirmDeleteGames] = useState(false);
+
   useBackOverlay(Boolean(confirmDeleteSet), () => setConfirmDeleteSet(null));
+  useBackOverlay(confirmDeleteGames, () => setConfirmDeleteGames(false));
+
+  useEffect(() => {
+    if (savedTickets.length === 0 && deleteMode) {
+      setDeleteMode(false);
+      setPicked(new Set());
+    }
+  }, [savedTickets.length, deleteMode]);
 
   const drawByRound = useMemo(() => {
     const map = new Map<number, LottoDraw>();
     for (const d of allDraws) map.set(d.round, d);
     return map;
   }, [allDraws]);
+
+  // 삭제 모드에서 고른 게임(이미 사라졌거나 당첨된 게임은 뺀다)
+  const pickedSelection = useMemo(() => {
+    const sel: TicketSelection = {};
+    let count = 0;
+    let emptied = 0;
+    for (const set of savedTickets) {
+      const actualDraw = drawByRound.get(set.targetRound);
+      const idxs = set.tickets
+        .filter((t) => picked.has(`${set.id}:${t.index}`) && !isWinningTicket(t, actualDraw))
+        .map((t) => t.index);
+      if (idxs.length > 0) {
+        sel[set.id] = idxs;
+        count += idxs.length;
+        if (idxs.length === set.tickets.length) emptied += 1;
+      }
+    }
+    return { sel, count, emptied };
+  }, [picked, savedTickets, drawByRound]);
+
+  const toggleGame = (setId: string, index: number) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const key = `${setId}:${index}`;
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const setGames = (setId: string, indexes: number[], on: boolean) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const i of indexes) {
+        const key = `${setId}:${i}`;
+        if (on) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
+
+  const enterDeleteMode = () => {
+    setDeleteMode(true);
+    setPicked(new Set());
+    const next: Record<string, boolean> = {};
+    for (const set of savedTickets) next[set.id] = true;
+    setExpandedMap(next);
+  };
+
+  const exitDeleteMode = () => {
+    setDeleteMode(false);
+    setPicked(new Set());
+    setConfirmDeleteGames(false);
+  };
 
   const isExpanded = (id: string, idx: number) =>
     expandedMap[id] !== undefined ? expandedMap[id] : idx === 0;
@@ -87,17 +158,67 @@ export const SavedTab: React.FC<SavedTabProps> = ({
               자동 채점합니다. (제목을 누르면 상세 용지를 접거나 펼칠 수 있습니다)
             </p>
           </div>
-          {savedTickets.length > 1 && (
+          {savedTickets.length > 0 && (
             <div className="row-wrap" style={{ gap: 6 }}>
-              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(true)}>
-                모두 펼치기
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(false)}>
-                모두 접기
+              {savedTickets.length > 1 && !deleteMode && (
+                <>
+                  <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(true)}>
+                    모두 펼치기
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(false)}>
+                    모두 접기
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className={`btn btn-sm ${deleteMode ? 'btn-primary' : ''}`}
+                aria-pressed={deleteMode}
+                onClick={deleteMode ? exitDeleteMode : enterDeleteMode}
+              >
+                {deleteMode ? (
+                  <>
+                    <Check size={13} /> 삭제 모드 끝내기
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={13} /> 구매 안한 게임 삭제하기
+                  </>
+                )}
               </button>
             </div>
           )}
         </div>
+
+        {deleteMode && savedTickets.length > 0 && (
+          <div className="saved-delete-bar" role="region" aria-label="삭제 모드">
+            <div className="saved-delete-bar-text">
+              <strong>삭제 모드</strong>
+              <span className="muted">
+                삭제할 용지나 게임을 골라 주세요. 당첨된 게임은 고를 수 없습니다.
+              </span>
+            </div>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <span className="tag tag-blue">선택 {pickedSelection.count}게임</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={pickedSelection.count === 0}
+                onClick={() => setPicked(new Set())}
+              >
+                선택 해제
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={pickedSelection.count === 0}
+                onClick={() => setConfirmDeleteGames(true)}
+              >
+                <Trash2 size={13} /> 선택 삭제
+              </button>
+            </div>
+          </div>
+        )}
 
         {savedTickets.length === 0 ? (
           <div className="muted" style={{ padding: 24, textAlign: 'center' }}>
@@ -224,11 +345,39 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                               )
                             : [];
                           const slipSummary = actual ? summarizeRankLabels(slipMatchResults) : null;
+                          const slipHasWinner = slipMatchResults.some((r) => r.rank > 0);
+                          const slipDeletableIdx = slip.tickets
+                            .filter((_, i) => !(slipMatchResults[i] && slipMatchResults[i].rank > 0))
+                            .map((t) => t.index);
+                          const slipAllPicked =
+                            slipDeletableIdx.length > 0 &&
+                            slipDeletableIdx.every((i) => picked.has(`${set.id}:${i}`));
 
                           return (
                             <div key={slip.slipNo} className="result-slip-card">
                               <div className="result-slip-head">
                                 <div className="row-wrap" style={{ gap: 6 }}>
+                                  {deleteMode &&
+                                    (slipHasWinner ? (
+                                      <span
+                                        className="tag tag-emerald"
+                                        style={{ fontSize: 10 }}
+                                        title="당첨된 게임이 있는 용지는 통째로 삭제할 수 없습니다."
+                                      >
+                                        <Lock size={11} /> 당첨 포함
+                                      </span>
+                                    ) : (
+                                      <label className="saved-del-label">
+                                        <input
+                                          type="checkbox"
+                                          className="saved-del-check"
+                                          checked={slipAllPicked}
+                                          onChange={(e) => setGames(set.id, slipDeletableIdx, e.target.checked)}
+                                          aria-label={`${set.targetRound}회차 ${slip.slipNo}번째 용지 전체 선택`}
+                                        />
+                                        용지 전체
+                                      </label>
+                                    ))}
                                   <strong style={{ fontSize: 13, color: '#fde68a' }}>
                                     {slip.slipNo}번째 용지 ({slip.tickets.length}게임 ·{' '}
                                     {(slip.tickets.length * 1000).toLocaleString()}원)
@@ -272,8 +421,28 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                     key={t.index}
                                     className={`result-slip-row group-row-${gk} ${
                                       isShared ? 'condensed' : ''
-                                    } ${isWon ? 'won' : ''}`}
+                                    } ${isWon ? 'won' : ''} ${
+                                      deleteMode && picked.has(`${set.id}:${t.index}`) ? 'del-selected' : ''
+                                    }`}
                                   >
+                                    {deleteMode &&
+                                      (isWon ? (
+                                        <span
+                                          className="saved-del-lock"
+                                          title="당첨된 게임은 삭제할 수 없습니다."
+                                          aria-label="당첨된 게임은 삭제 불가"
+                                        >
+                                          <Lock size={15} />
+                                        </span>
+                                      ) : (
+                                        <input
+                                          type="checkbox"
+                                          className="saved-del-check"
+                                          checked={picked.has(`${set.id}:${t.index}`)}
+                                          onChange={() => toggleGame(set.id, t.index)}
+                                          aria-label={`${set.targetRound}회차 ${slip.slipNo}번째 용지 ${gk}게임 선택`}
+                                        />
+                                      ))}
                                     <div className="row-wrap" style={{ gap: 6, flexShrink: 0 }}>
                                       <span className={`row-letter-chip group-chip-${gk}`}>
                                         {gk}
@@ -351,6 +520,73 @@ export const SavedTab: React.FC<SavedTabProps> = ({
           </div>
         )}
       </div>
+
+      {confirmDeleteGames && pickedSelection.count > 0 && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="선택한 게임 삭제 확인"
+          onClick={() => setConfirmDeleteGames(false)}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(440px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <AlertTriangle size={17} color="#fb7185" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>선택한 게임 삭제 확인</h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setConfirmDeleteGames(false)}
+                aria-label="삭제 확인 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="strategy-modal-body" style={{ fontSize: 13 }}>
+              <div>
+                선택한 <strong>{pickedSelection.count}게임</strong>을 삭제하시겠습니까?
+              </div>
+              <ul className="saved-del-summary">
+                {savedTickets
+                  .filter((s) => pickedSelection.sel[s.id])
+                  .map((s) => (
+                    <li key={s.id}>
+                      {s.targetRound}회차 · {pickedSelection.sel[s.id].length}게임
+                      {pickedSelection.sel[s.id].length === s.tickets.length
+                        ? ' (게임이 모두 지워져 이 세트도 함께 삭제됩니다)'
+                        : ''}
+                    </li>
+                  ))}
+              </ul>
+              <div className="muted" style={{ fontSize: 12 }}>
+                삭제한 저장 번호 내역은 다시 복구할 수 없습니다.
+              </div>
+            </div>
+            <div className="strategy-modal-footer">
+              <button type="button" className="btn btn-sm" onClick={() => setConfirmDeleteGames(false)}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  onDeleteTickets(pickedSelection.sel);
+                  setPicked(new Set());
+                  setConfirmDeleteGames(false);
+                }}
+              >
+                <Trash2 size={13} /> 삭제 확인
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDeleteSet && (
         <div

@@ -85,6 +85,7 @@ import {
   countSavedSheets,
   countSheets,
   fitTicketsToSheetLimit,
+  removeTicketsFromSets,
   setHasWinningTicket,
   type SaveTicketsResult,
 } from './utils/savedTickets';
@@ -1163,6 +1164,15 @@ const App: React.FC = () => {
                       ),
                     })
                   }
+                  onDeleteTickets={(selection) => {
+                    const { sets, removedCombos } = removeTicketsFromSets(
+                      userState.savedTickets,
+                      selection,
+                      allDraws,
+                    );
+                    if (removedCombos === 0) return;
+                    persistUserState({ ...userState, savedTickets: sets });
+                  }}
                   onDeleteTicketSet={(id) => {
                     const target = userState.savedTickets.find((s) => s.id === id);
                     if (target) {

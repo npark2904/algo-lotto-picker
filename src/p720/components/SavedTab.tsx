@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -17,6 +17,7 @@ import {
   promoteBackupToPrimary,
   setHasWinningTicket,
   toggleTicketPurchased,
+  type TicketSelection,
 } from '../utils/savedTickets';
 import { PensionTicketRow } from './PensionTicketRow';
 
@@ -25,6 +26,8 @@ interface SavedTabProps {
   savedTickets: SavedPensionTicketSet[];
   onUpdateTicketSet: (updatedSet: SavedPensionTicketSet) => void;
   onDeleteTicketSet: (id: string) => void;
+  /** 삭제 모드에서 고른 조합을 지운다(세트 id → 조합 번호 목록). 당첨 조합은 지우지 않는다. */
+  onDeleteTickets: (selection: TicketSelection) => void;
 }
 
 export const SavedTab: React.FC<SavedTabProps> = ({
@@ -32,12 +35,25 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   savedTickets,
   onUpdateTicketSet,
   onDeleteTicketSet,
+  onDeleteTickets,
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [openBackupsMap, setOpenBackupsMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedPensionTicketSet | null>(null);
 
+  const [deleteMode, setDeleteMode] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteCombos, setConfirmDeleteCombos] = useState(false);
+
   useBackOverlay(Boolean(confirmDeleteSet), () => setConfirmDeleteSet(null));
+  useBackOverlay(confirmDeleteCombos, () => setConfirmDeleteCombos(false));
+
+  useEffect(() => {
+    if (savedTickets.length === 0 && deleteMode) {
+      setDeleteMode(false);
+      setPicked(new Set());
+    }
+  }, [savedTickets.length, deleteMode]);
 
   const drawByRound = useMemo(() => {
     const map = new Map<number, PensionDraw>();
@@ -86,6 +102,66 @@ export const SavedTab: React.FC<SavedTabProps> = ({
     };
   }, [savedTickets, drawByRound]);
 
+  // 삭제 모드에서 고른 조합(이미 사라졌거나 당첨된 조합은 뺀다)
+  const pickedSelection = useMemo(() => {
+    const sel: TicketSelection = {};
+    let count = 0;
+    let sheets = 0;
+    for (const set of savedTickets) {
+      const actualDraw = drawByRound.get(set.targetRound);
+      const chosen = set.tickets.filter(
+        (t) =>
+          picked.has(`${set.id}:${t.index}`) &&
+          !(actualDraw && evaluateGeneratedTicket(t, actualDraw).totalPrize > 0),
+      );
+      if (chosen.length > 0) {
+        sel[set.id] = chosen.map((t) => t.index);
+        count += chosen.length;
+        sheets += chosen.reduce(
+          (a, t) => a + (t.groups?.length || (t.mode === 'allGroupsSet' ? 5 : 1)),
+          0,
+        );
+      }
+    }
+    return { sel, count, sheets };
+  }, [picked, savedTickets, drawByRound]);
+
+  const toggleCombo = (setId: string, index: number) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const key = `${setId}:${index}`;
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const setCombos = (setId: string, indexes: number[], on: boolean) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const i of indexes) {
+        const key = `${setId}:${i}`;
+        if (on) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
+
+  const enterDeleteMode = () => {
+    setDeleteMode(true);
+    setPicked(new Set());
+    const next: Record<string, boolean> = {};
+    for (const set of savedTickets) next[set.id] = true;
+    setExpandedMap(next);
+  };
+
+  const exitDeleteMode = () => {
+    setDeleteMode(false);
+    setPicked(new Set());
+    setConfirmDeleteCombos(false);
+  };
+
   const isExpanded = (id: string, idx: number) =>
     expandedMap[id] !== undefined ? expandedMap[id] : idx === 0;
 
@@ -115,17 +191,69 @@ export const SavedTab: React.FC<SavedTabProps> = ({
               체크하거나 대안 후보를 대표 번호로 변경할 수 있습니다.
             </p>
           </div>
-          {savedTickets.length > 1 && (
+          {savedTickets.length > 0 && (
             <div className="row-wrap" style={{ gap: 6 }}>
-              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(true)}>
-                모두 펼치기
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(false)}>
-                모두 접기
+              {savedTickets.length > 1 && !deleteMode && (
+                <>
+                  <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(true)}>
+                    모두 펼치기
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setAllExpanded(false)}>
+                    모두 접기
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className={`btn btn-sm ${deleteMode ? 'btn-primary' : ''}`}
+                aria-pressed={deleteMode}
+                onClick={deleteMode ? exitDeleteMode : enterDeleteMode}
+              >
+                {deleteMode ? (
+                  <>
+                    <Check size={13} /> 삭제 모드 끝내기
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={13} /> 구매 안한 게임 삭제하기
+                  </>
+                )}
               </button>
             </div>
           )}
         </div>
+
+        {deleteMode && savedTickets.length > 0 && (
+          <div className="saved-delete-bar" role="region" aria-label="삭제 모드">
+            <div className="saved-delete-bar-text">
+              <strong>삭제 모드</strong>
+              <span className="muted">
+                삭제할 항목이나 조합을 골라 주세요. 당첨된 조합은 고를 수 없습니다.
+              </span>
+            </div>
+            <div className="row-wrap" style={{ gap: 6 }}>
+              <span className="tag tag-blue">
+                선택 {pickedSelection.count}조합 · {pickedSelection.sheets}장
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={pickedSelection.count === 0}
+                onClick={() => setPicked(new Set())}
+              >
+                선택 해제
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={pickedSelection.count === 0}
+                onClick={() => setConfirmDeleteCombos(true)}
+              >
+                <Trash2 size={13} /> 선택 삭제
+              </button>
+            </div>
+          </div>
+        )}
 
         {savedTickets.length === 0 ? (
           <div className="muted" style={{ padding: 24, textAlign: 'center' }}>
@@ -339,12 +467,48 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       )}
 
                       <div className="slips-grid">
-                        {slotGroups.map((sg) => (
+                        {slotGroups.map((sg) => {
+                          const sgHasWinner = Boolean(
+                            actual &&
+                              sg.tickets.some((x) => evaluateGeneratedTicket(x, actual).totalPrize > 0),
+                          );
+                          const sgDeletableIdx = sg.tickets
+                            .filter(
+                              (x) => !(actual && evaluateGeneratedTicket(x, actual).totalPrize > 0),
+                            )
+                            .map((x) => x.index);
+                          const sgAllPicked =
+                            sgDeletableIdx.length > 0 &&
+                            sgDeletableIdx.every((i) => picked.has(`${set.id}:${i}`));
+                          return (
                           <div key={sg.slotNo} className="result-slip-card">
                             <div className="result-slip-head">
+                              <div className="row-wrap" style={{ gap: 6 }}>
+                                {deleteMode &&
+                                  (sgHasWinner ? (
+                                    <span
+                                      className="tag tag-emerald"
+                                      style={{ fontSize: 10 }}
+                                      title="당첨된 조합이 있는 항목은 통째로 삭제할 수 없습니다."
+                                    >
+                                      <Lock size={11} /> 당첨 포함
+                                    </span>
+                                  ) : (
+                                    <label className="saved-del-label">
+                                      <input
+                                        type="checkbox"
+                                        className="saved-del-check"
+                                        checked={sgAllPicked}
+                                        onChange={(e) => setCombos(set.id, sgDeletableIdx, e.target.checked)}
+                                        aria-label={`${set.targetRound}회차 ${sg.slotNo}번 항목 전체 선택`}
+                                      />
+                                      항목 전체
+                                    </label>
+                                  ))}
                               <strong style={{ fontSize: 13, color: '#fde68a' }}>
                                 {sg.slotNo}번 항목 ({sg.totalSheets}매 · {sg.totalCost.toLocaleString()}원)
                               </strong>
+                              </div>
                               {sg.strategyLabel && (
                                 <span className="tag tag-blue" style={{ fontSize: 10 }}>
                                   {sg.strategyLabel}
@@ -363,22 +527,44 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                 return (
                                   <div
                                     key={t.index}
-                                    className={`p720-saved-ticket-card ${isPurchased ? 'is-purchased' : ''}`}
+                                    className={`p720-saved-ticket-card ${isPurchased ? 'is-purchased' : ''} ${
+                                      deleteMode && picked.has(`${set.id}:${t.index}`) ? 'del-selected' : ''
+                                    }`}
                                   >
                                     <div
                                       className="row-wrap"
                                       style={{ justifyContent: 'space-between', gap: 8 }}
                                     >
-                                      <PensionTicketRow
-                                        group={t.group}
-                                        digits={t.digits}
-                                        size="sm"
-                                        digitSources={t.digitSources}
-                                        maskedPositions={t.maskedPositions}
-                                        actualDigits={actual?.digits}
-                                        actualGroup={actual?.group}
-                                        highlightMode="suffix"
-                                      />
+                                      <div className="row-wrap" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                                        {deleteMode &&
+                                          (ev && ev.totalPrize > 0 ? (
+                                            <span
+                                              className="saved-del-lock"
+                                              title="당첨된 조합은 삭제할 수 없습니다."
+                                              aria-label="당첨된 조합은 삭제 불가"
+                                            >
+                                              <Lock size={15} />
+                                            </span>
+                                          ) : (
+                                            <input
+                                              type="checkbox"
+                                              className="saved-del-check"
+                                              checked={picked.has(`${set.id}:${t.index}`)}
+                                              onChange={() => toggleCombo(set.id, t.index)}
+                                              aria-label={`${set.targetRound}회차 ${sg.slotNo}번 항목 조합 선택`}
+                                            />
+                                          ))}
+                                        <PensionTicketRow
+                                          group={t.group}
+                                          digits={t.digits}
+                                          size="sm"
+                                          digitSources={t.digitSources}
+                                          maskedPositions={t.maskedPositions}
+                                          actualDigits={actual?.digits}
+                                          actualGroup={actual?.group}
+                                          highlightMode="suffix"
+                                        />
+                                      </div>
                                       <div className="row-wrap" style={{ gap: 6 }}>
                                         <button
                                           type="button"
@@ -480,7 +666,8 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                               })}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -491,6 +678,74 @@ export const SavedTab: React.FC<SavedTabProps> = ({
           </div>
         )}
       </div>
+
+      {confirmDeleteCombos && pickedSelection.count > 0 && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="선택한 조합 삭제 확인"
+          onClick={() => setConfirmDeleteCombos(false)}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(420px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <AlertTriangle size={17} color="#fb7185" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>선택한 조합 삭제 확인</h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setConfirmDeleteCombos(false)}
+                aria-label="닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="strategy-modal-body" style={{ fontSize: 13 }}>
+              <div>
+                선택한 <strong>{pickedSelection.count}조합</strong>({pickedSelection.sheets}장)을
+                삭제하시겠습니까?
+              </div>
+              <ul className="saved-del-summary">
+                {savedTickets
+                  .filter((s) => pickedSelection.sel[s.id])
+                  .map((s) => (
+                    <li key={s.id}>
+                      {s.targetRound}회차 · {pickedSelection.sel[s.id].length}조합
+                      {pickedSelection.sel[s.id].length === s.tickets.length
+                        ? ' (조합이 모두 지워져 이 세트도 함께 삭제됩니다)'
+                        : ''}
+                    </li>
+                  ))}
+              </ul>
+              <div className="muted" style={{ fontSize: 12 }}>
+                삭제한 저장 번호 내역은 다시 복구할 수 없습니다.
+              </div>
+            </div>
+            <div className="strategy-modal-footer">
+              <button type="button" className="btn btn-sm" onClick={() => setConfirmDeleteCombos(false)}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => {
+                  onDeleteTickets(pickedSelection.sel);
+                  setPicked(new Set());
+                  setConfirmDeleteCombos(false);
+                }}
+              >
+                삭제하기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDeleteSet && (
         <div

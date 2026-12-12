@@ -5632,3 +5632,67 @@ body:has(.pwa-install-banner) #root {
 .result-slip-head > .tag {
   flex-shrink: 0;
 }
+
+/* 저장함 삭제 모드: 용지·게임을 골라 한꺼번에 지운다(당첨 게임은 고를 수 없다) */
+.saved-delete-bar {
+  position: sticky;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  background: rgba(30, 17, 28, 0.97);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+.saved-delete-bar-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+  font-size: 12.5px;
+}
+.saved-del-check {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: #fb7185;
+  cursor: pointer;
+}
+.saved-del-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fecdd3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.saved-del-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #6ee7b7;
+}
+.saved-del-summary {
+  margin: 8px 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.result-slip-row.del-selected,
+.p720-saved-ticket-card.del-selected {
+  border-color: rgba(251, 113, 133, 0.8);
+  background: rgba(244, 63, 94, 0.1);
+}

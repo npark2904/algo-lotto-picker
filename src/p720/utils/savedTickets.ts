@@ -63,6 +63,60 @@ export function setHasWinningTicket(
   return ticketSet.tickets.some((t) => evaluateGeneratedTicket(t, draw).totalPrize > 0);
 }
 
+/** 저장함 삭제 모드에서 고른 조합. 세트 id → 그 세트에서 고른 조합 번호(ticket.index) 목록. */
+export type TicketSelection = Record<string, number[]>;
+
+export interface RemoveTicketsResult {
+  sets: SavedPensionTicketSet[];
+  removedCombos: number;
+  /** 당첨 조합이라 지우지 않은 개수 */
+  skippedWinning: number;
+}
+
+/**
+ * 고른 조합을 저장 세트에서 뺀다. 당첨금이 나온 조합은 고른 목록에 있어도 지우지 않는다.
+ * 조합이 하나도 안 남은 세트는 세트째 사라진다. 남은 조합의 index·slotIndex는 그대로 둔다
+ * (항목 번호가 바뀌지 않게).
+ */
+export function removeTicketsFromSets(
+  sets: SavedPensionTicketSet[],
+  selection: TicketSelection,
+  draws: PensionDraw[],
+): RemoveTicketsResult {
+  const drawByRound = new Map<number, PensionDraw>();
+  for (const d of draws) drawByRound.set(d.round, d);
+
+  let removedCombos = 0;
+  let skippedWinning = 0;
+  const next: SavedPensionTicketSet[] = [];
+
+  for (const set of sets) {
+    const picked = selection[set.id];
+    if (!picked || picked.length === 0) {
+      next.push(set);
+      continue;
+    }
+    const pickedSet = new Set(picked);
+    const draw = drawByRound.get(set.targetRound);
+    const kept: GeneratedPensionTicket[] = [];
+    for (const t of set.tickets) {
+      if (!pickedSet.has(t.index)) {
+        kept.push(t);
+        continue;
+      }
+      if (draw && evaluateGeneratedTicket(t, draw).totalPrize > 0) {
+        skippedWinning += 1;
+        kept.push(t);
+        continue;
+      }
+      removedCombos += 1;
+    }
+    if (kept.length > 0) next.push({ ...set, tickets: kept });
+  }
+
+  return { sets: next, removedCombos, skippedWinning };
+}
+
 const DEFAULT_STAT_SOURCES: [
   DigitSource,
   DigitSource,

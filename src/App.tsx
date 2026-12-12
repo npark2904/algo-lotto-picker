@@ -80,6 +80,7 @@ import {
   useBackOverlay,
 } from './utils/backNavigation';
 import { DEFAULT_COMBINATION_FILTER, evaluateMatchRank } from './utils/combinatorics';
+import { removeTicketsFromSets } from './utils/savedTicketEdit';
 import {
   DEFAULT_PERSONAL_INPUT,
   getPersonalNumberFrequencies,
@@ -1555,6 +1556,15 @@ export const App: React.FC = () => {
                 <SavedTab
                   allDraws={allDraws}
                   savedTickets={userState.savedTickets}
+                  onDeleteTickets={(selection) => {
+                    const { sets, removedGames } = removeTicketsFromSets(
+                      userState.savedTickets,
+                      selection,
+                      allDraws,
+                    );
+                    if (removedGames === 0) return;
+                    persistUserState({ ...userState, savedTickets: sets });
+                  }}
                   onDeleteTicketSet={(id) => {
                     const target = userState.savedTickets.find((s) => s.id === id);
                     if (target) {
