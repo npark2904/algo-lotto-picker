@@ -149,17 +149,17 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] 연금복권 화면 확인 — 2026-12-12 PC Chrome 자동 확인(TESTING 6절 1~7번, 사용자 위임). 휴대폰 실기기 시간 측정은 선택
 - 완료 기준: 시작 전에 명세에서 정한다.
 
-### Phase 9B — 로또 시간 감쇠와 고배당 옵션 (명세 작성 중)
-명세: [specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md](specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md). 사용자 지시(2026-12-12): 두 항목을 모두 진행하되, 구현 전에 Fable 검토를 받는다.
-- [ ] 명세 초안 작성
-- [ ] Fable 검토(서브에이전트) 반영
-- [ ] 시간 감쇠: 실험 → 구현
-- [ ] 고배당 옵션: 군중도 모델 연구(통과 기준은 명세 4절) → 구현
+### Phase 9B — 로또 시간 감쇠와 고배당 옵션 ← 현재
+명세: [specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md](specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md) (사용자 지시 2026-12-12, Fable 검토 반영 완료). 두 옵션의 기본값은 끔.
+- [x] 명세 초안 작성, Fable 검토 반영
+- [ ] 0. 기준 스냅샷 테스트
+- [ ] A1 시간 감쇠 실험 → A2 구현
+- [ ] B1 군중도 연구(확인 재현, 통과 기준은 명세 4절) → B2 사전 측정과 사용자 결정 → B3 구현
 - 완료 기준: 명세 5절.
 
 ### Phase 10 — 운영 배포와 운영 확인
 명세: 시작 전에 작성
-- [ ] PHP 정규화 실행 확인 (로컬 PHP 설치 또는 운영 서버에서)
+- [ ] PHP 정규화 실행 확인 (로컬 PHP 설치 또는 운영 서버에서. `crowdAvoid`, `decayHalfLife` 유지 포함)
 - [ ] `build:release` → 사용자 승인 → `deploy:ftp`
 - [ ] 운영에서 저장 후 새로고침 시 고정수·제외수·배치 설정 유지 확인 (TESTING.md 7절)
 - [ ] 다음 주간 동기화 워크플로 실행 결과 확인
