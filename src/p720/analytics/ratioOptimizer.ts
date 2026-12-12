@@ -282,7 +282,6 @@ export async function optimizeP720RatiosAsync(
       id: 'bt-slot-1',
       mode: opts.unitMode,
       count: Math.min(10, combosPerRound),
-      presetId: 'current',
     },
     ...(combosPerRound > 10
       ? [
@@ -290,7 +289,6 @@ export async function optimizeP720RatiosAsync(
             id: 'bt-slot-2',
             mode: opts.unitMode,
             count: combosPerRound - 10,
-            presetId: 'current',
           } as PurchaseSlotPlan,
         ]
       : []),

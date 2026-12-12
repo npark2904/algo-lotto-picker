@@ -130,15 +130,13 @@ describe('720PGC personalCondenser: randomized positional mask covering & unluck
       purchasePlan: {
         slots: [{ id: 's1', mode: 'allGroupsSet', count: 3 }],
       },
-      slotEvaluations: [
-        {
-          evaluation,
-          strategyLabel: '균형 복합',
-          usePersonalPicks: true,
-          weights: WEIGHTS,
-          enabledMap: ENABLED,
-        },
-      ],
+      strategy: {
+        evaluation,
+        strategyLabel: '균형 복합',
+        usePersonalPicks: true,
+        weights: WEIGHTS,
+        enabledMap: ENABLED,
+      },
     });
 
     expect(tickets).toHaveLength(3);
@@ -175,15 +173,13 @@ describe('720PGC personalCondenser: randomized positional mask covering & unluck
       seed: 777,
       drawsForSynergy: draws,
       purchasePlan: { slots: [{ id: 's1', mode: 'allGroupsSet', count: 1 }] },
-      slotEvaluations: [
-        {
-          evaluation,
-          strategyLabel: '강한 역전',
-          usePersonalPicks: true,
-          weights: WEIGHTS,
-          enabledMap: ENABLED,
-        },
-      ],
+      strategy: {
+        evaluation,
+        strategyLabel: '강한 역전',
+        usePersonalPicks: true,
+        weights: WEIGHTS,
+        enabledMap: ENABLED,
+      },
     });
     const rt = revTickets[0];
     expect(rt.maskedPositions).toHaveLength(1);
@@ -229,15 +225,13 @@ describe('720PGC personalCondenser: randomized positional mask covering & unluck
       samplingMode: 'weighted',
       seed: 555,
       drawsForSynergy: draws,
-      slotEvaluations: [
-        {
-          evaluation,
-          strategyLabel: '자리무관 테스트',
-          usePersonalPicks: true,
-          weights: WEIGHTS,
-          enabledMap: ENABLED,
-        },
-      ],
+      strategy: {
+        evaluation,
+        strategyLabel: '자리무관 테스트',
+        usePersonalPicks: true,
+        weights: WEIGHTS,
+        enabledMap: ENABLED,
+      },
     });
 
     const t = tickets[0];

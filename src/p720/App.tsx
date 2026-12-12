@@ -66,7 +66,6 @@ import {
   type EntropyPayload,
 } from './services/dataClient';
 import type {
-  CompositeEvaluation,
   CustomPreset,
   DrawsPayload,
   PensionAlgorithmParams,
@@ -499,72 +498,22 @@ const App: React.FC = () => {
   const generatedTickets = useMemo(() => {
     if (allDraws.length === 0) return [];
     const plan = normalizePurchasePlan(userState.purchasePlan);
-    const evalCache = new Map<string, CompositeEvaluation>();
     const currentPresetLabel =
       PREDICTOR_PRESETS.find((p) => p.id === userState.activePreset)?.label ||
       userState.customPresets.find((cp) => cp.id === userState.activePreset)?.label ||
       '사용자 맞춤 복합';
 
-    const slotEvaluations: SlotEvaluationInput[] = plan.slots.map((slot) => {
-      let w = effectiveRootStrategy.weights;
-      let e = effectiveRootStrategy.enabledMap;
-      let p = params;
-      let f = filterConfig;
-      let label = currentPresetLabel;
-
-      if (slot.presetId === 'slot-custom' && slot.customWeights && slot.customEnabled) {
-        const cleaned = hasPersonalMarkings
-          ? { weights: slot.customWeights, enabledMap: slot.customEnabled }
-          : stripPersonalCondenser(slot.customWeights, slot.customEnabled);
-        w = cleaned.weights;
-        e = cleaned.enabledMap;
-        p = slot.customParams ?? params;
-        f = slot.customFilterConfig ?? filterConfig;
-        label = '커스텀 전략';
-      } else if (slot.presetId && slot.presetId !== 'current') {
-        const found =
-          PREDICTOR_PRESETS.find((pr) => pr.id === slot.presetId) ||
-          userState.customPresets.find((cp) => cp.id === slot.presetId);
-        if (found) {
-          const cleaned = hasPersonalMarkings
-            ? { weights: found.weights, enabledMap: found.enabled }
-            : stripPersonalCondenser(found.weights, found.enabled);
-          w = cleaned.weights;
-          e = cleaned.enabledMap;
-          p = slot.customParams ?? params;
-          f = slot.customFilterConfig ?? filterConfig;
-          label = found.label;
-        }
-      }
-
-      const key = JSON.stringify({ w, e, p });
-      let cachedEval = evalCache.get(key);
-      if (!cachedEval) {
-        cachedEval = evaluateComposite(
-          {
-            allDraws,
-            filteredDraws: predictFilteredDraws,
-            includeBonus,
-            convergence,
-            personalInput: userState.personalInput,
-            personalLuck,
-            params: p,
-          },
-          w,
-          e,
-        );
-        evalCache.set(key, cachedEval);
-      }
-
-      return {
-        evaluation: cachedEval,
-        strategyLabel: label,
-        usePersonalPicks: Boolean(e.personalCondenser && (w.personalCondenser ?? 0) > 0),
-        filterConfig: f,
-        weights: w,
-        enabledMap: e,
-      };
-    });
+    const strategy: SlotEvaluationInput = {
+      evaluation,
+      strategyLabel: currentPresetLabel,
+      usePersonalPicks: Boolean(
+        effectiveRootStrategy.enabledMap.personalCondenser &&
+          (effectiveRootStrategy.weights.personalCondenser ?? 0) > 0,
+      ),
+      filterConfig,
+      weights: effectiveRootStrategy.weights,
+      enabledMap: effectiveRootStrategy.enabledMap,
+    };
 
     return generatePensionTickets(
       evaluation,
@@ -576,7 +525,7 @@ const App: React.FC = () => {
       drawsForSynergy: allDraws,
       includeBonus,
       purchasePlan: plan,
-      slotEvaluations,
+      strategy,
       personalLuck,
     });
     // regenCounter triggers fresh CSPRNG + NIST XOR draw when user clicks regenerate

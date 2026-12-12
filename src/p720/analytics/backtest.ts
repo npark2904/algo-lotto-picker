@@ -1,11 +1,10 @@
-import { evaluateComposite, PREDICTOR_PRESETS } from '../algorithms/registry';
+import { evaluateComposite } from '../algorithms/registry';
 import {
   generatePensionTickets,
   type SlotEvaluationInput,
 } from '../algorithms/ticketGenerator';
 import {
   DIGIT_POSITIONS,
-  type CompositeEvaluation,
   type CustomPreset,
   type ManualPensionPickRecord,
   type PensionAlgorithmParams,
@@ -56,7 +55,6 @@ function buildBacktestPlan(
         id: 'bt-slot-1',
         mode: unitMode,
         count: Math.min(10, count),
-        presetId: 'current',
       },
       ...(count > 10
         ? [
@@ -64,7 +62,6 @@ function buildBacktestPlan(
               id: 'bt-slot-2',
               mode: unitMode,
               count: count - 10,
-              presetId: 'current',
             } as PurchaseSlotPlan,
           ]
         : []),
@@ -101,54 +98,6 @@ export function createRoundSyntheticPersonalInput(
       },
     ],
     gamesB: [],
-  };
-}
-
-function resolveSlotStrategy(
-  slot: PurchaseSlotPlan,
-  opts: PensionBacktestOptions,
-): {
-  label: string;
-  weights: PredictorWeights;
-  enabled: PredictorEnabledMap;
-  params: PensionAlgorithmParams;
-  filterConfig: PensionFilterConfig;
-} {
-  const customPresets = opts.customPresets ?? [];
-  const slotParams = slot.customParams ?? opts.params;
-  const slotFilter = slot.customFilterConfig ?? opts.filter;
-
-  if (slot.presetId === 'slot-custom' && slot.customWeights && slot.customEnabled) {
-    return {
-      label: '커스텀 전략',
-      weights: slot.customWeights,
-      enabled: slot.customEnabled,
-      params: slotParams,
-      filterConfig: slotFilter,
-    };
-  }
-
-  const pid = slot.presetId || 'current';
-  if (pid !== 'current') {
-    const found =
-      PREDICTOR_PRESETS.find((p) => p.id === pid) || customPresets.find((cp) => cp.id === pid);
-    if (found) {
-      return {
-        label: found.label,
-        weights: found.weights,
-        enabled: found.enabled,
-        params: slotParams,
-        filterConfig: slotFilter,
-      };
-    }
-  }
-
-  return {
-    label: '백테스트',
-    weights: opts.weights,
-    enabled: opts.enabledMap,
-    params: slotParams,
-    filterConfig: slotFilter,
   };
 }
 
@@ -235,9 +184,8 @@ function stepBacktestRound(
     preset: opts.periodPreset ?? '1y',
   });
 
-  const slotConfigs = btPlan.slots.map((s) => resolveSlotStrategy(s, opts));
-  const anyPersonal = slotConfigs.some(
-    (cfg) => Boolean(cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0),
+  const anyPersonal = Boolean(
+    opts.enabledMap.personalCondenser && (opts.weights.personalCondenser ?? 0) > 0,
   );
 
   const normPersonal = normalizePersonalInput(opts.personalInput ?? DEFAULT_PERSONAL_INPUT);
@@ -255,7 +203,6 @@ function stepBacktestRound(
     pastManualPicks.length > 0 ? analyzePersonalLuck(pastManualPicks, history) : null;
 
   const convCache = new Map<string, ReturnType<typeof analyzeConvergence>>();
-  const evalCache = new Map<string, CompositeEvaluation>();
 
   const getConv = (tol: number, winOverride: number | null | undefined, needed: boolean) => {
     if (!needed) return analyzeConvergence([], opts.includeBonus, tol, null);
@@ -268,48 +215,35 @@ function stepBacktestRound(
     return c;
   };
 
-  const slotEvaluations: SlotEvaluationInput[] = slotConfigs.map((cfg) => {
-    const usePersonal = Boolean(
-      cfg.enabled.personalCondenser && (cfg.weights.personalCondenser ?? 0) > 0,
-    );
-    const needsConv = Boolean(
-      (cfg.enabled.meanReversion && (cfg.weights.meanReversion ?? 0) > 0) || usePersonal,
-    );
-    const evalKey = JSON.stringify({ w: cfg.weights, e: cfg.enabled, p: cfg.params });
-    let evaluation = evalCache.get(evalKey);
-    if (!evaluation) {
-      const conv = getConv(
-        cfg.params.tolerancePct,
-        cfg.params.convergenceWindowOverride,
+  const needsConv = Boolean(
+    (opts.enabledMap.meanReversion && (opts.weights.meanReversion ?? 0) > 0) || anyPersonal,
+  );
+  const baseEval = evaluateComposite(
+    {
+      allDraws: history,
+      filteredDraws: filteredHistory,
+      includeBonus: opts.includeBonus,
+      convergence: getConv(
+        opts.params.tolerancePct,
+        opts.params.convergenceWindowOverride,
         needsConv,
-      );
-      evaluation = evaluateComposite(
-        {
-          allDraws: history,
-          filteredDraws: filteredHistory,
-          includeBonus: opts.includeBonus,
-          convergence: conv,
-          personalInput: usePersonal ? roundPersonal : { ...DEFAULT_PERSONAL_INPUT, enabled: false },
-          personalLuck: usePersonal ? roundPersonalLuck : null,
-          params: cfg.params,
-        },
-        cfg.weights,
-        cfg.enabled,
-        { skipDisabled: true },
-      );
-      evalCache.set(evalKey, evaluation);
-    }
-    return {
-      evaluation,
-      strategyLabel: cfg.label,
-      usePersonalPicks: usePersonal,
-      filterConfig: cfg.filterConfig,
-      weights: cfg.weights,
-      enabledMap: cfg.enabled,
-    };
-  });
-
-  const baseEval = slotEvaluations[0].evaluation;
+      ),
+      personalInput: anyPersonal ? roundPersonal : { ...DEFAULT_PERSONAL_INPUT, enabled: false },
+      personalLuck: anyPersonal ? roundPersonalLuck : null,
+      params: opts.params,
+    },
+    opts.weights,
+    opts.enabledMap,
+    { skipDisabled: true },
+  );
+  const strategy: SlotEvaluationInput = {
+    evaluation: baseEval,
+    strategyLabel: '백테스트',
+    usePersonalPicks: anyPersonal,
+    filterConfig: opts.filter,
+    weights: opts.weights,
+    enabledMap: opts.enabledMap,
+  };
   const roundRng = createSeededRand(Math.imul(target.round, 1103515245) ^ 0x517cc1b7);
   const tickets = generatePensionTickets(baseEval, roundPersonal, opts.filter, {
     samplingMode: 'top',
@@ -317,7 +251,7 @@ function stepBacktestRound(
     drawsForSynergy: history,
     includeBonus: opts.includeBonus,
     purchasePlan: btPlan,
-    slotEvaluations,
+    strategy,
     personalLuck: anyPersonal ? roundPersonalLuck : null,
   });
 

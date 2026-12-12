@@ -51,7 +51,6 @@ import {
   type PurchaseUnitMode,
   type SixDigits,
 } from '../types/p720';
-import { useBackOverlay } from '../../utils/backNavigation';
 import {
   MAX_PERSONAL_GAMES,
   normalizePersonalInput,
@@ -69,11 +68,7 @@ import { computeStrategyRatios } from '../utils/strategyRatio';
 import { BacktestTab } from './BacktestTab';
 import { PensionTicketRow } from './PensionTicketRow';
 import { SlotNumberModal, type SlotNumberTab } from './SlotNumberModal';
-import {
-  StrategyAdvancedPanel,
-  StrategyEditorModal,
-  type StrategyDraftConfig,
-} from './StrategyEditorModal';
+import { StrategyAdvancedPanel } from './StrategyEditorModal';
 
 export type PredictStep = 1 | 2 | 3 | 4 | 5;
 
@@ -188,8 +183,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const [step1Notice, setStep1Notice] = useState<string | null>(null);
   const [step3Toast, setStep3Toast] = useState<string | null>(null);
   const [openBackups, setOpenBackups] = useState<Record<number, boolean>>({});
-  const [customModalSlotIdx, setCustomModalSlotIdx] = useState<number | null>(null);
-  const [modalDraft, setModalDraft] = useState<StrategyDraftConfig | null>(null);
   const [numberModalState, setNumberModalState] = useState<{
     slotIdx: number;
     tab: SlotNumberTab;
@@ -207,20 +200,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     effectiveTuningStrategy.weights,
     effectiveTuningStrategy.enabledMap,
   );
-  const activePresetObj =
-    PREDICTOR_PRESETS.find((p) => p.id === activePreset) ||
-    customPresets.find((cp) => cp.id === activePreset);
-  const resolvedDefaultSlotPresetId = !activePresetObj
-    ? 'slot-custom'
-    : isPresetDisabledWithoutPersonal(
-          activePresetObj.id,
-          activePresetObj.weights,
-          activePresetObj.enabled,
-          hasPersonalMarkings,
-        )
-      ? 'convergence'
-      : activePreset;
-
   const normPlan = normalizePurchasePlan(purchasePlan);
   const planSummary = summarizePurchasePlan(normPlan);
   const slotGroups = groupTicketsBySlot(tickets);
@@ -234,11 +213,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 3000);
   };
-
-  useBackOverlay(customModalSlotIdx !== null, () => {
-    setCustomModalSlotIdx(null);
-    setModalDraft(null);
-  });
 
   const handleDraftAuto = () => {
     setStep1Notice(null);
@@ -337,45 +311,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         slots: normPlan.slots.filter((_, i) => i !== idx),
       }),
     );
-  };
-
-  const applyOptimizedStrategies = (presetIds: string[]) => {
-    const nextSlots = normPlan.slots.map((slot, idx) => {
-      const nextPresetId = presetIds[idx] ?? slot.presetId;
-      return {
-        ...slot,
-        presetId: nextPresetId,
-        customWeights: undefined,
-        customEnabled: undefined,
-        customParams: undefined,
-        customFilterConfig: undefined,
-      };
-    });
-    onChangePurchasePlan(normalizePurchasePlan({ slots: nextSlots }));
-  };
-
-  const handleSelectSlotStrategy = (slotIdx: number, presetId: string) => {
-    if (presetId === 'slot-custom') {
-      const target = normPlan.slots[slotIdx];
-      if (!target) return;
-      setModalDraft({
-        weights: target.customWeights ? { ...target.customWeights } : { ...weights },
-        enabled: target.customEnabled ? { ...target.customEnabled } : { ...enabledMap },
-        params: target.customParams ? { ...target.customParams } : { ...params },
-        filterConfig: target.customFilterConfig
-          ? { ...target.customFilterConfig }
-          : { ...filterConfig },
-      });
-      setCustomModalSlotIdx(slotIdx);
-      return;
-    }
-    updateSlot(slotIdx, {
-      presetId,
-      customWeights: undefined,
-      customEnabled: undefined,
-      customParams: undefined,
-      customFilterConfig: undefined,
-    });
   };
 
   const handleSaveNewPreset = () => {
@@ -1306,21 +1241,16 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             periodPreset={predictPeriodPreset}
             weights={weights}
             enabledMap={enabledMap}
-            activePreset={activePreset}
             customPresets={customPresets}
             params={params}
             filterConfig={filterConfig}
             personalInput={personalInput}
             manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
-            resolvedDefaultSlotPresetId={resolvedDefaultSlotPresetId}
-            onSelectSlotStrategy={handleSelectSlotStrategy}
-            onOpenSlotCustomModal={(sIdx) => handleSelectSlotStrategy(sIdx, 'slot-custom')}
             onOpenSlotNumberModal={(sIdx, tab) => setNumberModalState({ slotIdx: sIdx, tab })}
             onToggleSlotAllowDuplicate={(sIdx, allow) =>
               updateSlot(sIdx, { allowSameNumbersWithOtherSets: allow })
             }
-            onApplyOptimizedStrategies={applyOptimizedStrategies}
             onApplyTunedWeights={onApplyTunedWeights}
           />
 
@@ -1354,21 +1284,16 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             periodPreset={predictPeriodPreset}
             weights={weights}
             enabledMap={enabledMap}
-            activePreset={activePreset}
             customPresets={customPresets}
             params={params}
             filterConfig={filterConfig}
             personalInput={personalInput}
             manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
-            resolvedDefaultSlotPresetId={resolvedDefaultSlotPresetId}
-            onSelectSlotStrategy={handleSelectSlotStrategy}
-            onOpenSlotCustomModal={(sIdx) => handleSelectSlotStrategy(sIdx, 'slot-custom')}
             onOpenSlotNumberModal={(sIdx, tab) => setNumberModalState({ slotIdx: sIdx, tab })}
             onToggleSlotAllowDuplicate={(sIdx, allow) =>
               updateSlot(sIdx, { allowSameNumbersWithOtherSets: allow })
             }
-            onApplyOptimizedStrategies={applyOptimizedStrategies}
             onApplyTunedWeights={onApplyTunedWeights}
           />
 
@@ -1678,34 +1603,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             )}
           </div>
         </div>
-      )}
-
-      {/* Per-Slot Custom Strategy Modal */}
-      {customModalSlotIdx !== null && normPlan.slots[customModalSlotIdx] && modalDraft && (
-        <StrategyEditorModal
-          title={`${customModalSlotIdx + 1}번 구매 항목 커스텀 전략 설정`}
-          subtitle="이 구매 항목에만 적용할 알고리즘 가중치와 고급 설정을 조정하세요."
-          draft={modalDraft}
-          convergedWindow={convergedWindow}
-          customPresets={customPresets}
-          onChangeDraft={setModalDraft}
-          onSaveAsPreset={(label, w, e) => onAddCustomPreset(label, w, e)}
-          onCancel={() => {
-            setCustomModalSlotIdx(null);
-            setModalDraft(null);
-          }}
-          onApply={() => {
-            updateSlot(customModalSlotIdx, {
-              presetId: 'slot-custom',
-              customWeights: { ...modalDraft.weights },
-              customEnabled: { ...modalDraft.enabled },
-              customParams: { ...modalDraft.params },
-              customFilterConfig: { ...modalDraft.filterConfig },
-            });
-            setCustomModalSlotIdx(null);
-            setModalDraft(null);
-          }}
-        />
       )}
 
       {numberModalState && normPlan.slots[numberModalState.slotIdx] && (

@@ -5,35 +5,12 @@ import {
   type RatioOptimizerProgress,
 } from '../analytics/ratioOptimizer';
 import {
-  optimizeLottoStrategiesAsync,
-  type LottoOptimizerOptions,
-  type LottoOptimizerOutput,
-  type OptimizerProgress,
-} from '../analytics/strategyOptimizer';
-import {
   optimizeP720RatiosAsync,
   type P720RatioOptimizerOptions,
   type P720RatioOptimizerOutput,
   type P720RatioOptimizerProgress,
 } from '../p720/analytics/ratioOptimizer';
-import {
-  optimizeP720StrategiesAsync,
-  type P720OptimizerOptions,
-  type P720OptimizerOutput,
-  type P720OptimizerProgress,
-} from '../p720/analytics/strategyOptimizer';
-
 type TaskResultMap = {
-  'lotto-strategy': {
-    options: LottoOptimizerOptions;
-    progress: OptimizerProgress;
-    output: LottoOptimizerOutput;
-  };
-  'p720-strategy': {
-    options: P720OptimizerOptions;
-    progress: P720OptimizerProgress;
-    output: P720OptimizerOutput;
-  };
   'lotto-ratio': {
     options: LottoRatioOptimizerOptions;
     progress: RatioOptimizerProgress;
@@ -123,26 +100,6 @@ function runInWorkerOrFallback<T extends TaskName>(
 
     worker.postMessage({ type: 'start', task, options });
   });
-}
-
-export function runLottoStrategiesInWorker(
-  options: LottoOptimizerOptions,
-  onProgress?: (p: OptimizerProgress) => void,
-  shouldAbort?: () => boolean,
-): Promise<LottoOptimizerOutput> {
-  return runInWorkerOrFallback('lotto-strategy', options, onProgress, shouldAbort, () =>
-    optimizeLottoStrategiesAsync(options, onProgress, shouldAbort),
-  );
-}
-
-export function runP720StrategiesInWorker(
-  options: P720OptimizerOptions,
-  onProgress?: (p: P720OptimizerProgress) => void,
-  shouldAbort?: () => boolean,
-): Promise<P720OptimizerOutput> {
-  return runInWorkerOrFallback('p720-strategy', options, onProgress, shouldAbort, () =>
-    optimizeP720StrategiesAsync(options, onProgress, shouldAbort),
-  );
 }
 
 export function runLottoRatiosInWorker(

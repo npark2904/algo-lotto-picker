@@ -140,7 +140,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 명세: [specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md](specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md) (연구 R0~R6 완료, 알고리즘·통계 부분은 Fable 중간 effort 검토 2회 반영 완료. 구현 I1~I5는 사용자 승인 대기). `src/p720/` 수정은 이 단계에서 사용자 승인 아래 한다.
 - [x] 연금복권 점수 전략이 무작위보다 나은지 실험 (로또 `scripts/research/`와 같은 방식, 인과 워크포워드) — 결과: 구별되지 않음. `scripts/research/p720_*_report.md`
 - [x] 끝자리 분산 등 배치 구조가 당첨 빈도에 주는 효과 측정 — 결과: 현재 생성기의 끝 1·2자리 덮기 부족분이 크다(n=10 끝 1자리 12~20%p). I2 필요
-- [ ] 구매 항목별 전략·자동 항목별 배분 제거. 그 뒤 두 앱 공유 파일을 삭제(`StrategyOptimizerModal`, 로또·연금 `strategyOptimizer`, Worker의 용지별 작업, p720 `StrategyDropdown`·`StrategyEditorModal` 등. 로또 쪽 `StrategyDropdown`은 Phase 7에서 삭제했고 `StrategyEditorModal`은 `StrategyAdvancedPanel`로 줄임)
+- [x] (I1, 2026-12-12 코드·검증 완료. 화면 확인은 TESTING 6절) 구매 항목별 전략·자동 항목별 배분 제거. 그 뒤 두 앱 공유 파일을 삭제(`StrategyOptimizerModal`, 로또·연금 `strategyOptimizer`, Worker의 용지별 작업, p720 `StrategyDropdown`·`StrategyEditorModal` 등. 로또 쪽 `StrategyDropdown`은 Phase 7에서 삭제했고 `StrategyEditorModal`은 `StrategyAdvancedPanel`로 줄임)
 - [ ] Phase 7 개선 중 연금복권에 맞는 것 적용 (쉬운 문구, 자동 비율 찾기 단독 기준선·단순한 비율 우선, 병렬 탐색, 근거 약한 기능 정리)
 - [ ] 연금복권 화면 확인
 - 완료 기준: 시작 전에 명세에서 정한다.

@@ -4,31 +4,17 @@ import {
   type RatioOptimizerProgress,
 } from '../analytics/ratioOptimizer';
 import {
-  optimizeLottoStrategiesAsync,
-  type LottoOptimizerOptions,
-  type OptimizerProgress,
-} from '../analytics/strategyOptimizer';
-import {
   optimizeP720RatiosAsync,
   type P720RatioOptimizerOptions,
   type P720RatioOptimizerProgress,
 } from '../p720/analytics/ratioOptimizer';
-import {
-  optimizeP720StrategiesAsync,
-  type P720OptimizerOptions,
-  type P720OptimizerProgress,
-} from '../p720/analytics/strategyOptimizer';
 
 export type OptimizerWorkerRequest =
-  | { type: 'start'; task: 'lotto-strategy'; options: LottoOptimizerOptions }
-  | { type: 'start'; task: 'p720-strategy'; options: P720OptimizerOptions }
   | { type: 'start'; task: 'lotto-ratio'; options: LottoRatioOptimizerOptions }
   | { type: 'start'; task: 'p720-ratio'; options: P720RatioOptimizerOptions }
   | { type: 'abort' };
 
 type WorkerProgress =
-  | OptimizerProgress
-  | P720OptimizerProgress
   | RatioOptimizerProgress
   | P720RatioOptimizerProgress;
 
@@ -66,12 +52,6 @@ self.onmessage = async (event: MessageEvent<OptimizerWorkerRequest>) => {
   try {
     let result: unknown;
     switch (msg.task) {
-      case 'lotto-strategy':
-        result = await optimizeLottoStrategiesAsync(msg.options, onProgress, shouldAbort);
-        break;
-      case 'p720-strategy':
-        result = await optimizeP720StrategiesAsync(msg.options, onProgress, shouldAbort);
-        break;
       case 'lotto-ratio':
         result = await optimizeLottoRatiosAsync(msg.options, onProgress, shouldAbort);
         break;

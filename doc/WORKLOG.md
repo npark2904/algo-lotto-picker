@@ -6,6 +6,22 @@
 
 ## 2026-12-12
 
+### Phase 9 I1 구매 항목별 전략 제거
+
+**한 일**
+- 연금복권 4단계의 항목별 전략 드롭다운, 항목별 커스텀 전략 모달, "AI 최적 조합 찾기"(`StrategyOptimizerModal`)를 제거했다. 모든 항목이 3단계 전략을 따른다.
+- 삭제: `StrategyOptimizerModal.tsx`, 로또·연금 `strategyOptimizer.ts`, p720 `StrategyDropdown.tsx`, 이 파일들의 테스트 3개(`strategyOptimizer` ×2, `optimizerPlanEquivalence`). Worker의 `lotto-strategy`·`p720-strategy` 작업과 클라이언트 래퍼도 지웠다. p720 `StrategyEditorModal.tsx`는 `StrategyAdvancedPanel`과 `StrategyDraftConfig`만 남겼다.
+- `ticketGenerator`의 `slotEvaluations`(항목별 배열)를 단일 `strategy` 옵션으로 바꿨다. 백테스트와 `App`은 항목별 해석(`resolveSlotStrategy`) 없이 한 전략으로 계산한다. 결과 숫자는 바뀌지 않는다(예전 'current' 항목과 같은 평가).
+- p720 `PurchaseSlotPlan`에서 `presetId`·`custom*` 필드를 지우고, `normalizePurchasePlan`이 불러올 때 이 필드를 버린다. 서버·PHP 정규화는 그대로다.
+- 테스트 추가: `src/p720/__tests__/slotStrategyRemoval.test.ts`(옛 저장 상태 필드 제거, 같은 번호 생성).
+
+**결과·발견**
+- 검증 4종 통과(테스트 16파일 132개, 연금복권 메인 청크 451.64kB → 402.41kB).
+- 로또의 `src/analytics/backtest.ts`와 `App.tsx`에 남은 항목별 전략 해석은 Phase 7 결정(엔진은 그대로)에 따라 건드리지 않았다.
+
+**다음 할 일**
+- I2(끝자리 덮기 생성기).
+
 ### Phase 9 구현 승인과 PRO 버튼 숨김
 
 **한 일**

@@ -50,7 +50,8 @@ export interface GeneratePensionTicketsOptions {
   drawsForSynergy?: PensionDraw[];
   includeBonus?: boolean;
   purchasePlan?: PurchasePlan;
-  slotEvaluations?: SlotEvaluationInput[];
+  /** Strategy details shared by every purchase item (evaluation overrides, label, personal-pick use). */
+  strategy?: SlotEvaluationInput;
   personalLuck?: PensionPersonalLuckStats | null;
 }
 
@@ -746,10 +747,10 @@ export function generatePensionTickets(
 
   for (let sIdx = 0; sIdx < plan.slots.length; sIdx += 1) {
     const slot = plan.slots[sIdx];
-    const slotEvalMeta = options.slotEvaluations?.[sIdx];
+    const slotEvalMeta = options.strategy;
     const activeEval = slotEvalMeta?.evaluation ?? baseEvaluation;
     const activeLabel = slotEvalMeta?.strategyLabel ?? '현재 전략';
-    const activeFilter = slotEvalMeta?.filterConfig ?? slot.customFilterConfig ?? filterConfig;
+    const activeFilter = slotEvalMeta?.filterConfig ?? filterConfig;
     const usePersonal =
       slotEvalMeta?.usePersonalPicks !== undefined
         ? slotEvalMeta.usePersonalPicks
@@ -757,8 +758,8 @@ export function generatePensionTickets(
 
     const pureStatScores = getPureStatSlotScores(
       activeEval,
-      slotEvalMeta?.weights ?? slot.customWeights,
-      slotEvalMeta?.enabledMap ?? slot.customEnabled,
+      slotEvalMeta?.weights,
+      slotEvalMeta?.enabledMap,
     );
 
     const fixedDigits: (number | null)[] = Array.from(

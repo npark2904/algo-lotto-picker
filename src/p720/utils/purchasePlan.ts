@@ -25,7 +25,6 @@ export function createPurchaseSlot(
     mode,
     count: clampInt(count, 1, MAX_COUNT_PER_SLOT, 1),
     allowSameNumbersWithOtherSets,
-    presetId: 'current',
   };
 }
 
@@ -36,7 +35,6 @@ export const DEFAULT_PURCHASE_PLAN: PurchasePlan = {
       mode: 'allGroupsSet',
       count: 1,
       allowSameNumbersWithOtherSets: false,
-      presetId: 'current',
     },
   ],
 };
@@ -114,23 +112,6 @@ export function normalizePurchasePlan(raw: unknown): PurchasePlan {
       mode,
       count,
       allowSameNumbersWithOtherSets: Boolean(s.allowSameNumbersWithOtherSets ?? false),
-      presetId: typeof s.presetId === 'string' && s.presetId.trim() ? s.presetId.trim() : 'current',
-      ...(s.customWeights && typeof s.customWeights === 'object'
-        ? { customWeights: { ...(s.customWeights as NonNullable<PurchaseSlotPlan['customWeights']>) } }
-        : {}),
-      ...(s.customEnabled && typeof s.customEnabled === 'object'
-        ? { customEnabled: { ...(s.customEnabled as NonNullable<PurchaseSlotPlan['customEnabled']>) } }
-        : {}),
-      ...(s.customParams && typeof s.customParams === 'object'
-        ? { customParams: { ...(s.customParams as NonNullable<PurchaseSlotPlan['customParams']>) } }
-        : {}),
-      ...(s.customFilterConfig && typeof s.customFilterConfig === 'object'
-        ? {
-            customFilterConfig: {
-              ...(s.customFilterConfig as NonNullable<PurchaseSlotPlan['customFilterConfig']>),
-            },
-          }
-        : {}),
       ...(fixedDigits ? { fixedDigits } : {}),
       ...(fixedGroup !== undefined ? { fixedGroup } : {}),
       ...(excludedByPos ? { excludedByPos } : {}),

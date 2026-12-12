@@ -196,11 +196,6 @@ export interface PurchaseSlotPlan {
   mode: PurchaseUnitMode;
   count: number; // 1..10 (sets or single tickets)
   allowSameNumbersWithOtherSets?: boolean;
-  presetId?: string;
-  customWeights?: PredictorWeights;
-  customEnabled?: PredictorEnabledMap;
-  customParams?: PensionAlgorithmParams;
-  customFilterConfig?: PensionFilterConfig;
   fixedDigits?: (number | null)[]; // length 6
   fixedGroup?: number | null; // 1..5
   excludedByPos?: number[][]; // length 6
