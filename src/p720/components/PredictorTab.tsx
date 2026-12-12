@@ -3,11 +3,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Ban,
+  BookmarkCheck,
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Check,
   Copy,
+  Edit3,
+  FolderOpen,
   Pin,
   Plus,
   RefreshCw,
@@ -27,6 +31,7 @@ import {
   stripPersonalCondenser,
   usesPersonalCondenser,
 } from '../algorithms/registry';
+import { useBackOverlay } from '../../utils/backNavigation';
 import type { EntropyPayload } from '../services/dataClient';
 import {
   DIGIT_POS_LABELS,
@@ -35,6 +40,7 @@ import {
   type CompositeEvaluation,
   type CustomPreset,
   type DigitPos,
+  type FavoritePensionPickSet,
   type GeneratedPensionTicket,
   type ManualPensionPickRecord,
   type MaskBiasMode,
@@ -54,6 +60,7 @@ import {
   type SixDigits,
 } from '../types/p720';
 import {
+  MAX_FAVORITE_PICK_SETS,
   MAX_PERSONAL_GAMES,
   normalizePersonalInput,
   pickSecureRandomPensionEntry,
@@ -183,6 +190,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const [newPresetName, setNewPresetName] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [step1Notice, setStep1Notice] = useState<string | null>(null);
+  const [step1Info, setStep1Info] = useState<string | null>(null);
+  const [favoriteModalOpen, setFavoriteModalOpen] = useState(false);
+  const [favoriteDraftName, setFavoriteDraftName] = useState('');
+  const [editingFavId, setEditingFavId] = useState<string | null>(null);
+  const [editingFavName, setEditingFavName] = useState('');
   const [step3Toast, setStep3Toast] = useState<string | null>(null);
   const [openBackups, setOpenBackups] = useState<Record<number, boolean>>({});
   const [numberModalState, setNumberModalState] = useState<{
@@ -190,7 +202,13 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
     tab: SlotNumberTab;
   } | null>(null);
 
+  useBackOverlay(favoriteModalOpen, () => {
+    setFavoriteModalOpen(false);
+    setEditingFavId(null);
+  });
+
   const normPersonal = normalizePersonalInput(personalInput);
+  const favoriteSets = normPersonal.favoriteSets ?? [];
   const hasPersonalMarkings = normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
   const effectiveTuningStrategy = !hasPersonalMarkings
     ? stripPersonalCondenser(weights, enabledMap)
@@ -209,6 +227,37 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const flashStep1Notice = (msg: string) => {
     setStep1Notice(msg);
     window.setTimeout(() => setStep1Notice(null), 2600);
+  };
+
+  const flashStep1Info = (msg: string) => {
+    setStep1Info(msg);
+    window.setTimeout(() => setStep1Info(null), 2600);
+  };
+
+  const cloneEntries = (list: PersonalPickEntry[]): PersonalPickEntry[] =>
+    list.map((g) => ({
+      ...g,
+      digits: [...g.digits] as SixDigits,
+      ...(g.autoPositions ? { autoPositions: [...g.autoPositions] } : {}),
+    }));
+
+  const handleSaveFavorite = (name: string): boolean => {
+    if (normPersonal.gamesA.length === 0 && normPersonal.gamesB.length === 0) return false;
+    if (favoriteSets.length >= MAX_FAVORITE_PICK_SETS) return false;
+    const resolvedName = name.trim() || `자주 구매 #${favoriteSets.length + 1}`;
+    const newSet: FavoritePensionPickSet = {
+      id: `fav-${Date.now()}`,
+      name: resolvedName,
+      gamesA: cloneEntries(normPersonal.gamesA),
+      gamesB: cloneEntries(normPersonal.gamesB),
+      createdAt: new Date().toISOString(),
+    };
+    onChangePersonalInput({
+      ...normPersonal,
+      favoriteSets: [newSet, ...favoriteSets],
+    });
+    flashStep1Info(`'${resolvedName}' 세트를 자주 구매 번호 리스트에 저장했습니다.`);
+    return true;
   };
 
   const flashToast = (msg: string) => {
@@ -451,6 +500,41 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </button>
             </div>
           </div>
+
+          <div className="row-wrap" style={{ gap: 6, marginBottom: 12 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-emerald"
+              disabled={
+                (normPersonal.gamesA.length === 0 && normPersonal.gamesB.length === 0) ||
+                favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+              }
+              title={
+                normPersonal.gamesA.length === 0 && normPersonal.gamesB.length === 0
+                  ? '1차 또는 2차 픽에 최소 1개를 먼저 추가해 주세요.'
+                  : favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+                    ? `최대 ${MAX_FAVORITE_PICK_SETS}세트까지만 저장할 수 있습니다.`
+                    : '현재 마킹한 번호를 자주 구매 번호 리스트에 저장합니다.'
+              }
+              onClick={() => handleSaveFavorite('')}
+            >
+              <BookmarkPlus size={13} /> 현재 번호 저장
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setFavoriteModalOpen(true)}
+            >
+              <FolderOpen size={13} /> 자주 구매 번호 불러오기 · 관리 ({favoriteSets.length}/
+              {MAX_FAVORITE_PICK_SETS})
+            </button>
+          </div>
+
+          {step1Info && (
+            <div className="banner-info" style={{ marginBottom: 10 }}>
+              <span>{step1Info}</span>
+            </div>
+          )}
 
           {step1Notice && (
             <div className="banner-warn" style={{ marginBottom: 10 }}>
@@ -1633,6 +1717,248 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             setNumberModalState(null);
           }}
         />
+      )}
+
+      {favoriteModalOpen && (
+        <div
+          className="strategy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="자주 구매하는 번호 리스트 관리"
+          onClick={() => {
+            setFavoriteModalOpen(false);
+            setEditingFavId(null);
+          }}
+        >
+          <div
+            className="strategy-modal-card"
+            style={{ width: 'min(580px, 100%)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="strategy-modal-header">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <BookmarkCheck size={17} color="#fbbf24" />
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>
+                  자주 구매하는 번호 리스트 ({favoriteSets.length}/{MAX_FAVORITE_PICK_SETS})
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setFavoriteModalOpen(false);
+                  setEditingFavId(null);
+                }}
+                aria-label="자주 구매 번호 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="strategy-modal-body stack-md" style={{ fontSize: 13 }}>
+              <div
+                className="stack-sm"
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#fde68a' }}>
+                  현재 마킹된 번호를 리스트에 저장 (1차 {normPersonal.gamesA.length}개 · 2차{' '}
+                  {normPersonal.gamesB.length}개)
+                </div>
+                <div className="row-wrap" style={{ gap: 6 }}>
+                  <input
+                    type="text"
+                    className="input-field"
+                    style={{ flex: 1, minWidth: 160, padding: '6px 9px', fontSize: 12.5 }}
+                    placeholder={`세트 이름 (비우면 '자주 구매 #${favoriteSets.length + 1}')`}
+                    maxLength={40}
+                    value={favoriteDraftName}
+                    onChange={(e) => setFavoriteDraftName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-emerald"
+                    disabled={
+                      (normPersonal.gamesA.length === 0 && normPersonal.gamesB.length === 0) ||
+                      favoriteSets.length >= MAX_FAVORITE_PICK_SETS
+                    }
+                    onClick={() => {
+                      if (handleSaveFavorite(favoriteDraftName)) setFavoriteDraftName('');
+                    }}
+                  >
+                    <BookmarkPlus size={13} /> 현재 번호 저장
+                  </button>
+                </div>
+                {favoriteSets.length >= MAX_FAVORITE_PICK_SETS && (
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    최대 {MAX_FAVORITE_PICK_SETS}세트까지 저장할 수 있습니다. 기존 세트를 삭제한 후
+                    새로 저장해 주세요.
+                  </div>
+                )}
+              </div>
+
+              {favoriteSets.length === 0 ? (
+                <div className="muted" style={{ padding: '18px 8px', textAlign: 'center', fontSize: 12.5 }}>
+                  아직 저장된 자주 구매 번호 세트가 없습니다.
+                  <br />
+                  1차 또는 2차 픽에 번호를 등록한 뒤 위에서 저장해 보세요.
+                </div>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 340, overflowY: 'auto' }}>
+                  {favoriteSets.map((fav) => {
+                    const isEditing = editingFavId === fav.id;
+                    return (
+                      <div
+                        key={fav.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: 'var(--bg-root)',
+                          border: '1px solid var(--border-subtle)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
+                          {isEditing ? (
+                            <div className="row-wrap" style={{ flex: 1, gap: 6 }}>
+                              <input
+                                type="text"
+                                className="input-field"
+                                style={{ flex: 1, padding: '4px 8px', fontSize: 12.5 }}
+                                maxLength={40}
+                                value={editingFavName}
+                                onChange={(e) => setEditingFavName(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => {
+                                  const nextName = editingFavName.trim() || fav.name;
+                                  onChangePersonalInput({
+                                    ...normPersonal,
+                                    favoriteSets: favoriteSets.map((item) =>
+                                      item.id === fav.id ? { ...item, name: nextName } : item,
+                                    ),
+                                  });
+                                  setEditingFavId(null);
+                                }}
+                              >
+                                <Check size={12} /> 저장
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setEditingFavId(null)}
+                              >
+                                취소
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="row-wrap" style={{ gap: 6 }}>
+                              <strong style={{ fontSize: 13 }}>{fav.name}</strong>
+                              <span className="tag tag-amber" style={{ fontSize: 10.5 }}>
+                                1차 {fav.gamesA.length}개
+                              </span>
+                              <span className="tag tag-blue" style={{ fontSize: 10.5 }}>
+                                2차 {fav.gamesB.length}개
+                              </span>
+                            </div>
+                          )}
+
+                          {!isEditing && (
+                            <div className="row-wrap" style={{ gap: 5 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => {
+                                  onChangePersonalInput({
+                                    ...normPersonal,
+                                    enabled: true,
+                                    gamesA: cloneEntries(fav.gamesA),
+                                    gamesB: cloneEntries(fav.gamesB),
+                                  });
+                                  setDraftGroup(null);
+                                  setDraftDigits([null, null, null, null, null, null]);
+                                  setDraftAutoPositions([]);
+                                  setFavoriteModalOpen(false);
+                                  flashStep1Info(`'${fav.name}' 자주 구매 번호를 불러왔습니다.`);
+                                }}
+                              >
+                                불러오기
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setEditingFavId(fav.id);
+                                  setEditingFavName(fav.name);
+                                }}
+                                aria-label={`${fav.name} 이름 수정`}
+                                title="이름 수정"
+                              >
+                                <Edit3 size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                onClick={() => {
+                                  onChangePersonalInput({
+                                    ...normPersonal,
+                                    favoriteSets: favoriteSets.filter((item) => item.id !== fav.id),
+                                  });
+                                  flashStep1Info(`'${fav.name}' 세트를 삭제했습니다.`);
+                                }}
+                                aria-label={`${fav.name} 삭제`}
+                                title="삭제"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="stack-sm" style={{ gap: 4, fontSize: 11.5 }}>
+                          {fav.gamesA.map((g, gIdx) => (
+                            <div key={`a-${g.id}-${gIdx}`} className="row-wrap" style={{ gap: 6 }}>
+                              <span className="muted" style={{ minWidth: 34 }}>
+                                1차-{gIdx + 1}
+                              </span>
+                              <PensionTicketRow
+                                group={g.group}
+                                groupLabelOverride={g.group === null ? '조무관' : undefined}
+                                digits={g.digits}
+                                size="sm"
+                              />
+                            </div>
+                          ))}
+                          {fav.gamesB.map((g, gIdx) => (
+                            <div key={`b-${g.id}-${gIdx}`} className="row-wrap" style={{ gap: 6 }}>
+                              <span className="muted" style={{ minWidth: 34 }}>
+                                2차-{gIdx + 1}
+                              </span>
+                              <PensionTicketRow
+                                group={g.group}
+                                groupLabelOverride={g.group === null ? '조무관' : undefined}
+                                digits={g.digits}
+                                size="sm"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

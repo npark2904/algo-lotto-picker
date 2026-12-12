@@ -306,11 +306,39 @@ function normalizeExcludedByPos(raw) {
   return out;
 }
 
+function normalizeFavoriteSets(raw) {
+  const out = [];
+  if (!Array.isArray(raw)) return out;
+  for (let i = 0; i < raw.length && out.length < 20; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const gamesA = normalizePickEntries(item.gamesA, 'fav-a');
+    const gamesB = normalizePickEntries(item.gamesB, 'fav-b');
+    if (gamesA.length === 0 && gamesB.length === 0) continue;
+    const name =
+      typeof item.name === 'string' && item.name.trim()
+        ? item.name.trim().slice(0, 40)
+        : `자주 구매 #${out.length + 1}`;
+    out.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id : `fav-${i + 1}`,
+      name,
+      gamesA,
+      gamesB,
+      createdAt:
+        typeof item.createdAt === 'string' && item.createdAt.trim()
+          ? item.createdAt
+          : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
 export function normalizeP720PersonalInput(raw) {
   const defaults = {
     enabled: true,
     gamesA: [],
     gamesB: [],
+    favoriteSets: [],
     excludedByPos: [[], [], [], [], [], []],
     excludedGroups: [],
     matchMode: 'positional',
@@ -333,6 +361,7 @@ export function normalizeP720PersonalInput(raw) {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
     gamesA: normalizePickEntries(raw.gamesA, 'p720-a'),
     gamesB: normalizePickEntries(raw.gamesB, 'p720-b'),
+    favoriteSets: normalizeFavoriteSets(raw.favoriteSets),
     excludedByPos: normalizeExcludedByPos(raw.excludedByPos),
     excludedGroups,
     matchMode: raw.matchMode === 'anyPosition' ? 'anyPosition' : 'positional',

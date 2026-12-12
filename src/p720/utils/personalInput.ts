@@ -1,6 +1,7 @@
 import {
   DIGIT_POSITIONS,
   type DigitPos,
+  type FavoritePensionPickSet,
   type MaskBiasMode,
   type PensionPersonalInput,
   type PersonalMatchMode,
@@ -11,6 +12,7 @@ import {
 import { createSecureHybridRng } from '../../utils/secureRng';
 
 export const MAX_PERSONAL_GAMES = 5;
+export const MAX_FAVORITE_PICK_SETS = 20;
 
 const VALID_FILL_TYPES = new Set<PersonalPickFillType>(['manual', 'semi', 'auto']);
 
@@ -111,10 +113,39 @@ function normalizePickEntries(raw: unknown, prefix: string): PersonalPickEntry[]
   return entries;
 }
 
+function normalizeFavoriteSets(raw: unknown): FavoritePensionPickSet[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FavoritePensionPickSet[] = [];
+  for (let i = 0; i < raw.length && out.length < MAX_FAVORITE_PICK_SETS; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const gamesA = normalizePickEntries(rec.gamesA, 'fav-a');
+    const gamesB = normalizePickEntries(rec.gamesB, 'fav-b');
+    if (gamesA.length === 0 && gamesB.length === 0) continue;
+    const name =
+      typeof rec.name === 'string' && rec.name.trim()
+        ? rec.name.trim().slice(0, 40)
+        : `자주 구매 #${out.length + 1}`;
+    out.push({
+      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id : `fav-${i + 1}`,
+      name,
+      gamesA,
+      gamesB,
+      createdAt:
+        typeof rec.createdAt === 'string' && rec.createdAt.trim()
+          ? rec.createdAt
+          : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
 export const DEFAULT_PERSONAL_INPUT: PensionPersonalInput = {
   enabled: true,
   gamesA: [],
   gamesB: [],
+  favoriteSets: [],
   excludedByPos: [[], [], [], [], [], []],
   excludedGroups: [],
   matchMode: 'positional',
@@ -134,6 +165,7 @@ export function normalizePersonalInput(
       excludedGroups: [],
       gamesA: [],
       gamesB: [],
+      favoriteSets: [],
     };
   }
 
@@ -150,6 +182,7 @@ export function normalizePersonalInput(
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
     gamesA: normalizePickEntries(raw.gamesA, 'p720-a'),
     gamesB: normalizePickEntries(raw.gamesB, 'p720-b'),
+    favoriteSets: normalizeFavoriteSets(raw.favoriteSets),
     excludedByPos: normalizeExcludedByPos(raw.excludedByPos),
     excludedGroups: normalizeExcludedGroups(raw.excludedGroups),
     matchMode,

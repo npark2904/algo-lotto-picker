@@ -142,10 +142,20 @@ export interface PersonalPickEntry {
   autoPositions?: DigitPos[];
 }
 
+/** 자주 구매하는 번호 세트 (불운 역전 1·2차 픽을 이름 붙여 저장). */
+export interface FavoritePensionPickSet {
+  id: string;
+  name: string;
+  gamesA: PersonalPickEntry[];
+  gamesB: PersonalPickEntry[];
+  createdAt: string;
+}
+
 export interface PensionPersonalInput {
   enabled: boolean;
   gamesA: PersonalPickEntry[]; // 1차 직감 픽 (최대 5게임)
   gamesB: PersonalPickEntry[]; // 2차 후보 픽 (최대 5게임)
+  favoriteSets?: FavoritePensionPickSet[]; // 자주 구매 번호 리스트 (최대 20세트)
   excludedByPos: number[][]; // length 6, each 0..9
   excludedGroups: number[]; // 1..5 (max 4)
   matchMode: PersonalMatchMode;

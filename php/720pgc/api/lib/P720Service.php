@@ -331,11 +331,49 @@ function p720_normalize_pick_entries($raw, $prefix) {
     return $entries;
 }
 
+function p720_normalize_favorite_sets($raw) {
+    $out = [];
+    if (!is_array($raw)) {
+        return $out;
+    }
+    $idx = 0;
+    foreach ($raw as $item) {
+        $idx++;
+        if (count($out) >= 20) {
+            break;
+        }
+        if (!is_array($item)) {
+            continue;
+        }
+        $favA = p720_normalize_pick_entries(isset($item['gamesA']) ? $item['gamesA'] : [], 'fav-a');
+        $favB = p720_normalize_pick_entries(isset($item['gamesB']) ? $item['gamesB'] : [], 'fav-b');
+        if (count($favA) === 0 && count($favB) === 0) {
+            continue;
+        }
+        $name = (isset($item['name']) && is_string($item['name']) && trim($item['name']) !== '')
+            ? mb_substr(trim($item['name']), 0, 40)
+            : ('자주 구매 #' . (count($out) + 1));
+        $out[] = [
+            'id' => (isset($item['id']) && is_string($item['id']) && trim($item['id']) !== '')
+                ? $item['id']
+                : ('fav-' . $idx),
+            'name' => $name,
+            'gamesA' => $favA,
+            'gamesB' => $favB,
+            'createdAt' => (isset($item['createdAt']) && is_string($item['createdAt']) && trim($item['createdAt']) !== '')
+                ? $item['createdAt']
+                : gmdate('c'),
+        ];
+    }
+    return $out;
+}
+
 function p720_normalize_personal_input($raw) {
     $defaults = [
         'enabled' => true,
         'gamesA' => [],
         'gamesB' => [],
+        'favoriteSets' => [],
         'excludedByPos' => [[], [], [], [], [], []],
         'excludedGroups' => [],
         'matchMode' => 'positional',
@@ -371,6 +409,7 @@ function p720_normalize_personal_input($raw) {
         'enabled' => array_key_exists('enabled', $raw) ? (bool) $raw['enabled'] : true,
         'gamesA' => p720_normalize_pick_entries(isset($raw['gamesA']) ? $raw['gamesA'] : [], 'p720-a'),
         'gamesB' => p720_normalize_pick_entries(isset($raw['gamesB']) ? $raw['gamesB'] : [], 'p720-b'),
+        'favoriteSets' => p720_normalize_favorite_sets(isset($raw['favoriteSets']) ? $raw['favoriteSets'] : []),
         'excludedByPos' => p720_normalize_excluded_by_pos(isset($raw['excludedByPos']) ? $raw['excludedByPos'] : []),
         'excludedGroups' => $exGroups,
         'matchMode' => $matchMode,
