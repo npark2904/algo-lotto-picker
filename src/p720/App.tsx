@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { AuthGatePanel } from '../components/AuthGatePanel';
-import { MobileStepNavigator } from '../components/MobileStepNavigator';
+import { LOTTO_PREDICT_STEPS, MobileStepNavigator } from '../components/MobileStepNavigator';
 import { NumericInput } from '../components/NumericInput';
 import { NoticeModal } from '../components/NoticeModal';
 import { PwaInstallGuideModal } from '../components/PwaInstallGuideModal';
@@ -319,7 +319,7 @@ const App: React.FC = () => {
   }, [authUser]);
 
   useEffect(() => {
-    if (authUser && topMenu === 'predict' && predictStep === 5) {
+    if (authUser && topMenu === 'predict' && predictStep === 4) {
       refreshPhysicalEntropy();
     }
   }, [authUser, topMenu, predictStep, regenCounter, refreshPhysicalEntropy]);
@@ -800,7 +800,11 @@ const App: React.FC = () => {
 
       <div className="workspace-body">
         {topMenu === 'predict' && (
-          <MobileStepNavigator step={predictStep} onChangeStep={setPredictStep} />
+          <MobileStepNavigator
+            step={predictStep}
+            steps={LOTTO_PREDICT_STEPS}
+            onChangeStep={(next) => setPredictStep(Math.min(4, next) as PredictStep)}
+          />
         )}
         <aside className="sidebar">
           <div className={`sidebar-card ${topMenu === 'predict' ? 'sidebar-card-predict-steps' : ''}`}>
@@ -844,13 +848,12 @@ const App: React.FC = () => {
 
             {topMenu === 'predict' && (
               <div className="sidebar-menu">
-                {([1, 2, 3, 4, 5] as PredictStep[]).map((st) => {
+                {([1, 2, 3, 4] as PredictStep[]).map((st) => {
                   const labels: Record<PredictStep, string> = {
                     1: '불운 역전 마킹 (선택)',
                     2: '구매 계획',
-                    3: '전략 · 알고리즘 튜닝',
-                    4: '전략 적용/검증',
-                    5: '최종 추천 번호',
+                    3: '전략 · 검증',
+                    4: '최종 추천 번호',
                   };
                   return (
                     <button

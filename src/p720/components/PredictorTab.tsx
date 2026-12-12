@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Copy,
+  Pin,
   Plus,
   RefreshCw,
   Shield,
@@ -70,7 +72,7 @@ import { PensionTicketRow } from './PensionTicketRow';
 import { SlotNumberModal, type SlotNumberTab } from './SlotNumberModal';
 import { StrategyAdvancedPanel } from './StrategyEditorModal';
 
-export type PredictStep = 1 | 2 | 3 | 4 | 5;
+export type PredictStep = 1 | 2 | 3 | 4;
 
 const PREDICT_PERIOD_OPTIONS: { id: Exclude<PeriodPreset, 'custom'>; label: string }[] = [
   { id: '3m', label: '최근 3개월' },
@@ -366,23 +368,15 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           className={`wizard-step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}
           onClick={() => onChangeStep(3)}
         >
-          3단계 · 전략 · 알고리즘 튜닝
+          3단계 · 전략 · 검증
         </button>
         <ChevronRight size={14} className="muted" />
         <button
           type="button"
-          className={`wizard-step-chip ${step === 4 ? 'active' : step > 4 ? 'done' : ''}`}
+          className={`wizard-step-chip ${step === 4 ? 'active' : ''}`}
           onClick={() => onChangeStep(4)}
         >
-          4단계 · 전략 적용/검증
-        </button>
-        <ChevronRight size={14} className="muted" />
-        <button
-          type="button"
-          className={`wizard-step-chip ${step === 5 ? 'active' : ''}`}
-          onClick={() => onChangeStep(5)}
-        >
-          5단계 · 최종 추천 번호
+          4단계 · 최종 추천 번호
         </button>
       </div>
 
@@ -819,7 +813,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 <Wallet size={20} color="#38bdf8" /> 2단계: 구매 계획
               </h2>
               <p className="step-hero-desc">
-                구매할 세트(5,000원)와 낱장(1,000원) 수량을 구성하세요.
+                구매할 세트(5,000원)와 낱장(1,000원) 수량을 구성하고, 묶음마다 고정·제외 숫자를 정하세요.
               </p>
             </div>
             <span className="tag tag-blue">
@@ -846,18 +840,18 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 className="btn btn-sm btn-primary"
                 disabled={normPlan.slots.length >= MAX_SLOTS}
                 onClick={() => addSlot('allGroupsSet')}
-                title="3단계에서 다른 전략을 적용할 새 모든조 세트 묶음을 추가합니다"
+                title="새 모든조 세트 묶음을 추가합니다. 묶음마다 고정·제외 숫자를 따로 정할 수 있습니다"
               >
-                <Plus size={14} /> 다른 전략 세트 추가
+                <Plus size={14} /> 세트 묶음 추가
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={normPlan.slots.length >= MAX_SLOTS}
                 onClick={() => addSlot('singleTicket')}
-                title="3단계에서 다른 전략을 적용할 새 낱장 묶음을 추가합니다"
+                title="새 낱장 묶음을 추가합니다. 묶음마다 고정·제외 숫자를 따로 정할 수 있습니다"
               >
-                <Plus size={14} /> 다른 전략 낱장 추가
+                <Plus size={14} /> 낱장 묶음 추가
               </button>
             </div>
           </div>
@@ -935,6 +929,56 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {(() => {
+                  const fixedCount =
+                    (slot.fixedDigits?.filter((x) => x !== null).length ?? 0) +
+                    (slot.fixedGroup !== undefined && slot.fixedGroup !== null ? 1 : 0);
+                  const exCount =
+                    (slot.excludedByPos?.reduce((a, arr) => a + arr.length, 0) ?? 0) +
+                    (slot.excludedGroups?.length ?? 0);
+                  return (
+                    <div className="row-wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${fixedCount > 0 ? 'btn-primary' : ''}`}
+                        onClick={() => setNumberModalState({ slotIdx: idx, tab: 'fixed' })}
+                      >
+                        <Pin size={11} /> 고정{fixedCount > 0 ? `(${fixedCount})` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${exCount > 0 ? 'btn-danger' : ''}`}
+                        onClick={() => setNumberModalState({ slotIdx: idx, tab: 'excluded' })}
+                      >
+                        <Ban size={11} /> 제외{exCount > 0 ? `(${exCount})` : ''}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                <div className="dup-switch-row dark">
+                  <span className="dup-switch-label">다른 세트와 같은 번호 허용</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(slot.allowSameNumbersWithOtherSets)}
+                    aria-label={`${idx + 1}번 항목 다른 세트와 같은 번호 허용`}
+                    className={`dup-switch-btn ${slot.allowSameNumbersWithOtherSets ? 'on' : 'off'}`}
+                    onClick={() =>
+                      updateSlot(idx, {
+                        allowSameNumbersWithOtherSets: !slot.allowSameNumbersWithOtherSets,
+                      })
+                    }
+                  >
+                    <span className="dup-switch-track">
+                      <span className="dup-switch-thumb" />
+                    </span>
+                    <span className="dup-switch-state">
+                      {slot.allowSameNumbersWithOtherSets ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -950,17 +994,17 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 3: Strategy & Algorithm Tuning + Unapplied Backtest */}
+      {/* STEP 3: Strategy + validation of the purchase plan */}
       {step === 3 && (
         <div className="step2-stack">
           <div className="card">
             <div className="card-header">
               <div>
                 <h2 className="step-hero-title">
-                  <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 알고리즘 튜닝
+                  <Sliders size={20} color="#38bdf8" /> 3단계: 전략 · 검증
                 </h2>
                 <p className="step-hero-desc">
-                  알고리즘이 참고할 데이터 기간과 비율을 조정하고, 아래 테스트로 검증한 뒤 프리셋으로 저장하세요.
+                  알고리즘이 참고할 데이터 기간과 비율을 조정하고, 아래에서 구매 계획으로 과거 회차에 샀다면 어땠을지 확인한 뒤 프리셋으로 저장하세요.
                 </p>
               </div>
             </div>
@@ -1234,7 +1278,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </div>
 
           <BacktestTab
-            mode="tuning"
             isPremium={isPremium}
             allDraws={allDraws}
             includeBonus={includeBonus}
@@ -1247,10 +1290,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             personalInput={personalInput}
             manualPickHistory={manualPickHistory}
             purchasePlan={purchasePlan}
-            onOpenSlotNumberModal={(sIdx, tab) => setNumberModalState({ slotIdx: sIdx, tab })}
-            onToggleSlotAllowDuplicate={(sIdx, allow) =>
-              updateSlot(sIdx, { allowSameNumbersWithOtherSets: allow })
-            }
             onApplyTunedWeights={onApplyTunedWeights}
           />
 
@@ -1273,60 +1312,17 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
         </div>
       )}
 
-      {/* STEP 4: Strategy Application & Validation */}
+      {/* STEP 4: Final Recommended Pension Tickets + Sold-out Backups */}
       {step === 4 && (
-        <div className="step2-stack">
-          <BacktestTab
-            mode="apply"
-            isPremium={isPremium}
-            allDraws={allDraws}
-            includeBonus={includeBonus}
-            periodPreset={predictPeriodPreset}
-            weights={weights}
-            enabledMap={enabledMap}
-            customPresets={customPresets}
-            params={params}
-            filterConfig={filterConfig}
-            personalInput={personalInput}
-            manualPickHistory={manualPickHistory}
-            purchasePlan={purchasePlan}
-            onOpenSlotNumberModal={(sIdx, tab) => setNumberModalState({ slotIdx: sIdx, tab })}
-            onToggleSlotAllowDuplicate={(sIdx, allow) =>
-              updateSlot(sIdx, { allowSameNumbersWithOtherSets: allow })
-            }
-            onApplyTunedWeights={onApplyTunedWeights}
-          />
-
-          <div className="wizard-footer" style={{ padding: '4px 2px' }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => onChangeStep(3)}
-            >
-              <ArrowLeft size={16} /> 이전 (3단계)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(5)}
-            >
-              다음 (5단계) <ArrowRight size={16} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 5: Final Recommended Pension Tickets + Sold-out Backups */}
-      {step === 5 && (
         <div className="stack-md">
           <div className="card">
             <div className="card-header">
               <div>
                 <h2 className="step-hero-title">
-                  <Sparkles size={20} color="#34d399" /> 5단계: {nextRound}회차 최종 추천 번호
+                  <Sparkles size={20} color="#34d399" /> 4단계: {nextRound}회차 최종 추천 번호
                 </h2>
                 <p className="step-hero-desc">
-                  4단계에서 지정한 묶음별 전략 기준으로 계산된 최종 추천 번호입니다.
+                  3단계 전략과 2단계 구매 계획 기준으로 계산된 최종 추천 번호입니다.
                 </p>
               </div>
               <div className="row-wrap" style={{ gap: 6 }}>
@@ -1438,8 +1434,8 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             </div>
 
             <div className="wizard-footer">
-              <button type="button" className="btn" onClick={() => onChangeStep(4)}>
-                <ArrowLeft size={16} /> 이전 (4단계)
+              <button type="button" className="btn" onClick={() => onChangeStep(3)}>
+                <ArrowLeft size={16} /> 이전 (3단계)
               </button>
               <div className="row-wrap">
                 <button type="button" className="btn" onClick={copyAllTickets}>

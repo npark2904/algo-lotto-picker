@@ -6,7 +6,10 @@ import {
 import {
   buildPositionalMasks,
   chooseGroupForTicket,
+  comboGenerationOrder,
   generateSingleSixDigits,
+  personalPoolSize,
+  SuffixUsage,
   getPureStatSlotScores,
 } from '../algorithms/ticketGenerator';
 import {
@@ -71,6 +74,10 @@ export interface P720RatioRawMetrics {
   bonus: number;
   totalCost: number;
   totalPrize: number;
+  /** Rounds in which at least one ticket matched the last 2 digits or more (Phase 9 I3). */
+  hitRounds?: number;
+  /** Σ p_t(1 − p_t) over the rounds, p_t = distinct last-2-digit pairs / 100 (null model). */
+  sumPq?: number;
 }
 
 export interface P720RatioScoredCandidate extends P720RatioRawMetrics {
@@ -92,6 +99,18 @@ export interface P720OptimizedRatioResult {
   avgBaseHits: number;
   tier: 1 | 2;
   score: number;
+  /** Rounds with a last-2-digit match or better, in the training range. */
+  hitRounds?: number;
+}
+
+/** One algorithm used alone (100%), measured on the same training range. */
+export interface P720RatioSingleBaseline {
+  id: PredictorId;
+  label: string;
+  weights: PredictorWeights;
+  enabledMap: PredictorEnabledMap;
+  hitRounds: number;
+  testedRounds: number;
 }
 
 export interface P720RatioOptimizerOptions {
@@ -109,6 +128,13 @@ export interface P720RatioOptimizerOptions {
   customPresets?: CustomPreset[];
   maxDurationMs?: number;
   skipTimeGuard?: boolean;
+  /**
+   * Phase 9 I3: rank by rounds with a last-2-digit match or better, and prefer simpler ratios
+   * among candidates within `simplicityBandWidth` of the leader.
+   */
+  preferSimpleRatios?: boolean;
+  /** Test hook: receives the raw metrics of every evaluated ratio vector. */
+  collectEvaluated?: P720RatioRawMetrics[];
 }
 
 export type P720RatioOptimizerOutput =
@@ -122,6 +148,7 @@ export type P720RatioOptimizerOutput =
       elapsedMs: number;
       abortedEarly?: boolean;
       topResults: P720OptimizedRatioResult[];
+      singleBaselines?: P720RatioSingleBaseline[];
     }
   | {
       status: 'timeout_predicted';
@@ -142,6 +169,53 @@ function yieldToMain(): Promise<void> {
   });
 }
 
+/**
+ * Hit-round margin within which a simpler ratio is preferred (Phase 9 I3): the standard
+ * deviation of the difference of two candidates' hit rounds, sqrt(2·Σp_t(1−p_t)), at least 1.
+ */
+export function p720SimplicityBandWidth(sumPq: number): number {
+  if (!(sumPq > 0)) return 1;
+  return Math.max(1, Math.round(Math.sqrt(2 * sumPq)));
+}
+
+/**
+ * Reorders a ranked list: candidates within the band of the leader's hit rounds come first,
+ * fewer active algorithms first, then more hit rounds, then their previous order.
+ */
+export function applyP720SimplicityBand<T extends { vec: number[]; hitRounds?: number; sumPq?: number }>(
+  ranked: T[],
+): T[] {
+  if (ranked.length === 0) return ranked;
+  const leader = ranked.reduce((a, c) => ((c.hitRounds ?? 0) > (a.hitRounds ?? 0) ? c : a), ranked[0]);
+  const leaderHits = leader.hitRounds ?? 0;
+  const d = p720SimplicityBandWidth(leader.sumPq ?? 0);
+  const activeOf = (c: T) => c.vec.filter((w) => w > 0).length;
+  const indexed = ranked.map((c, i) => ({ c, i }));
+  const band = indexed.filter(({ c }) => (c.hitRounds ?? 0) >= leaderHits - d);
+  const rest = indexed.filter(({ c }) => (c.hitRounds ?? 0) < leaderHits - d);
+  band.sort(
+    (a, b) =>
+      activeOf(a.c) - activeOf(b.c) || (b.c.hitRounds ?? 0) - (a.c.hitRounds ?? 0) || a.i - b.i,
+  );
+  return [...band, ...rest].map(({ c }) => c);
+}
+
+/** Hit rounds (last 2 digits or better) and Σp_t(1−p_t) of a finished backtest. */
+export function summarizeEnd2Hits(details: PensionBacktestResult['details']): {
+  hitRounds: number;
+  sumPq: number;
+} {
+  let hitRounds = 0;
+  let sumPq = 0;
+  for (const d of details) {
+    if (d.bestSuffixLen >= 2) hitRounds += 1;
+    const pairs = new Set(d.generatedTickets.map((t) => t.digits[4] * 10 + t.digits[5]));
+    const p = pairs.size / 100;
+    sumPq += p * (1 - p);
+  }
+  return { hitRounds, sumPq };
+}
+
 function l1Distance(a: number[], b: number[]): number {
   let s = 0;
   for (let i = 0; i < a.length; i += 1) {
@@ -153,6 +227,7 @@ function l1Distance(a: number[], b: number[]): number {
 export function rankP720RatioCandidates(
   candidates: P720RatioRawMetrics[],
   explicitAvgBaseHits?: number,
+  byHitRounds = false,
 ): { ranked: P720RatioScoredCandidate[]; avgBaseHits: number } {
   if (candidates.length === 0) {
     return { ranked: [], avgBaseHits: 0 };
@@ -199,6 +274,10 @@ export function rankP720RatioCandidates(
   });
 
   scored.sort((a, b) => {
+    if (byHitRounds) {
+      const hitDiff = (b.hitRounds ?? 0) - (a.hitRounds ?? 0);
+      if (hitDiff !== 0) return hitDiff;
+    }
     if (a.tier !== b.tier) return a.tier - b.tier;
     if (Math.abs(b.score - a.score) > 1e-9) return b.score - a.score;
     if (b.baseHits !== a.baseHits) return b.baseHits - a.baseHits;
@@ -236,17 +315,74 @@ interface PrecomputedP720RatioRound {
   predResults: Partial<Record<PredictorId, PredictorResult>>;
 }
 
-export async function optimizeP720RatiosAsync(
-  opts: P720RatioOptimizerOptions,
-  onProgress?: (p: P720RatioOptimizerProgress) => void,
-  shouldAbort?: () => boolean,
-): Promise<P720RatioOptimizerOutput> {
-  const eta = new PauseAwareEtaTracker();
-  const explicitMaxDurationMs =
-    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
-      ? opts.maxDurationMs
-      : undefined;
+/** The 5% neighbours of the best separated 10%-grid peaks (second stage of the zoom search). */
+export function buildP720ZoomQueue(
+  opts: Pick<P720RatioOptimizerOptions, 'preferSimpleRatios'>,
+  personalIdx: number,
+  coarseVecs: number[][],
+  coarseMetrics: P720RatioRawMetrics[],
+): number[][] {
+  const { ranked: coarseRankedRaw } = rankP720RatioCandidates(
+    coarseMetrics,
+    undefined,
+    Boolean(opts.preferSimpleRatios),
+  );
+  const coarseRanked = opts.preferSimpleRatios
+    ? applyP720SimplicityBand(coarseRankedRaw)
+    : coarseRankedRaw;
+  const peaks: number[][] = [];
+  const pickSeparatedPeaks = (pool: P720RatioScoredCandidate[], cap: number) => {
+    for (const cand of pool) {
+      if (peaks.length >= cap) break;
+      if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
+        peaks.push(cand.vec);
+      }
+    }
+  };
 
+  if (personalIdx >= 0) {
+    const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
+    const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
+    pickSeparatedPeaks(purePool, 6);
+    pickSeparatedPeaks(personalPool, 12);
+  } else {
+    pickSeparatedPeaks(coarseRanked, 12);
+  }
+
+  const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
+  const zoomQueue: number[][] = [];
+  for (const peak of peaks) {
+    const neighbors = generateZoomFivePctNeighbors(peak, 20);
+    for (const nb of neighbors) {
+      const key = nb.join(',');
+      if (!seenVecs.has(key)) {
+        seenVecs.add(key);
+        zoomQueue.push(nb);
+      }
+    }
+  }
+  return zoomQueue;
+}
+
+/** Everything the search phases share: the precomputed rounds and the vector evaluator. */
+export interface P720RatioEngine {
+  testedRounds: number;
+  activeIds: PredictorId[];
+  K: number;
+  personalIdx: number;
+  personalLockedOff: boolean;
+  combosPerRound: number;
+  totalTheoreticalCombos: number;
+  mode: 'exhaustive' | 'zoom_grid';
+  virtualSlots: PurchaseSlotPlan[];
+  precomputedRounds: PrecomputedP720RatioRound[];
+  fixedDigits: (number | null)[];
+  excludedByPos: number[][];
+  precomputeRound: (rIdx: number) => void;
+  evaluateRatioVector: (vec: number[]) => P720RatioRawMetrics;
+}
+
+export function createP720RatioEngine(opts: P720RatioOptimizerOptions): P720RatioEngine | null {
   const sorted = [...opts.allDraws].sort((a, b) => a.round - b.round);
   const minHistory = Math.min(80, Math.max(30, Math.floor(sorted.length * 0.25)));
   const maxTestable = Math.max(0, sorted.length - minHistory);
@@ -270,7 +406,7 @@ export async function optimizeP720RatiosAsync(
   const combosPerRound = Math.max(1, Math.min(15, Math.floor(opts.combosPerRound)));
 
   if (testedRounds <= 0 || K <= 0) {
-    return { status: 'aborted' };
+    return null;
   }
 
   const totalTheoreticalCombos = countFivePctSimplexCombos(K);
@@ -365,7 +501,21 @@ export async function optimizeP720RatiosAsync(
     };
   };
 
-  const evaluateRatioVector = (vec: number[]): P720RatioRawMetrics => {
+  const comboList: { sIdx: number; idx: number }[] = [];
+  for (let sIdx = 0, idx = 0; sIdx < virtualSlots.length; sIdx += 1) {
+    for (let c = 0; c < virtualSlots[sIdx].count; c += 1) {
+      comboList.push({ sIdx, idx });
+      idx += 1;
+    }
+  }
+  const allowedAtPos = (pos: number): number => {
+    const left = 10 - (excludedByPos[pos]?.length ?? 0);
+    return left > 0 ? left : 10;
+  };
+  const allowedEnd = allowedAtPos(5);
+  const allowedEnd4 = allowedAtPos(4);
+
+  const evaluateRatioVectorRaw = (vec: number[]): P720RatioRawMetrics => {
     const { weights, enabledMap } = buildWeightsAndEnabled(activeIds, vec);
     const usePersonal = personalIdx >= 0 && vec[personalIdx] > 0;
     let rank1 = 0;
@@ -378,6 +528,8 @@ export async function optimizeP720RatiosAsync(
     let bonus = 0;
     let totalCost = 0;
     let totalPrize = 0;
+    let hitRounds = 0;
+    let sumPq = 0;
 
     for (let rIdx = 0; rIdx < testedRounds; rIdx += 1) {
       const pr = precomputedRounds[rIdx];
@@ -393,13 +545,25 @@ export async function optimizeP720RatiosAsync(
       const roundRng = createSeededRand(Math.imul(pr.target.round, 1103515245) ^ 0x517cc1b7);
 
       const usedDigitKeys = new Set<string>();
-      const usedSuffix1Counts = new Int32Array(10);
-      const usedSuffix2Keys = new Set<string>();
-      let globalComboIdx = 0;
+      const suffixUsage = new SuffixUsage();
+      const end2Pairs = new Set<number>();
+      let bestSuffix = 0;
 
-      for (let sIdx = 0; sIdx < virtualSlots.length; sIdx += 1) {
+      // same generation order as generatePensionTickets: tightest tickets first
+      const masksActive = Boolean(usePersonal && pr.roundPersonal.enabled && pr.freq.hasAnyPicks);
+      const orderItems = comboList.map(({ idx }) => ({
+        a5: allowedEnd,
+        a4: allowedEnd4,
+        mask: masksActive ? (pr.globalMasks[idx] ?? []) : [],
+      }));
+      const order = comboGenerationOrder(orderItems, (pos) =>
+        personalPoolSize(pr.freq, pr.roundPersonal, pos),
+      );
+
+      for (const ci of order) {
+        const { sIdx, idx: globalComboIdx } = comboList[ci];
         const slot = virtualSlots[sIdx];
-        for (let c = 0; c < slot.count; c += 1) {
+        {
           const rawMask = pr.globalMasks[globalComboIdx] ?? [];
           const { digits, sources, score } = generateSingleSixDigits({
             mask: rawMask,
@@ -413,8 +577,7 @@ export async function optimizeP720RatiosAsync(
             adjacentMatrix: pr.adjacentMatrix,
             filter: opts.filter,
             usedDigitKeys,
-            usedSuffix1Counts,
-            usedSuffix2Keys,
+            suffixUsage,
             totalCombos: combosPerRound,
             samplingMode: 'top',
             rng: roundRng,
@@ -422,8 +585,7 @@ export async function optimizeP720RatiosAsync(
           });
 
           usedDigitKeys.add(digits.join(''));
-          usedSuffix1Counts[digits[5]] += 1;
-          usedSuffix2Keys.add(`${digits[4]}${digits[5]}`);
+          suffixUsage.record(digits);
 
           const { group, groups, groupSource } = chooseGroupForTicket(
             slot,
@@ -458,6 +620,8 @@ export async function optimizeP720RatiosAsync(
             backups: [],
           };
           const ev = evaluateGeneratedTicket(dummyTicket, pr.target);
+          end2Pairs.add(digits[4] * 10 + digits[5]);
+          if (ev.suffixMatchLen > bestSuffix) bestSuffix = ev.suffixMatchLen;
           totalCost += ev.totalCost;
           totalPrize += ev.totalPrize;
           rank1 += ev.rankCounts[1];
@@ -469,9 +633,11 @@ export async function optimizeP720RatiosAsync(
           rank7 += ev.rankCounts[7];
           bonus += ev.rankCounts.bonus;
 
-          globalComboIdx += 1;
         }
       }
+      if (bestSuffix >= 2) hitRounds += 1;
+      const pRound = end2Pairs.size / 100;
+      sumPq += pRound * (1 - pRound);
     }
 
     return {
@@ -486,8 +652,62 @@ export async function optimizeP720RatiosAsync(
       bonus,
       totalCost,
       totalPrize,
+      hitRounds,
+      sumPq,
     };
   };
+
+  const evaluateRatioVector = (vec: number[]): P720RatioRawMetrics => {
+    const m = evaluateRatioVectorRaw(vec);
+    opts.collectEvaluated?.push(m);
+    return m;
+  };
+
+  return {
+    testedRounds,
+    activeIds,
+    K,
+    personalIdx,
+    personalLockedOff,
+    combosPerRound,
+    totalTheoreticalCombos,
+    mode,
+    virtualSlots,
+    precomputedRounds,
+    fixedDigits,
+    excludedByPos,
+    precomputeRound,
+    evaluateRatioVector,
+  };
+}
+
+export async function optimizeP720RatiosAsync(
+  opts: P720RatioOptimizerOptions,
+  onProgress?: (p: P720RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+): Promise<P720RatioOptimizerOutput> {
+  const eta = new PauseAwareEtaTracker();
+  const explicitMaxDurationMs =
+    opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs)
+      ? opts.maxDurationMs
+      : undefined;
+
+  const engine = createP720RatioEngine(opts);
+  if (!engine) return { status: 'aborted' };
+  const {
+    testedRounds,
+    activeIds,
+    K,
+    personalIdx,
+    combosPerRound,
+    totalTheoreticalCombos,
+    mode,
+    precomputedRounds,
+    fixedDigits,
+    excludedByPos,
+    precomputeRound,
+    evaluateRatioVector,
+  } = engine;
 
   // Phase 1: Micro-benchmark only when an explicit maxDurationMs limit is enforced
   eta.startPhase();
@@ -518,8 +738,7 @@ export async function optimizeP720RatiosAsync(
     const pss0 = getPureStatSlotScores(eval0, w0, e0);
     const tmpRng = createSeededRand(12345);
     const tmpUsed = new Set<string>();
-    const tmpS1 = new Int32Array(10);
-    const tmpS2 = new Set<string>();
+    const tmpUsage = new SuffixUsage();
     for (let c = 0; c < combosPerRound; c += 1) {
       generateSingleSixDigits({
         mask: [],
@@ -533,8 +752,7 @@ export async function optimizeP720RatiosAsync(
         adjacentMatrix: pr0.adjacentMatrix,
         filter: opts.filter,
         usedDigitKeys: tmpUsed,
-        usedSuffix1Counts: tmpS1,
-        usedSuffix2Keys: tmpS2,
+        suffixUsage: tmpUsage,
         totalCombos: combosPerRound,
         samplingMode: 'top',
         rng: tmpRng,
@@ -663,38 +881,7 @@ export async function optimizeP720RatiosAsync(
     }
 
     if (!abortedEarly) {
-      const { ranked: coarseRanked } = rankP720RatioCandidates(coarseMetrics);
-      const peaks: number[][] = [];
-      const pickSeparatedPeaks = (pool: P720RatioScoredCandidate[], cap: number) => {
-        for (const cand of pool) {
-          if (peaks.length >= cap) break;
-          if (peaks.every((p) => l1Distance(p, cand.vec) >= 20)) {
-            peaks.push(cand.vec);
-          }
-        }
-      };
-
-      if (personalIdx >= 0) {
-        const purePool = coarseRanked.filter((c) => c.vec[personalIdx] === 0);
-        const personalPool = coarseRanked.filter((c) => c.vec[personalIdx] > 0);
-        pickSeparatedPeaks(purePool, 6);
-        pickSeparatedPeaks(personalPool, 12);
-      } else {
-        pickSeparatedPeaks(coarseRanked, 12);
-      }
-
-      const seenVecs = new Set<string>(coarseVecs.map((v) => v.join(',')));
-      const zoomQueue: number[][] = [];
-      for (const peak of peaks) {
-        const neighbors = generateZoomFivePctNeighbors(peak, 20);
-        for (const nb of neighbors) {
-          const key = nb.join(',');
-          if (!seenVecs.has(key)) {
-            seenVecs.add(key);
-            zoomQueue.push(nb);
-          }
-        }
-      }
+      const zoomQueue = buildP720ZoomQueue(opts, personalIdx, coarseVecs, coarseMetrics);
 
       eta.startPhase();
       for (let i = 0; i < zoomQueue.length; i += 1) {
@@ -725,14 +912,56 @@ export async function optimizeP720RatiosAsync(
     }
   }
 
+  return finishP720RatioSearch(opts, engine, collected, { evaluatedCount, abortedEarly }, onProgress, shouldAbort, 0, eta);
+}
+
+/** Phase 4: re-checks the best candidates with the real backtest and builds the output. */
+export async function finishP720RatioSearch(
+  opts: P720RatioOptimizerOptions,
+  engine: P720RatioEngine,
+  collected: P720RatioRawMetrics[],
+  info: { evaluatedCount: number; abortedEarly: boolean },
+  onProgress?: (p: P720RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+  elapsedOffsetMs = 0,
+  etaTracker?: PauseAwareEtaTracker,
+): Promise<P720RatioOptimizerOutput> {
+  const eta = etaTracker ?? new PauseAwareEtaTracker();
+  const { testedRounds, activeIds, combosPerRound, totalTheoreticalCombos, personalLockedOff, mode } = engine;
+  const evaluatedCount = info.evaluatedCount;
+  let abortedEarly = info.abortedEarly;
   if (collected.length === 0) {
     return { status: 'aborted' };
   }
 
   // Phase 4: Cross-validate Top candidates via actual runWalkForwardBacktest
-  const { ranked: searchRanked, avgBaseHits } = rankP720RatioCandidates(collected);
+  const { ranked: searchRankedRaw, avgBaseHits } = rankP720RatioCandidates(
+    collected,
+    undefined,
+    Boolean(opts.preferSimpleRatios),
+  );
+  const searchRanked = opts.preferSimpleRatios
+    ? applyP720SimplicityBand(searchRankedRaw)
+    : searchRankedRaw;
   const validateLimit = abortedEarly ? 3 : 10;
   const topCandidates = searchRanked.slice(0, validateLimit);
+
+  // single-algorithm baselines from the evaluated vectors (each 100% vector is in both grids)
+  const labelOf = new Map(PREDICTOR_LIST.map((p) => [p.id, p.shortName]));
+  const singleBaselines: P720RatioSingleBaseline[] = [];
+  activeIds.forEach((id, idx) => {
+    const found = collected.find((c) => c.vec[idx] === 100);
+    if (!found) return;
+    const { weights, enabledMap } = buildWeightsAndEnabled(activeIds, found.vec);
+    singleBaselines.push({
+      id,
+      label: labelOf.get(id) ?? id,
+      weights,
+      enabledMap,
+      hitRounds: found.hitRounds ?? 0,
+      testedRounds,
+    });
+  });
 
   const validated: {
     weights: PredictorWeights;
@@ -749,7 +978,7 @@ export async function optimizeP720RatiosAsync(
       done: 0,
       total: topCandidates.length,
       detail: `중단 요청됨 · 지금까지 탐색한 상위 ${topCandidates.length}개 교차 검증 중...`,
-      elapsedMs: eta.getElapsedMs(),
+      elapsedMs: (eta.getElapsedMs() + elapsedOffsetMs),
       evaluatedCount,
     });
   }
@@ -800,7 +1029,7 @@ export async function optimizeP720RatiosAsync(
       detail: abortedEarly
         ? `중단 후 현재까지 상위 결과 검증 중 (${i + 1}/${topCandidates.length})`
         : `실제 백테스트 엔진 교차 검증 중 (${i + 1}/${topCandidates.length})`,
-      elapsedMs: eta.getElapsedMs(),
+      elapsedMs: (eta.getElapsedMs() + elapsedOffsetMs),
       estimatedRemainingMs: eta.estimatePhaseRemainingMs(i + 1, topCandidates.length, 1, 200),
       evaluatedCount,
     });
@@ -808,8 +1037,9 @@ export async function optimizeP720RatiosAsync(
     eta.tick();
   }
 
-  const { ranked: finalRanked } = rankP720RatioCandidates(
+  const { ranked: finalRankedRaw } = rankP720RatioCandidates(
     validated.map((v) => ({
+      ...summarizeEnd2Hits(v.btResult.details),
       vec: v.vec,
       rank1: v.btResult.rankCounts.rank1,
       rank2: v.btResult.rankCounts.rank2,
@@ -823,7 +1053,11 @@ export async function optimizeP720RatiosAsync(
       totalPrize: v.btResult.totalPrize,
     })),
     avgBaseHits,
+    Boolean(opts.preferSimpleRatios),
   );
+  const finalRanked = opts.preferSimpleRatios
+    ? applyP720SimplicityBand(finalRankedRaw)
+    : finalRankedRaw;
 
   const labelById = new Map(PREDICTOR_LIST.map((p) => [p.id, p.shortName]));
   const topResults: P720OptimizedRatioResult[] = finalRanked.slice(0, 3).map((item, idx) => {
@@ -847,6 +1081,7 @@ export async function optimizeP720RatiosAsync(
       avgBaseHits,
       tier: item.tier,
       score: item.score,
+      hitRounds: item.hitRounds,
     };
   });
 
@@ -857,8 +1092,208 @@ export async function optimizeP720RatiosAsync(
     totalTheoreticalCombos,
     personalLockedOff,
     avgBaseHits,
-    elapsedMs: eta.getElapsedMs(),
+    elapsedMs: (eta.getElapsedMs() + elapsedOffsetMs),
     ...(abortedEarly ? { abortedEarly: true } : {}),
     topResults,
+    singleBaselines,
   };
+}
+
+// ───────────────────────── parallel search (Phase 9 I4) ─────────────────────────
+
+/**
+ * One worker's share of the parallel search. Every slice precomputes all training rounds (that
+ * is cheap) and then evaluates its own contiguous part of the candidate list, so the result is
+ * the same as the single-thread search.
+ */
+export class P720RatioSlice {
+  readonly engine: P720RatioEngine;
+
+  constructor(private readonly opts: P720RatioOptimizerOptions) {
+    const engine = createP720RatioEngine(opts);
+    if (!engine) throw new Error('nothing to search');
+    this.engine = engine;
+  }
+
+  async precompute(onRound: (done: number) => void, shouldAbort?: () => boolean): Promise<boolean> {
+    const lastYield = { t: performance.now() };
+    for (let rIdx = 0; rIdx < this.engine.testedRounds; rIdx += 1) {
+      if (shouldAbort?.()) return false;
+      this.engine.precomputeRound(rIdx);
+      if (performance.now() - lastYield.t >= YIELD_SLICE_MS || rIdx === this.engine.testedRounds - 1) {
+        onRound(rIdx + 1);
+        await yieldToMain();
+        lastYield.t = performance.now();
+      }
+    }
+    return true;
+  }
+
+  /** Evaluates the vectors in order; stops early (returning what is done) when asked to abort. */
+  async evaluate(
+    vecs: number[][],
+    onCount: (done: number) => void,
+    shouldAbort?: () => boolean,
+  ): Promise<P720RatioRawMetrics[]> {
+    const out: P720RatioRawMetrics[] = [];
+    const lastYield = { t: performance.now() };
+    for (let i = 0; i < vecs.length; i += 1) {
+      if (shouldAbort?.()) break;
+      out.push(this.engine.evaluateRatioVector(vecs[i]));
+      if (performance.now() - lastYield.t >= YIELD_SLICE_MS || i === vecs.length - 1) {
+        onCount(out.length);
+        await yieldToMain();
+        lastYield.t = performance.now();
+      }
+    }
+    return out;
+  }
+
+  finish(
+    collected: P720RatioRawMetrics[],
+    info: { evaluatedCount: number; abortedEarly: boolean },
+    onProgress?: (p: P720RatioOptimizerProgress) => void,
+    shouldAbort?: () => boolean,
+    elapsedOffsetMs = 0,
+  ): Promise<P720RatioOptimizerOutput> {
+    return finishP720RatioSearch(this.opts, this.engine, collected, info, onProgress, shouldAbort, elapsedOffsetMs);
+  }
+}
+
+/** Where the parallel search runs its slices: Web Workers in the app, in-process slices in tests. */
+export interface P720RatioSliceRunner {
+  sliceCount: number;
+  init: (slice: number, onRound: (done: number) => void) => Promise<boolean>;
+  evaluate: (
+    slice: number,
+    vecs: number[][],
+    onCount: (done: number) => void,
+  ) => Promise<P720RatioRawMetrics[]>;
+  finish: (
+    collected: P720RatioRawMetrics[],
+    info: { evaluatedCount: number; abortedEarly: boolean },
+    onProgress: (p: P720RatioOptimizerProgress) => void,
+    elapsedOffsetMs: number,
+  ) => Promise<P720RatioOptimizerOutput>;
+}
+
+/** What the parallel path needs to know before it starts: the tested rounds and whether a time limit applies. */
+export function outlineP720RatioSearch(
+  opts: P720RatioOptimizerOptions,
+): { testedRounds: number; usesTimeGuard: boolean } {
+  const engine = createP720RatioEngine(opts);
+  return {
+    testedRounds: engine?.testedRounds ?? 0,
+    usesTimeGuard:
+      opts.maxDurationMs !== undefined && Number.isFinite(opts.maxDurationMs) && !opts.skipTimeGuard,
+  };
+}
+
+function splitContiguous<T>(items: T[], parts: number): T[][] {
+  const out: T[][] = [];
+  const base = Math.floor(items.length / parts);
+  const extra = items.length % parts;
+  let start = 0;
+  for (let i = 0; i < parts; i += 1) {
+    const len = base + (i < extra ? 1 : 0);
+    out.push(items.slice(start, start + len));
+    start += len;
+  }
+  return out;
+}
+
+/** The same search as `optimizeP720RatiosAsync`, with the candidate list split over the runner's slices. */
+export async function optimizeP720RatiosSliced(
+  opts: P720RatioOptimizerOptions,
+  runner: P720RatioSliceRunner,
+  onProgress?: (p: P720RatioOptimizerProgress) => void,
+  shouldAbort?: () => boolean,
+  suffix = '',
+): Promise<P720RatioOptimizerOutput> {
+  const eta = new PauseAwareEtaTracker();
+  const engine = createP720RatioEngine(opts);
+  if (!engine) return { status: 'aborted' };
+  const { testedRounds, K, mode, personalIdx } = engine;
+  const n = runner.sliceCount;
+
+  // 1) every slice precomputes all rounds
+  eta.startPhase();
+  const roundsDone = new Array<number>(n).fill(0);
+  const ready = await Promise.all(
+    roundsDone.map((_, i) =>
+      runner.init(i, (done) => {
+        roundsDone[i] = done;
+        const slowest = Math.min(...roundsDone);
+        onProgress?.({
+          phase: 'precompute',
+          percent: 5 + Math.round((slowest / testedRounds) * 20),
+          done: slowest,
+          total: testedRounds,
+          detail: `알고리즘 원시 점수 사전 캐싱 중 (${slowest}/${testedRounds}회차)${suffix}`,
+          elapsedMs: eta.getElapsedMs(),
+        });
+      }),
+    ),
+  );
+  if (ready.some((ok) => !ok) || shouldAbort?.()) return { status: 'aborted' };
+
+  // 2) search: one batch (exhaustive) or two (coarse grid, then zoom)
+  const collected: P720RatioRawMetrics[] = [];
+  let abortedEarly = false;
+  const runBatch = async (
+    vecs: number[][],
+    basePct: number,
+    spanPct: number,
+    label: string,
+  ): Promise<P720RatioRawMetrics[]> => {
+    eta.startPhase();
+    const parts = splitContiguous(vecs, n);
+    const doneBy = new Array<number>(n).fill(0);
+    const evaluatedBefore = collected.length;
+    const results = await Promise.all(
+      parts.map((part, i) =>
+        part.length === 0
+          ? Promise.resolve([] as P720RatioRawMetrics[])
+          : runner.evaluate(i, part, (count) => {
+              doneBy[i] = count;
+              const done = doneBy.reduce((a, b) => a + b, 0);
+              eta.tick();
+              onProgress?.({
+                phase: 'search',
+                percent: basePct + Math.round((done / Math.max(1, vecs.length)) * spanPct),
+                done,
+                total: vecs.length,
+                detail: `${label} (${done.toLocaleString()}/${vecs.length.toLocaleString()})${suffix}`,
+                elapsedMs: eta.getElapsedMs(),
+                estimatedRemainingMs: eta.estimatePhaseRemainingMs(done, vecs.length, 5, 350),
+                evaluatedCount: evaluatedBefore + done,
+              });
+            }),
+      ),
+    );
+    if (shouldAbort?.()) abortedEarly = true;
+    return results.flat();
+  };
+
+  if (mode === 'exhaustive') {
+    collected.push(
+      ...(await runBatch(generateFivePctVectors(K), 25, 65, '5% 단위 전체 비율 완전 탐색 중')),
+    );
+  } else {
+    const coarseVecs = generateCoarseTenPctVectors(K, 4);
+    const coarseMetrics = await runBatch(coarseVecs, 25, 30, '1차 전역 격자(10% 단위) 스캔 중');
+    collected.push(...coarseMetrics);
+    if (!abortedEarly) {
+      const zoomQueue = buildP720ZoomQueue(opts, personalIdx, coarseVecs, coarseMetrics);
+      collected.push(...(await runBatch(zoomQueue, 55, 35, '2차 5% 정밀 격자 줌인 탐색 중')));
+    }
+  }
+
+  if (collected.length === 0) return { status: 'aborted' };
+  return runner.finish(
+    collected,
+    { evaluatedCount: collected.length, abortedEarly },
+    (p) => onProgress?.({ ...p, detail: `${p.detail}${suffix}` }),
+    eta.getElapsedMs(),
+  );
 }

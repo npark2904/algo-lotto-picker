@@ -61,7 +61,7 @@ function makePlan(n: number, sc: Scenario): PurchasePlan {
   let i = 1;
   while (left > 0) {
     const c = Math.min(10, left);
-    const slot: PurchaseSlotPlan = { id: `slot-${i}`, mode: sc.mode, count: c, allowSameNumbersWithOtherSets: false, presetId: 'current' };
+    const slot: PurchaseSlotPlan = { id: `slot-${i}`, mode: sc.mode, count: c, allowSameNumbersWithOtherSets: false };
     if (sc.excludeLast && sc.excludeLast.length > 0) slot.excludedByPos = [[], [], [], [], [], [...sc.excludeLast]];
     slots.push(slot);
     left -= c;
@@ -252,13 +252,44 @@ for (const sc of SCENARIOS) {
   P();
 }
 
+// 마스크가 자리를 고정한 티켓은 그 숫자만 쓸 수 있다. 그 제약 안에서 서로 다른 끝 k자리가 최대 몇 개 가능한지(이분 매칭).
+function maxDistinctWithMask(tickets: { digits: number[]; masked: number[] }[], k: 1 | 2): number {
+  const all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const opts = tickets.map((t) => {
+    const o5 = t.masked.includes(5) ? [t.digits[5]] : all;
+    if (k === 1) return o5;
+    const o4 = t.masked.includes(4) ? [t.digits[4]] : all;
+    const out: number[] = [];
+    for (const a of o4) for (const b of o5) out.push(a * 10 + b);
+    return out;
+  });
+  const owner = new Map<number, number>();
+  const tryAssign = (i: number, seen: Set<number>): boolean => {
+    for (const v of opts[i]) {
+      if (seen.has(v)) continue;
+      seen.add(v);
+      const cur = owner.get(v);
+      if (cur === undefined || tryAssign(cur, seen)) {
+        owner.set(v, i);
+        return true;
+      }
+    }
+    return false;
+  };
+  let matched = 0;
+  for (let i = 0; i < tickets.length; i += 1) if (tryAssign(i, new Set())) matched += 1;
+  return matched;
+}
+
 // ───────── 직감 번호(마스크)가 켜진 앱 기본 설정: 백테스트 경로 ─────────
 P('## S5 앱 기본 설정(balanced, 직감 번호 없음 → 회차마다 합성 직감 번호가 마스크를 건다), 백테스트 경로');
 P();
 P('`runWalkForwardBacktest`(앱 백테스트 그대로)로 생성된 번호를 읽어 같은 방식으로 센다. 필터 켬, 세트.');
 P();
-P('| n | D1 평균(최대) | D2 평균(최대) | D3 평균(최대) | 끝1자리 부족분 | 끝2자리 부족분 | 끝3자리 부족분 | D1<최대 회차 | D2<최대 회차 |');
-P('|---|---|---|---|---|---|---|---|---|');
+P('마스크가 자리를 고정한 티켓은 그 숫자만 쓸 수 있으므로, 같은 회차의 마스크 제약 안에서 가능한 최대(이분 매칭)도 함께 계산한다. "마스크 안 부족분"이 0이면 생성기는 허용된 범위의 최대를 달성한 것이다.');
+P();
+P('| n | D1 평균(최대) | D2 평균(최대) | D3 평균(최대) | 끝1자리 부족분 | 끝2자리 부족분 | 끝3자리 부족분 | D1<최대 회차 | D2<최대 회차 | 마스크 안 D1 최대 평균 | 마스크 안 D2 최대 평균 | 마스크 안 끝1자리 부족분 | 마스크 안 끝2자리 부족분 | D1<마스크 최대 회차 | D2<마스크 최대 회차 |');
+P('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 const sc1 = SCENARIOS[0];
 const r4Primary: { n: number; agg: Agg }[] = [];
 for (const n of [5, 10, 15, 20]) {
@@ -276,15 +307,29 @@ for (const n of [5, 10, 15, 20]) {
     ...(n > 10 ? { purchasePlan: makePlan(n, sc1) } : {}),
   });
   const agg = newAgg();
+  let sumM1 = 0;
+  let sumM2 = 0;
+  let sumD1 = 0;
+  let sumD2 = 0;
+  let belowM1 = 0;
+  let belowM2 = 0;
   for (const dt of [...res.details].sort((a, b) => a.round - b.round)) {
     const actual = draws.find((x) => x.round === dt.round)!;
     recordRound(agg, dt.generatedTickets.map((t) => t.digits), actual, n, sc1);
+    const tk = dt.generatedTickets.map((t) => ({ digits: [...t.digits], masked: [...(t.maskedPositions ?? [])] as number[] }));
+    const d1 = new Set(tk.map((t) => t.digits[5])).size;
+    const d2 = new Set(tk.map((t) => t.digits[4] * 10 + t.digits[5])).size;
+    const m1 = maxDistinctWithMask(tk, 1);
+    const m2 = maxDistinctWithMask(tk, 2);
+    sumM1 += m1; sumM2 += m2; sumD1 += d1; sumD2 += d2;
+    if (d1 < m1) belowM1 += 1;
+    if (d2 < m2) belowM2 += 1;
   }
   const r = agg.rounds;
   const d = agg.sumD.map((v) => v / r);
   const pr = agg.sumProb.map((v) => v / r);
   const mp = agg.sumMaxProb.map((v) => v / r);
-  P(`| ${n} | ${f(d[0])} (${maxD(n, 1, sc1)}) | ${f(d[1])} (${maxD(n, 2, sc1)}) | ${f(d[2])} (${maxD(n, 3, sc1)}) | ${f((mp[0] - pr[0]) * 100, 2)}%p | ${f((mp[1] - pr[1]) * 100, 3)}%p | ${f((mp[2] - pr[2]) * 100, 3)}%p | ${pc(agg.d1Below / r, 1)} | ${pc(agg.d2Below / r, 1)} |`);
+  P(`| ${n} | ${f(d[0])} (${maxD(n, 1, sc1)}) | ${f(d[1])} (${maxD(n, 2, sc1)}) | ${f(d[2])} (${maxD(n, 3, sc1)}) | ${f((mp[0] - pr[0]) * 100, 2)}%p | ${f((mp[1] - pr[1]) * 100, 3)}%p | ${f((mp[2] - pr[2]) * 100, 3)}%p | ${pc(agg.d1Below / r, 1)} | ${pc(agg.d2Below / r, 1)} | ${f(sumM1 / r)} | ${f(sumM2 / r)} | ${f(((sumM1 - sumD1) / r) * 10, 2)}%p | ${f(((sumM2 - sumD2) / r), 3)}%p | ${pc(belowM1 / r, 1)} | ${pc(belowM2 / r, 1)} |`);
   summaryBelow.push({ scenario: 'S5', strategy: 'balanced(앱 기본, 마스크 포함)', n, d1: agg.d1Below / r, d2: agg.d2Below / r, k1: (mp[0] - pr[0]) * 100, k2: (mp[1] - pr[1]) * 100, k3: (mp[2] - pr[2]) * 100 });
   r4Primary.push({ n, agg });
 }

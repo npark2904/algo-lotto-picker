@@ -128,8 +128,8 @@ interface RatioOptimizerModalProps {
   /** Optional: replaces the footer's ranking-rule note. */
   footerNoteOverride?: string;
   /**
-   * Optional (lotto): the search follows a purchase plan. The games-per-round slider is replaced
-   * by this note and `defaultGamesPerRound` is passed as `gamesPerRound`.
+   * Optional: the search follows a purchase plan. The games-per-round (lotto) and unit/combos (p720) sliders are hidden
+   * and the defaults are used (`defaultGamesPerRound` for lotto, `defaultUnitMode`/`defaultCombosPerRound` for p720).
    */
   planSummaryNote?: string;
   /** Optional: one line under each result's apply button (what applying changes). */
@@ -547,7 +547,7 @@ export const RatioOptimizerModal: React.FC<RatioOptimizerModalProps> = ({
               </div>
             )}
 
-            {kind === 'p720' && (
+            {kind === 'p720' && !planSummaryNote && (
               <div className="timeline-slider-field">
                 <div className="timeline-slider-head">
                   <div className="row-wrap" style={{ gap: 8 }}>

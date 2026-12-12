@@ -1,10 +1,8 @@
 import {
-  Ban,
   BarChart3,
   Crown,
   FlaskConical,
   Loader2,
-  Pin,
   Play,
   X,
 } from 'lucide-react';
@@ -21,8 +19,8 @@ import {
   stripPersonalCondenser,
 } from '../algorithms/registry';
 import { runWalkForwardBacktestAsync } from '../analytics/backtest';
-import type { P720OptimizedRatioResult } from '../analytics/ratioOptimizer';
-import { runP720RatiosInWorker } from '../../workers/optimizerWorkerClient';
+import { summarizeEnd2Hits, type P720OptimizedRatioResult } from '../analytics/ratioOptimizer';
+import { runP720RatiosParallel } from '../../workers/p720RatioSearchParallel';
 import {
   DIGIT_POS_LABELS,
   DIGIT_POSITIONS,
@@ -42,10 +40,8 @@ import {
 import { normalizePersonalInput } from '../utils/personalInput';
 import { normalizePurchasePlan, summarizePurchasePlan } from '../utils/purchasePlan';
 import { PensionTicketRow } from './PensionTicketRow';
-import type { SlotNumberTab } from './SlotNumberModal';
 
 interface BacktestTabProps {
-  mode: 'tuning' | 'apply';
   isPremium?: boolean;
   allDraws: PensionDraw[];
   includeBonus: boolean;
@@ -58,13 +54,24 @@ interface BacktestTabProps {
   personalInput: PensionPersonalInput;
   manualPickHistory: ManualPensionPickRecord[];
   purchasePlan: PurchasePlan;
-  onOpenSlotNumberModal: (slotIdx: number, tab: SlotNumberTab) => void;
-  onToggleSlotAllowDuplicate: (slotIdx: number, allow: boolean) => void;
   onApplyTunedWeights: (
     weights: PredictorWeights,
     enabledMap: PredictorEnabledMap,
     presetLabel?: string,
   ) => void;
+}
+
+const AUTO_SEARCH_FOOTER = '6등 이상 당첨 회차가 많은 순 · 차이가 작으면 단순한 비율 · 언제든 중단 가능';
+
+/** Optimizer result pill: rounds in which a ticket matched the last 2 digits or more. */
+function hitRoundsPill(result: PensionBacktestResult) {
+  const hits = summarizeEnd2Hits(result.details).hitRounds;
+  return {
+    label: '6등 이상 당첨 회차',
+    count: hits,
+    highlight: true,
+    text: `6등 이상 당첨 회차 ${hits}/${result.testedRounds}`,
+  };
 }
 
 const P720_TEST_ROUND_OPTIONS = [
@@ -76,7 +83,6 @@ const P720_TEST_ROUND_OPTIONS = [
 ];
 
 export const BacktestTab: React.FC<BacktestTabProps> = ({
-  mode,
   isPremium = false,
   allDraws,
   includeBonus,
@@ -89,14 +95,9 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
   personalInput,
   manualPickHistory,
   purchasePlan,
-  onOpenSlotNumberModal,
-  onToggleSlotAllowDuplicate,
   onApplyTunedWeights,
 }) => {
-  const isTuningMode = mode === 'tuning';
   const [testRounds, setTestRounds] = useState(40);
-  const [combosPerRound, setCombosPerRound] = useState(2);
-  const [unitMode, setUnitMode] = useState<'allGroupsSet' | 'singleTicket'>('allGroupsSet');
   const [result, setResult] = useState<PensionBacktestResult | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [ratioOptimizerOpen, setRatioOptimizerOpen] = useState(false);
@@ -131,6 +132,13 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
 
   const normPlan = normalizePurchasePlan(purchasePlan);
   const planSummary = summarizePurchasePlan(normPlan);
+  // the ratio search follows the purchase plan: its main unit and up to 15 tickets per round
+  const planUnitMode: 'allGroupsSet' | 'singleTicket' = normPlan.slots.some(
+    (slot) => slot.mode === 'allGroupsSet',
+  )
+    ? 'allGroupsSet'
+    : 'singleTicket';
+  const planSearchCombos = Math.max(1, Math.min(15, planSummary.totalDistinctCombos));
   const maxSelectableRounds = Math.max(
     1,
     allDraws.length - Math.min(80, Math.max(30, Math.floor(allDraws.length * 0.25))),
@@ -157,8 +165,8 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         {
           allDraws,
           testRoundCount: targetRounds,
-          combosPerRound: isTuningMode ? combosPerRound : planSummary.totalDistinctCombos,
-          unitMode,
+          combosPerRound: planSummary.totalDistinctCombos,
+          unitMode: planUnitMode,
           includeBonus,
           periodPreset,
           weights: { ...effectiveWeights },
@@ -167,7 +175,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
           filter: { ...filterConfig },
           personalInput,
           manualPickHistory,
-          purchasePlan: isTuningMode ? undefined : normPlan,
+          purchasePlan: normPlan,
           customPresets,
         },
         (done, total) => {
@@ -190,99 +198,16 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
       <div className="card">
         <div className="card-header bt-card-header">
           <div>
-            <h2 className={isTuningMode ? 'card-title' : 'step-hero-title'}>
-              <FlaskConical size={isTuningMode ? 16 : 20} color="#38bdf8" style={{ flexShrink: 0 }} />
-              {isTuningMode ? '알고리즘 성능 테스트' : '4단계: 전략 적용 및 검증'}
+            <h2 className="step-hero-title">
+              <FlaskConical size={20} color="#38bdf8" style={{ flexShrink: 0 }} />
+              구매 계획 검증
             </h2>
-            <p className={isTuningMode ? 'card-subtitle' : 'step-hero-desc'}>
-              {isTuningMode
-                ? '현재 조정한 알고리즘 비율로 과거 회차 당첨금과 적중률을 테스트합니다.'
-                : '구매 항목의 고정·제외 숫자를 지정하고 구매 계획 성과를 검증합니다.'}
+            <p className="step-hero-desc">
+              2단계 구매 계획({planSummary.slotCount}항목 · {planSummary.totalSheets}매 ·{' '}
+              {planSummary.totalBudget.toLocaleString()}원)으로 과거 회차에 샀다면 어땠을지 확인합니다.
             </p>
           </div>
         </div>
-
-        {!isTuningMode && (
-          <div className="bt-slip-config-section">
-            <div className="bt-slip-config-head">
-              <div className="row-wrap" style={{ gap: 8 }}>
-                <strong style={{ fontSize: 13.5, color: '#f1f5f9' }}>
-                  구매 항목별 전략 · 고정/제외 숫자 지정
-                </strong>
-                <span className="tag tag-blue">
-                  총 {planSummary.slotCount}항목 · {planSummary.totalSheets}매 (
-                  {planSummary.totalBudget.toLocaleString()}원)
-                </span>
-              </div>
-            </div>
-
-            <div className="grid-2">
-              {normPlan.slots.map((slot, sIdx) => {
-                const fixedCount =
-                  (slot.fixedDigits?.filter((x) => x !== null).length ?? 0) +
-                  (slot.fixedGroup !== undefined && slot.fixedGroup !== null ? 1 : 0);
-                const exCount =
-                  (slot.excludedByPos?.reduce((a, arr) => a + arr.length, 0) ?? 0) +
-                  (slot.excludedGroups?.length ?? 0);
-
-                return (
-                  <div key={slot.id} className="p720-slot-card">
-                    <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                      <strong style={{ fontSize: 13, color: '#fde68a' }}>
-                        {sIdx + 1}번 항목 ·{' '}
-                        {slot.mode === 'allGroupsSet' ? '모든 조 5장 세트' : '낱장 구매'} ×{' '}
-                        {slot.count}
-                      </strong>
-                      <span className="tag tag-emerald" style={{ fontSize: 11 }}>
-                        {(slot.count * (slot.mode === 'allGroupsSet' ? 5000 : 1000)).toLocaleString()}원
-                      </span>
-                    </div>
-
-                    <div className="row-wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                      <div className="row-wrap" style={{ gap: 4 }}>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${fixedCount > 0 ? 'btn-primary' : ''}`}
-                          onClick={() => onOpenSlotNumberModal(sIdx, 'fixed')}
-                        >
-                          <Pin size={11} /> 고정{fixedCount > 0 ? `(${fixedCount})` : ''}
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${exCount > 0 ? 'btn-danger' : ''}`}
-                          onClick={() => onOpenSlotNumberModal(sIdx, 'excluded')}
-                        >
-                          <Ban size={11} /> 제외{exCount > 0 ? `(${exCount})` : ''}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="dup-switch-row dark">
-                      <span className="dup-switch-label">다른 세트와 같은 번호 허용</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={Boolean(slot.allowSameNumbersWithOtherSets)}
-                        aria-label={`${sIdx + 1}번 항목 다른 세트와 같은 번호 허용`}
-                        className={`dup-switch-btn ${slot.allowSameNumbersWithOtherSets ? 'on' : 'off'}`}
-                        onClick={() =>
-                          onToggleSlotAllowDuplicate(sIdx, !slot.allowSameNumbersWithOtherSets)
-                        }
-                      >
-                        <span className="dup-switch-track">
-                          <span className="dup-switch-thumb" />
-                        </span>
-                        <span className="dup-switch-state">
-                          {slot.allowSameNumbersWithOtherSets ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
         <div className="bt-run-toolbar">
           <div className="row-wrap" style={{ fontSize: 12, gap: 10 }}>
@@ -327,47 +252,19 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               )}
             </label>
 
-            {isTuningMode && (
-              <div className="row-wrap" style={{ gap: 6 }}>
-                <span className="muted">단위:</span>
-                <select
-                  className="input-field"
-                  style={{ width: 115, padding: '4px 6px' }}
-                  value={unitMode}
-                  onChange={(e) =>
-                    setUnitMode(
-                      e.target.value === 'singleTicket' ? 'singleTicket' : 'allGroupsSet',
-                    )
-                  }
-                >
-                  <option value="allGroupsSet">모든 조 세트</option>
-                  <option value="singleTicket">낱장</option>
-                </select>
-                <NumericInput
-                  className="input-field"
-                  style={{ width: 56, padding: '4px 6px', textAlign: 'center' }}
-                  min={1}
-                  max={15}
-                  value={combosPerRound}
-                  defaultValue={1}
-                  onChangeValue={(val) => setCombosPerRound(val)}
-                />
-                <span className="muted">조합/회</span>
-              </div>
-            )}
           </div>
 
           <div className="row-wrap" style={{ gap: 8, marginLeft: 'auto' }}>
-            {isPremium && isTuningMode && (
+            {isPremium && (
               <button
                 type="button"
                 className="btn btn-premium"
                 disabled={running}
                 onClick={() => setRatioOptimizerOpen(true)}
-                title="5% 단위 최적 알고리즘 비율을 모의실험으로 탐색합니다 (프리미엄)"
+                title="알고리즘 비율을 여러 가지로 바꿔 과거 회차에 대 보고, 성적이 좋았던 비율을 골라 줍니다"
               >
                 <Crown size={14} color="#fbbf24" />
-                AI 최적 비율 찾기
+                자동 전략 찾기
                 <span className="premium-pill">PRO</span>
               </button>
             )}
@@ -592,8 +489,20 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
         }))}
         defaultTestRounds={testRounds}
         testRoundOptions={P720_TEST_ROUND_OPTIONS}
-        defaultUnitMode={unitMode}
-        defaultCombosPerRound={combosPerRound}
+        defaultUnitMode={planUnitMode}
+        defaultCombosPerRound={planSearchCombos}
+        defaultValidationRounds={30}
+        titleOverride="자동 전략 찾기"
+        subtitleOverride="과거 구간에서 성적이 가장 좋았던 알고리즘 비율을 찾고, 다른 구간에서 다시 확인합니다."
+        footerNoteOverride={AUTO_SEARCH_FOOTER}
+        planSummaryNote={`구매 계획 기준 · 회차당 ${planSearchCombos}조합`}
+        applyNote="적용하면 점수 전략의 알고리즘 비율이 바뀝니다."
+        resultWording={{
+          abortedSuffix: '만으로 성적이 좋았던 비율을 골랐습니다.',
+          presetPrefix: '찾은 비율',
+          startLabel: '비율 찾기 시작',
+        }}
+        showNoValidationNote
         onRunSearch={async (
           selectedAlgorithmIds,
           searchConfig,
@@ -604,7 +513,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
             searchConfig.cutoffRound > 0
               ? allDraws.filter((d) => d.round <= searchConfig.cutoffRound)
               : allDraws;
-          const out = await runP720RatiosInWorker(
+          const out = await runP720RatiosParallel(
             {
               allDraws: scopedDraws,
               testRoundCount: searchConfig.testRounds,
@@ -618,6 +527,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               manualPickHistory,
               selectedPredictorIds: selectedAlgorithmIds as PredictorId[],
               customPresets,
+              preferSimpleRatios: true,
             },
             onProg,
             shouldAbort,
@@ -647,6 +557,7 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               totalPrize: r.backtestResult.totalPrize,
               roiPct: r.backtestResult.roiPct,
               rankSummaryPills: [
+                hitRoundsPill(r.backtestResult),
                 {
                   label: '1등',
                   count: r.backtestResult.rankCounts.rank1,
@@ -672,6 +583,24 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
                 { label: '7등', count: r.backtestResult.rankCounts.rank7 },
                 { label: '보너스', count: r.backtestResult.rankCounts.bonus },
               ],
+            })),
+            baselines: (out.singleBaselines ?? []).map((b) => ({
+              label: b.label,
+              trainHitRounds: b.hitRounds,
+              trainRounds: b.testedRounds,
+              item: {
+                rank: 0,
+                weights: b.weights,
+                enabledMap: b.enabledMap,
+                summaryParts: [{ id: b.id, label: b.label, weight: 100 }],
+                tier: 1 as const,
+                baseHits: 0,
+                avgBaseHits: 0,
+                totalCost: 0,
+                totalPrize: 0,
+                roiPct: 0,
+                rankSummaryPills: [],
+              },
             })),
           };
         }}
@@ -702,10 +631,12 @@ export const BacktestTab: React.FC<BacktestTabProps> = ({
               validatedRatioCacheRef.current.set(`${idx}:${validationRounds}`, btRes);
               summaries.push({
                 testedRounds: btRes.testedRounds,
+                hitRounds: summarizeEnd2Hits(btRes.details).hitRounds,
                 totalCost: btRes.totalCost,
                 totalPrize: btRes.totalPrize,
                 roiPct: btRes.roiPct,
                 rankSummaryPills: [
+                  hitRoundsPill(btRes),
                   { label: '1등', count: btRes.rankCounts.rank1, highlight: btRes.rankCounts.rank1 > 0 },
                   { label: '2등', count: btRes.rankCounts.rank2, highlight: btRes.rankCounts.rank2 > 0 },
                   { label: '3등', count: btRes.rankCounts.rank3, highlight: btRes.rankCounts.rank3 > 0 },
