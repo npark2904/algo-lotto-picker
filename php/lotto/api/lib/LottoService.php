@@ -630,10 +630,11 @@ function lotto_normalize_arrangement($raw, $slips) {
         $out['auto'] = $raw['auto'];
     }
     // Phase 9B: only 1 or 2 are stored (0 / anything else = off)
-    if (isset($raw['crowdAvoid']) && is_numeric($raw['crowdAvoid'])) {
-        $crowd = (int) $raw['crowdAvoid'];
-        if ($crowd === 1 || $crowd === 2) {
-            $out['crowdAvoid'] = $crowd;
+    // (client / Node: Number(x) is exactly 1 or 2; fractions such as 1.5 are dropped, not floored)
+    if (isset($raw['crowdAvoid']) && !is_bool($raw['crowdAvoid']) && is_numeric($raw['crowdAvoid'])) {
+        $crowdRaw = (float) $raw['crowdAvoid'];
+        if ($crowdRaw === 1.0 || $crowdRaw === 2.0) {
+            $out['crowdAvoid'] = (int) $crowdRaw;
         }
     }
     return $out;

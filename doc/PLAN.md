@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-**Phase 9 — 연금복권 재분석과 개선 적용** (명세: [specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md](specs/PHASE9_P720_ANALYSIS_AND_IMPROVEMENTS.md), I1~I5 코드·검증 완료, 연금복권 화면 PC 자동 확인 완료. Phase 8은 2026-12-12 완료)
+**Phase 10 — 운영 배포와 운영 확인** (Phase 9·9B 코드와 자동 화면 확인은 끝났다. 남은 것은 주간 동기화 워크플로 결과 확인과 사용자의 휴대폰·Mac Safari 실기기 확인(TESTING 10절). 2026-12-12 iOS·macOS Safari 화면 점검과 CSS 수정, 로컬 PHP 7.0 실행 확인을 마쳤다)
 
 - 2026-12-11: Phase 7 코드 작업을 마쳤다(G6 병렬화로 30게임 기본값 Node 264초 → 91초). Phase 8에서 7-B(비교 목록 스냅샷 시점)를 고쳤다. 사용자 위임으로 Claude가 PC Chrome을 조작해 TESTING 1~6절을 확인했고(자동 전략 찾기 브라우저 2분 4초, G6 목표 달성), 찾은 화면 문제와 개발 서버 저장 파일 손상 버그를 고쳤다. 다음은 사용자의 휴대폰 실기기 확인(TESTING 8절)과 G8 결정이다.
 - 2026-12-12: 휴대폰에서 30게임 자동 전략 찾기 2분 30초, G8은 "지금대로 유지"로 결정. 자동 전략 찾기 창의 "구매 계획 기준" 줄과 구간 겹침 경고를 뺐다. 휴대폰에서 앱을 갔다 오면 새로고침되는 현상은 개발 서버 HMR 연결이 원인이라 `DEV_NO_HMR=1` 옵션을 넣었다. 사용자가 휴대폰에서 새로고침이 사라진 것을 확인했고, 임시 계정·서버를 정리해 Phase 8을 마쳤다.
@@ -75,7 +75,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] `ArrangementConfig`, 당첨 회차 지표(`winCount`, `hitRounds`, `nullStats`) 타입과 정규화
 - [x] 서버 정규화(PHP, Node)에서 고정수·제외수·배치 설정이 사라지는 버그 수정
 - [x] 분산 배치(`spreadArrangement.ts`), 회차 당첨 확률(`roundHitProbability.ts`)
-- [ ] PHP 정규화 실행 확인 (로컬에 PHP가 없어 정적 검사만 함) → Phase 10
+- [x] PHP 정규화 실행 확인 → Phase 10에서 로컬 PHP 7.0.33으로 확인함(2026-12-12)
 - 완료 기준: 무작위 점수·고유 30게임·풀 45에서 회차 당첨 확률 55% 이상(실측 58.5%). 실데이터 최근 200회에서 분산 45% 이상(실측 55%), 집중 25% 이하(실측 14%). 100회차 백테스트가 5초 안(실측 0.9초).
 
 ### Phase 2 — 버그 B1·B2·B5·B6·B7 ✅
@@ -149,7 +149,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 - [x] 연금복권 화면 확인 — 2026-12-12 PC Chrome 자동 확인(TESTING 6절 1~7번, 사용자 위임). 휴대폰 실기기 시간 측정은 선택
 - 완료 기준: 시작 전에 명세에서 정한다.
 
-### Phase 9B — 로또 시간 감쇠와 고배당 옵션 (코드 완료, 화면 확인 대기)
+### Phase 9B — 로또 시간 감쇠와 고배당 옵션 (코드 완료, 자동 화면 확인 완료 2026-12-12)
 명세: [specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md](specs/PHASE9B_TIME_DECAY_AND_CROWD_AVOID.md) (사용자 지시 2026-12-12, Fable 검토 반영 완료). 두 옵션의 기본값은 끔.
 - [x] 명세 초안 작성, Fable 검토 반영
 - [x] 0. 기준 스냅샷 테스트 (`phase9bBaseline.test.ts`)
@@ -160,9 +160,10 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 
 ### Phase 10 — 운영 배포와 운영 확인
 명세: 시작 전에 작성
-- [ ] PHP 정규화 실행 확인 (로컬 PHP 설치 또는 운영 서버에서. `crowdAvoid`, `decayHalfLife` 유지 포함)
+- [x] PHP 정규화 실행 확인 (2026-12-12 로컬 PHP 7.0.33. `crowdAvoid`·`decayHalfLife`·자주 구매 번호 유지, PHP↔Node 정규화 비교. 아래 WORKLOG 참고)
 - [x] `build:release` → 사용자 승인 → `deploy:ftp` (2026-12-12 배포·push 완료)
-- [ ] 운영에서 저장 후 새로고침 시 고정수·제외수·배치 설정 유지 확인 (TESTING.md 7절)
+- [x] 운영에서 저장 후 새로고침 시 고정수·제외수·배치 설정 유지 확인 (TESTING.md 7절, 사용자 확인 2026-12-12)
+- [x] (2026-12-12 iOS·macOS Safari 화면 점검·CSS 수정, 코드 완료. 실기기 확인은 TESTING 10절)
 - [ ] 다음 주간 동기화 워크플로 실행 결과 확인
 - 완료 기준: 운영 URL에서 TESTING.md 7절이 통과하고, 동기화 후 최신 회차가 반영된다.
 
