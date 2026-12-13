@@ -5822,6 +5822,10 @@ body:has(.pwa-install-banner) #root {
 
 /* PC AI 비서 요청 팝업의 요청 내용: 비서와 사람이 읽기 쉽게 흰 바탕 검은 글씨, 줄바꿈 유지 */
 .assistant-request-text {
+  flex: 0 0 auto;
+  max-height: min(52vh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;

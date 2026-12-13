@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAILTO_MAX_LENGTH, buildMailtoUrl, isDesktopDevice } from '../utils/desktopShare';
+import { MAILTO_MAX_LENGTH, buildFullTextMailto, buildMailtoUrl, isDesktopDevice } from '../utils/desktopShare';
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15';
@@ -17,6 +17,21 @@ describe('isDesktopDevice (PC 판별)', () => {
     expect(isDesktopDevice(ANDROID, 5)).toBe(false);
     expect(isDesktopDevice(IPHONE, 5)).toBe(false);
     expect(isDesktopDevice(MAC, 5)).toBe(false);
+  });
+});
+
+describe('buildFullTextMailto (AI 비서 요청 메일)', () => {
+  it('짧은 글은 본문에 담는다', () => {
+    const r = buildFullTextMailto('요청', '1) 3조 482915\n확인해 주세요.');
+    expect(r.bodyIncluded).toBe(true);
+    expect(new URLSearchParams(r.url.slice('mailto:?'.length)).get('body')).toBe('1) 3조 482915\r\n확인해 주세요.');
+  });
+
+  it('긴 글은 자르지 않고 본문을 비운다', () => {
+    const r = buildFullTextMailto('요청', '매진이면 대체해 주세요. '.repeat(100));
+    expect(r.bodyIncluded).toBe(false);
+    expect(r.url).not.toContain('body=');
+    expect(r.url.length).toBeLessThanOrEqual(MAILTO_MAX_LENGTH);
   });
 });
 

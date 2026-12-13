@@ -34,6 +34,16 @@ export function buildMailtoUrl(subject: string, body: string): string {
   return url;
 }
 
+/**
+ * 본문 전체가 주소에 들어가면 담고, 길면 본문을 비운다.
+ * 잘린 내용이 가지 않게, 긴 글은 호출한 쪽에서 복사해 두고 붙여넣게 한다.
+ */
+export function buildFullTextMailto(subject: string, body: string): { url: string; bodyIncluded: boolean } {
+  const full = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.split('\n').join('\r\n'))}`;
+  if (full.length <= MAILTO_MAX_LENGTH) return { url: full, bodyIncluded: true };
+  return { url: `mailto:?subject=${encodeURIComponent(subject)}`, bodyIncluded: false };
+}
+
 /** 외부 앱 주소(mailto:, kakaotalk:)를 연다. 화면은 그대로 남는다. */
 export function openExternalApp(url: string): void {
   const a = document.createElement('a');
@@ -42,18 +52,4 @@ export function openExternalApp(url: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-}
-
-/**
- * 아직 만들고 있는 이미지를 클립보드에 복사한다.
- * Safari는 누른 즉시 write를 불러야 해서 Promise를 그대로 넘기고, 이를 받지 못하는 브라우저는 완성된 뒤 넘긴다.
- */
-export async function copyImageWhenReady(blob: Promise<Blob>): Promise<void> {
-  let item: ClipboardItem;
-  try {
-    item = new ClipboardItem({ 'image/png': blob });
-  } catch {
-    item = new ClipboardItem({ 'image/png': await blob });
-  }
-  await navigator.clipboard.write([item]);
 }
