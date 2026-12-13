@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Lock, Share2, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Lock, Send, Share2, Trash2, X } from 'lucide-react';
 import type { LottoDraw, SavedTicketSet } from '../types/lotto';
 import { getBallColorTheme } from '../utils/ballColors';
 import { useBackOverlay } from '../utils/backNavigation';
 import { evaluateMatchRank } from '../utils/combinatorics';
-import { groupTicketsBySlip, SLIP_GROUP_KEYS } from '../utils/purchasePlan';
+import { groupTicketsBySlip, SLIP_GROUP_KEYS, type GroupedSlipTickets } from '../utils/purchasePlan';
 import { isWinningTicket, type TicketSelection } from '../utils/savedTicketEdit';
 import {
   buildLottoShareModel,
   buildLottoShareText,
   renderLottoShareCanvas,
 } from '../utils/shareLotto';
+import { AssistantRequestModal } from './AssistantRequestModal';
 import { LottoBall } from './LottoBall';
 import { ShareImageModal } from './ShareImageModal';
 
@@ -60,6 +61,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedTicketSet | null>(null);
   const [shareSet, setShareSet] = useState<SavedTicketSet | null>(null);
+  const [requestSlip, setRequestSlip] = useState<{ round: number; slip: GroupedSlipTickets } | null>(null);
 
   const [deleteMode, setDeleteMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -406,6 +408,17 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                   </span>
                                 </div>
                                 <div className="row-wrap" style={{ gap: 5 }}>
+                                  {!actual && !deleteMode && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      style={{ fontSize: 11, padding: '3px 8px' }}
+                                      aria-label={`${set.targetRound}회차 ${slip.slipNo}번째 용지 AI 비서 요청`}
+                                      onClick={() => setRequestSlip({ round: set.targetRound, slip })}
+                                    >
+                                      <Send size={11} /> AI 비서 요청
+                                    </button>
+                                  )}
                                   {slip.strategyLabel && (
                                     <span className="tag tag-blue" style={{ fontSize: 10 }}>
                                       {slip.strategyLabel}
@@ -605,6 +618,14 @@ export const SavedTab: React.FC<SavedTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {requestSlip && (
+        <AssistantRequestModal
+          round={requestSlip.round}
+          slip={requestSlip.slip}
+          onClose={() => setRequestSlip(null)}
+        />
       )}
 
       {shareSet && (
