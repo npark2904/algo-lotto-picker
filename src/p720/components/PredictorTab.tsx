@@ -1468,7 +1468,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                           },
                           'check',
                         ),
-                        title: `${nextRound}회차 매진 확인 요청`,
                       }),
                     },
                   ]}

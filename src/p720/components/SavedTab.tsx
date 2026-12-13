@@ -454,7 +454,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                               label: '매진 확인',
                               build: () => ({
                                 text: buildAssistantRequestText(set, 'check'),
-                                title: `${set.targetRound}회차 매진 확인 요청`,
                               }),
                             },
                             {
@@ -465,7 +464,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                   ? null
                                   : {
                                       text: buildAssistantRequestText(set, 'buy'),
-                                      title: `${set.targetRound}회차 구매 요청`,
                                     },
                               onEmpty: () =>
                                 window.alert(

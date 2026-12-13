@@ -9,7 +9,7 @@ export interface AssistantMenuItem {
   key: string;
   label: string;
   /** 보낼 문구를 만든다. 보낼 것이 없으면 null(이때 onEmpty가 있으면 호출한다). */
-  build: () => { text: string; title: string } | null;
+  build: () => { text: string } | null;
   onEmpty?: () => void;
 }
 
@@ -83,7 +83,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
     };
   }, [open]);
 
-  const pick = async (item: AssistantMenuItem) => {
+  const pick = async (item: AssistantMenuItem, copyOnly = false) => {
     setStatus(null);
     setError(null);
     const built = item.build();
@@ -93,8 +93,8 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       return;
     }
     try {
-      if (canShareText()) {
-        const r = await shareText(built.text, built.title);
+      if (!copyOnly && canShareText()) {
+        const r = await shareText(built.text);
         if (r === 'shared') close();
         return;
       }
@@ -145,6 +145,22 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                 {it.label}
               </button>
             ))}
+            {canShareText() && (
+              <>
+                <div className="assistant-menu-sep" role="separator" />
+                {items.map((it) => (
+                  <button
+                    key={`copy-${it.key}`}
+                    type="button"
+                    role="menuitem"
+                    className="assistant-menu-item assistant-menu-copy"
+                    onClick={() => void pick(it, true)}
+                  >
+                    {it.label} 문구 복사
+                  </button>
+                ))}
+              </>
+            )}
             {status && (
               <div role="status" className="assistant-menu-note" style={{ color: '#6ee7b7' }}>
                 {status}

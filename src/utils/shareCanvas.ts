@@ -245,9 +245,10 @@ export function canShareText(): boolean {
 }
 
 /** 글자만 공유 시트로 보낸다. 사용자가 닫으면 'cancelled'. */
-export async function shareText(text: string, title: string): Promise<'shared' | 'cancelled'> {
+export async function shareText(text: string): Promise<'shared' | 'cancelled'> {
   try {
-    await navigator.share({ text, title });
+    // 제목(subject)은 보내지 않는다. 받는 앱이 제목이 붙은 공유를 처리하지 못하는 경우가 있다.
+    await navigator.share({ text });
     return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
