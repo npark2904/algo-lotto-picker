@@ -47,7 +47,7 @@ export const SoldOutReplacePanel: React.FC<SoldOutReplacePanelProps> = ({
   return (
     <div className="p720-backup-box" data-testid="soldout-panel">
       <div style={{ fontSize: 11, fontWeight: 700, color: '#93c5fd' }}>
-        이 번호가 매진이면 새 번호로 바꿔 보세요
+        이 번호가 매진이면 새 번호로 바꿔 보세요. 교체하면 품절 대안(대체 후보)도 새 번호에 맞춰 바뀝니다.
       </div>
       {ticket.purchased && (
         <div className="muted" style={{ fontSize: 11 }}>
