@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Send } from 'lucide-react';
 import { canCopyImage, canShareImageFile, copyImageBlob, downloadBlob, shareImageFile } from '../utils/shareCanvas';
 import { renderRequestImage } from '../utils/requestImage';
-import { copyImageWhenReady, isDesktopDevice } from '../utils/desktopShare';
+import { isDesktopDevice } from '../utils/desktopShare';
+import { AssistantRequestModal, type AssistantRequest } from './AssistantRequestModal';
 
 export const ASSISTANT_MENU_LABEL = 'AI비서(피클/뮤즈)에게 요청하기';
 
@@ -14,7 +15,7 @@ export interface AssistantMenuItem {
    * 보낼 요청을 만든다. 보낼 것이 없으면 null(이때 onEmpty가 있으면 호출한다).
    * text는 이미지에 그릴 요청 문구, title·right는 이미지 맨 위 띠의 제목과 오른쪽 글자, fileName은 .png 이름.
    */
-  build: () => { text: string; title: string; right: string; fileName: string } | null;
+  build: () => AssistantRequest | null;
   onEmpty?: () => void;
 }
 
@@ -28,7 +29,7 @@ interface AssistantRequestMenuProps {
 /**
  * "AI비서(피클/뮤즈)에게 요청하기" 드롭다운. 항목을 고르면 요청 문구를 이미지 한 장으로 그린다.
  * (피클은 공유로 글자를 받지 않아 글자 대신 이미지만 보낸다.)
- * - PC: 클립보드 복사만 한다. 비서 대화창에 붙여넣어 보낸다.
+ * - PC: 요청 내용을 팝업(AssistantRequestModal)으로 보여 주고, 팝업 아래 버튼으로 이미지를 복사한다.
  * - 휴대폰·태블릿: 기기 공유 창으로 보낸다. 공유 창이 없으면 이미지를 복사하고, 복사도 안 되면 내려받는다.
  *   "… 이미지 저장"은 공유 대신 이미지를 기기에 저장한다. 카드의 overflow에 잘리지 않도록 메뉴는 body에 띄운다.
  */
@@ -41,6 +42,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
   const openedAt = useRef(0);
   const open = pos !== null;
   const desktop = isDesktopDevice();
+  const [popup, setPopup] = useState<AssistantRequest | null>(null);
 
   const close = () => {
     setPos(null);
@@ -101,18 +103,12 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       item.onEmpty?.();
       return;
     }
+    if (desktop) {
+      close();
+      setPopup(built);
+      return;
+    }
     try {
-      if (desktop) {
-        if (!canCopyImage()) {
-          setError('이 브라우저는 이미지 복사를 지원하지 않습니다. Chrome이나 Edge에서 열어 주세요.');
-          return;
-        }
-        await copyImageWhenReady(
-          renderRequestImage(built.text, built.title, built.right, built.fileName).then((r) => r.blob),
-        );
-        setStatus('요청 이미지를 복사했습니다. AI 비서 대화창에 붙여넣어(Ctrl+V) 보내세요.');
-        return;
-      }
       const { blob, file } = await renderRequestImage(built.text, built.title, built.right, built.fileName);
       if (mode === 'share' && canShareImageFile(file)) {
         const r = await shareImageFile(file);
@@ -168,7 +164,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                 className="assistant-menu-item"
                 onClick={() => void pick(it)}
               >
-                {desktop ? `${it.label} 이미지 복사` : it.label}
+                {it.label}
               </button>
             ))}
             {!desktop && (
@@ -200,6 +196,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
           </div>,
           document.body,
         )}
+      {popup && <AssistantRequestModal request={popup} onClose={() => setPopup(null)} />}
     </>
   );
 };

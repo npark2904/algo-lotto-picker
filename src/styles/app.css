@@ -5819,3 +5819,17 @@ body:has(.pwa-install-banner) #root {
     line-height: 1.3;
   }
 }
+
+/* PC AI 비서 요청 팝업의 요청 내용: 비서와 사람이 읽기 쉽게 흰 바탕 검은 글씨, 줄바꿈 유지 */
+.assistant-request-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.55;
+}
