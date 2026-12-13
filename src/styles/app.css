@@ -5696,3 +5696,36 @@ body:has(.pwa-install-banner) #root {
   border-color: rgba(251, 113, 133, 0.8);
   background: rgba(244, 63, 94, 0.1);
 }
+
+/* ===== 공유 창 (저장한 번호를 이미지로 공유) ===== */
+.share-preview {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 120px;
+  max-height: 58vh;
+  max-height: 58dvh;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.2));
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.share-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.share-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.share-actions .btn {
+  flex: 1 1 auto;
+}

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Lock,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +21,12 @@ import {
   type TicketSelection,
 } from '../utils/savedTickets';
 import { PensionTicketRow } from './PensionTicketRow';
+import { ShareImageModal } from '../../components/ShareImageModal';
+import {
+  buildP720ShareModel,
+  buildP720ShareText,
+  renderP720ShareCanvas,
+} from '../utils/shareP720';
 
 interface SavedTabProps {
   allDraws: PensionDraw[];
@@ -40,6 +47,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [openBackupsMap, setOpenBackupsMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedPensionTicketSet | null>(null);
+  const [shareSet, setShareSet] = useState<SavedPensionTicketSet | null>(null);
 
   const [deleteMode, setDeleteMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -413,6 +421,18 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       <button
                         type="button"
                         className="btn btn-sm"
+                        title="번호를 이미지로 공유"
+                        aria-label={`${set.targetRound}회차 번호 공유`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShareSet(set);
+                        }}
+                      >
+                        <Share2 size={13} /> 공유
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
                         disabled={hasWinningTicket}
                         title={
                           hasWinningTicket
@@ -745,6 +765,23 @@ export const SavedTab: React.FC<SavedTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {shareSet && (
+        <ShareImageModal
+          title={`${shareSet.targetRound}회차 번호 공유`}
+          fileBase={`p720-${shareSet.targetRound}`}
+          hasResult={drawByRound.has(shareSet.targetRound)}
+          build={(includeResult) => {
+            const model = buildP720ShareModel(
+              shareSet,
+              drawByRound.get(shareSet.targetRound),
+              includeResult,
+            );
+            return { canvas: renderP720ShareCanvas(model), text: buildP720ShareText(model) };
+          }}
+          onClose={() => setShareSet(null)}
+        />
       )}
 
       {confirmDeleteSet && (

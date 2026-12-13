@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Lock, Share2, Trash2, X } from 'lucide-react';
 import type { LottoDraw, SavedTicketSet } from '../types/lotto';
 import { getBallColorTheme } from '../utils/ballColors';
 import { useBackOverlay } from '../utils/backNavigation';
 import { evaluateMatchRank } from '../utils/combinatorics';
 import { groupTicketsBySlip, SLIP_GROUP_KEYS } from '../utils/purchasePlan';
 import { isWinningTicket, type TicketSelection } from '../utils/savedTicketEdit';
+import {
+  buildLottoShareModel,
+  buildLottoShareText,
+  renderLottoShareCanvas,
+} from '../utils/shareLotto';
 import { LottoBall } from './LottoBall';
+import { ShareImageModal } from './ShareImageModal';
 
 interface SavedTabProps {
   allDraws: LottoDraw[];
@@ -53,6 +59,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedTicketSet | null>(null);
+  const [shareSet, setShareSet] = useState<SavedTicketSet | null>(null);
 
   const [deleteMode, setDeleteMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -288,6 +295,18 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                           추첨 대기중
                         </span>
                       )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="번호를 이미지로 공유"
+                        aria-label={`${set.targetRound}회차 번호 공유`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShareSet(set);
+                        }}
+                      >
+                        <Share2 size={13} /> 공유
+                      </button>
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -586,6 +605,23 @@ export const SavedTab: React.FC<SavedTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {shareSet && (
+        <ShareImageModal
+          title={`${shareSet.targetRound}회차 번호 공유`}
+          fileBase={`lotto-${shareSet.targetRound}`}
+          hasResult={drawByRound.has(shareSet.targetRound)}
+          build={(includeResult) => {
+            const model = buildLottoShareModel(
+              shareSet,
+              drawByRound.get(shareSet.targetRound),
+              includeResult,
+            );
+            return { canvas: renderLottoShareCanvas(model), text: buildLottoShareText(model) };
+          }}
+          onClose={() => setShareSet(null)}
+        />
       )}
 
       {confirmDeleteSet && (
