@@ -4964,6 +4964,10 @@ select {
     width: 100%;
     justify-content: flex-end;
   }
+  /* 세로로 쌓일 때 첫 칸의 flex-basis(220px)가 높이가 되어 빈 칸이 생기지 않게 한다 */
+  .card-header.bt-card-header > :first-child {
+    flex: 0 0 auto;
+  }
 }
 
 .bt-unapplied-guide {
@@ -5728,4 +5732,47 @@ body:has(.pwa-install-banner) #root {
 
 .share-actions .btn {
   flex: 1 1 auto;
+}
+
+/* AI 비서 요청 드롭다운 메뉴(body에 띄움) */
+.assistant-menu-panel {
+  position: fixed;
+  z-index: 1200;
+  min-width: 150px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.assistant-menu-item {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 9px 12px;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary, #e2e8f0);
+  cursor: pointer;
+}
+.assistant-menu-item:hover,
+.assistant-menu-item:focus-visible {
+  background: rgba(56, 189, 248, 0.14);
+  outline: none;
+}
+.assistant-menu-note {
+  padding: 6px 12px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.assistant-menu-btn {
+  white-space: normal;
+  text-align: left;
 }

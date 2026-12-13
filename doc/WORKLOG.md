@@ -15,10 +15,12 @@
 - `src/p720/utils/soldOutReplace.ts`: 매진 번호의 후보를 기존 `generateSingleSixDigits`로 만든다(같은 구매·같은 회차 다른 세트·매진 기록·후보끼리 겹침 없음, 고정·제외 숫자, 끝자리 덮기 유지, `topBuffer 0.25`). `applyReplacement`가 옛 번호를 `soldOutKeys`·`replacedFrom`에 남기고 실구매 표시를 해제한다. `SoldOutReplacePanel`을 4단계와 저장함이 같이 쓴다. 후보 매진은 그 후보만 새로 채운다.
 - 번호 단위 선택 필드만 추가해(`soldOutKeys`, `replacedFrom`) 서버·DB 변경이 없다(저장 세트의 번호는 `tickets_json`).
 - `generateBackupCandidates`가 겹치는 번호를 피하도록 선택 인자를 받는다(기존 호출 결과는 그대로).
-- 저장함 "AI 비서 요청" 창(`AssistantRequestModal`, `assistantRequest.ts`): 매진 확인 요청은 저장한 모든 번호와 대안 번호, 구매 요청은 실구매 체크한 번호만(없으면 안내 팝업) 문구로 만들어 `navigator.share`(없으면 복사)로 보낸다.
+- "AI비서(피클/뮤즈)에게 요청하기" 드롭다운(`components/AssistantRequestMenu.tsx`, 로또·연금복권 공용, 처음의 팝업 창은 없앰)과 `assistantRequest.ts`: 매진 확인 요청은 저장한 모든 번호와 대안 번호, 구매 요청은 실구매 체크한 번호만(없으면 안내 팝업) 문구로 만들어 `navigator.share`(없으면 복사)로 보낸다.
 - 테스트 14개(`soldOutReplace` 9, `assistantRequest` 5).
 
-- 로또 저장함 용지별 "AI 비서 요청" 추가(`src/utils/assistantRequest.ts`, `src/components/AssistantRequestModal.tsx`, `SavedTab`). 동행복권 구매한도 5,000원 때문에 용지 1장(최대 5게임)만 구매 요청으로 보내고 한도를 넘는 용지는 만들지 않는다. 매진 확인은 로또에 없다. 테스트 4개(`lottoAssistantRequest`). Chrome 자동 확인(PC·모바일, 공유 창 있음/없음) 통과.
+- 로또 저장함 용지별 "AI 비서 요청" 추가(`src/utils/assistantRequest.ts`, 공용 `AssistantRequestMenu`, `SavedTab`). 동행복권 구매한도 5,000원 때문에 용지 1장(최대 5게임)만 구매 요청으로 보내고 한도를 넘는 용지는 만들지 않는다. 매진 확인은 로또에 없다. 테스트 4개(`lottoAssistantRequest`). Chrome 자동 확인(PC·모바일, 공유 창 있음/없음) 통과.
+
+- 연금복권 4단계 최종 번호에도 같은 드롭다운("매진 확인")을 추가(저장 전 번호 전체 대상). 모바일 "구매 계획 검증" 카드 머리에 생기던 빈 칸을 고침(`.bt-card-header`가 세로로 쌓일 때 첫 칸의 `flex: 1 1 220px`가 높이가 된 것이 원인, `app.css`).
 
 **결과·발견**
 - Chrome 자동 확인(PC·390px 모바일, 공유 창 있음/없음): 후보 3개·서로·기존 번호와 겹침 없음, 교체 저장·새로고침 유지, 후보 매진 시 그 후보만 교체, 실구매 번호 교체와 표시 해제, 추첨 회차에는 버튼 없음, 4단계 교체와 저장 반영, 교체 뒤 새로 뽑기 확인 창, AI 요청 문구 전달·복사, 가로 넘침·콘솔 오류 없음.

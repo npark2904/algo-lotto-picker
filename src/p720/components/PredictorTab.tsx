@@ -78,6 +78,8 @@ import {
 } from '../utils/purchasePlan';
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import type { SaveTicketsResult } from '../utils/savedTickets';
+import { AssistantRequestMenu } from '../../components/AssistantRequestMenu';
+import { buildAssistantRequestText } from '../utils/assistantRequest';
 import { BacktestTab } from './BacktestTab';
 import { PensionTicketRow } from './PensionTicketRow';
 import { SlotNumberModal, type SlotNumberTab } from './SlotNumberModal';
@@ -1448,6 +1450,29 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 >
                   <RefreshCw size={13} /> 난수 새로 뽑기
                 </button>
+                <AssistantRequestMenu
+                  ariaLabel={`${nextRound}회차 AI 비서 요청`}
+                  items={[
+                    {
+                      key: 'check',
+                      label: '매진 확인',
+                      build: () => ({
+                        text: buildAssistantRequestText(
+                          {
+                            id: 'draft',
+                            createdAt: new Date().toISOString(),
+                            targetRound: nextRound,
+                            presetName: '',
+                            purchasePlan,
+                            tickets,
+                          },
+                          'check',
+                        ),
+                        title: `${nextRound}회차 매진 확인 요청`,
+                      }),
+                    },
+                  ]}
+                />
               </div>
             </div>
 

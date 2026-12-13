@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   Lock,
-  Send,
   Share2,
   Trash2,
   X,
@@ -25,7 +24,8 @@ import {
 } from '../utils/savedTickets';
 import { PensionTicketRow } from './PensionTicketRow';
 import { SoldOutReplacePanel } from './SoldOutReplacePanel';
-import { AssistantRequestModal } from './AssistantRequestModal';
+import { AssistantRequestMenu } from '../../components/AssistantRequestMenu';
+import { buildAssistantRequestText, requestableTickets } from '../utils/assistantRequest';
 import type { ReplacementCandidate } from '../utils/soldOutReplace';
 import { ShareImageModal } from '../../components/ShareImageModal';
 import {
@@ -63,7 +63,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   const [openReplaceMap, setOpenReplaceMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedPensionTicketSet | null>(null);
   const [shareSet, setShareSet] = useState<SavedPensionTicketSet | null>(null);
-  const [requestSet, setRequestSet] = useState<SavedPensionTicketSet | null>(null);
 
   const [deleteMode, setDeleteMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -447,18 +446,34 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                         <Share2 size={13} /> 공유
                       </button>
                       {!drawByRound.has(set.targetRound) && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          title="AI 비서 앱으로 매진 확인·구매 요청 보내기"
-                          aria-label={`${set.targetRound}회차 AI 비서 요청`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setRequestSet(set);
-                          }}
-                        >
-                          <Send size={13} /> AI 비서 요청
-                        </button>
+                        <AssistantRequestMenu
+                          ariaLabel={`${set.targetRound}회차 AI 비서 요청`}
+                          items={[
+                            {
+                              key: 'check',
+                              label: '매진 확인',
+                              build: () => ({
+                                text: buildAssistantRequestText(set, 'check'),
+                                title: `${set.targetRound}회차 매진 확인 요청`,
+                              }),
+                            },
+                            {
+                              key: 'buy',
+                              label: '구매 요청',
+                              build: () =>
+                                requestableTickets(set, 'buy').length === 0
+                                  ? null
+                                  : {
+                                      text: buildAssistantRequestText(set, 'buy'),
+                                      title: `${set.targetRound}회차 구매 요청`,
+                                    },
+                              onEmpty: () =>
+                                window.alert(
+                                  '구매 요청은 실구매 체크한 번호로 보냅니다.\n번호 카드에서 구매할 번호를 "실구매 체크"한 뒤 다시 눌러 주세요.',
+                                ),
+                            },
+                          ]}
+                        />
                       )}
                       <button
                         type="button"
@@ -832,7 +847,6 @@ export const SavedTab: React.FC<SavedTabProps> = ({
         </div>
       )}
 
-      {requestSet && <AssistantRequestModal set={requestSet} onClose={() => setRequestSet(null)} />}
 
       {shareSet && (
         <ShareImageModal
