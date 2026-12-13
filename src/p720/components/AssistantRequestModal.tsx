@@ -15,8 +15,8 @@ interface AssistantRequestModalProps {
 }
 
 const KINDS: { kind: AssistantRequestKind; label: string; hint: string }[] = [
-  { kind: 'check', label: '매진 확인 요청', hint: '구매하지 않고 매진 여부만 확인합니다.' },
-  { kind: 'buy', label: '구매 요청', hint: '매진이면 대체 번호로 진행하고, 결제 전에 확인을 받습니다.' },
+  { kind: 'check', label: '매진 확인 요청', hint: '구매하지 않고 저장한 번호와 대안 번호의 매진 여부를 확인합니다.' },
+  { kind: 'buy', label: '구매 요청', hint: '실구매 체크한 번호만 보냅니다. 매진이면 대체 번호로 진행하고, 결제 전에 확인을 받습니다.' },
 ];
 
 /** 저장 세트의 번호를 AI 비서 앱으로 보낼 요청 문구로 만들어 공유 창(없으면 복사)으로 전달한다. */
@@ -24,12 +24,17 @@ export const AssistantRequestModal: React.FC<AssistantRequestModalProps> = ({ se
   useBackOverlay(true, onClose);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const count = requestableTickets(set).length;
+  const checkCount = requestableTickets(set, 'check').length;
+  const buyCount = requestableTickets(set, 'buy').length;
   const canShare = canShareText();
 
   const run = async (kind: AssistantRequestKind, mode: 'send' | 'copy') => {
     setStatus(null);
     setError(null);
+    if (kind === 'buy' && buyCount === 0) {
+      window.alert('구매 요청은 실구매 체크한 번호로 보냅니다.\n번호 카드에서 구매할 번호를 "실구매 체크"한 뒤 다시 눌러 주세요.');
+      return;
+    }
     const text = buildAssistantRequestText(set, kind);
     const title = `${set.targetRound}회차 ${kind === 'check' ? '매진 확인' : '구매'} 요청`;
     try {
@@ -71,12 +76,12 @@ export const AssistantRequestModal: React.FC<AssistantRequestModalProps> = ({ se
         </div>
 
         <div className="strategy-modal-body" style={{ fontSize: 13, gap: 12 }}>
-          {count === 0 ? (
-            <div className="muted">구매 표시가 없는 번호가 없습니다.</div>
+          {checkCount === 0 ? (
+            <div className="muted">보낼 번호가 없습니다.</div>
           ) : (
             <>
               <div className="muted">
-                구매 표시가 없는 {count}개 번호로 요청 문구를 만들어 AI 비서 앱으로 보냅니다.
+                저장한 {checkCount}개 번호(실구매 체크 {buyCount}개)로 요청 문구를 만들어 AI 비서 앱으로 보냅니다.
               </div>
               {KINDS.map((k) => (
                 <div key={k.kind} className="stack-xs" style={{ gap: 6 }}>

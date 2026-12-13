@@ -93,39 +93,54 @@ function makeSet(plan: PurchasePlan, mark?: (t: GeneratedPensionTicket, i: numbe
 }
 
 describe('720PGC AI assistant request text (Phase 11)', () => {
-  it('check request lists every unpurchased number, the sheet count and the result format, without alternatives', () => {
+  it('check request lists every saved number with its alternatives, the sheet count and the result format', () => {
     const set = makeSet(planOf(10, 'singleTicket'));
     const text = buildAssistantRequestText(set, 'check');
     expect(text).toContain('1300회차');
     expect(text).toContain('구매는 하지 않습니다');
     expect(text).toContain('[번호] 10개 · 10장 · 10,000원');
-    for (const t of set.tickets) expect(text).toContain(`${t.group}조 ${t.digits.join('')}`);
+    for (const t of set.tickets) {
+      expect(text).toContain(`${t.group}조 ${t.digits.join('')}`);
+      const alt = t.backups.map((b) => `${b.group}조 ${b.digits.join('')}`).join(', ');
+      expect(text).toContain(`대안 번호도 확인: ${alt}`);
+    }
     expect(text).not.toContain('매진이면 이 순서로 대체');
     expect(text).toContain('[결과]');
   });
 
-  it('buy request adds the alternatives in order, the cap and the confirmation before payment', () => {
-    const set = makeSet(planOf(10, 'singleTicket'));
+  it('check request includes numbers already marked as purchased', () => {
+    const set = makeSet(planOf(10, 'singleTicket'), (t, i) => (i < 2 ? { ...t, purchased: true } : t));
+    expect(requestableTickets(set, 'check')).toHaveLength(10);
+    expect(buildAssistantRequestText(set, 'check')).toContain('[번호] 10개');
+  });
+
+  it('buy request sends only the purchase-checked numbers with alternatives, the cap and the confirmation before payment', () => {
+    const set = makeSet(planOf(10, 'singleTicket'), (t, i) => (i < 3 ? { ...t, purchased: true } : t));
+    expect(requestableTickets(set, 'buy')).toHaveLength(3);
     const text = buildAssistantRequestText(set, 'buy');
     expect(text).toContain('구매해 주세요');
-    expect(text).toContain('10,000원 안에서 진행');
+    expect(text).toContain('[번호] 3개 · 3장 · 3,000원');
+    expect(text).toContain('3,000원 안에서 진행');
     expect(text).toContain('결제 전에 번호와 금액을 저에게 확인받아 주세요');
     const first = set.tickets[0];
     const alt = first.backups.map((b) => `${b.group}조 ${b.digits.join('')}`).join(', ');
     expect(text).toContain(`매진이면 이 순서로 대체: ${alt}`);
+    expect(text).not.toContain(set.tickets[5].digits.join(''));
   });
 
-  it('skips numbers already marked as purchased and counts 1~5조 sets as 5 sheets', () => {
+  it('has no buy targets when nothing is purchase-checked, and counts 1~5조 sets as 5 sheets', () => {
+    const none = makeSet(planOf(10, 'singleTicket'));
+    expect(requestableTickets(none, 'buy')).toHaveLength(0);
     const set = makeSet(planOf(10, 'allGroupsSet'), (t, i) => (i < 2 ? { ...t, purchased: true } : t));
-    expect(requestableTickets(set)).toHaveLength(8);
     const text = buildAssistantRequestText(set, 'buy');
-    expect(text).toContain('[번호] 8개 · 40장 · 40,000원');
+    expect(text).toContain('[번호] 2개 · 10장 · 10,000원');
     expect(text).toContain('1~5조 세트');
-    expect(text).not.toContain(set.tickets[0].digits.join(''));
   });
 
   it('contains no account or payment details', () => {
-    const text = buildAssistantRequestText(makeSet(planOf(10, 'singleTicket')), 'buy');
-    expect(text).not.toMatch(/@|비밀번호|password|token|카드번호/i);
+    const set = makeSet(planOf(10, 'singleTicket'), (t) => ({ ...t, purchased: true }));
+    for (const kind of ['check', 'buy'] as const) {
+      expect(buildAssistantRequestText(set, kind)).not.toMatch(/@|비밀번호|password|token|카드번호/i);
+    }
   });
 });
