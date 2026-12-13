@@ -454,7 +454,9 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                               label: '매진 확인',
                               build: () => ({
                                 text: buildAssistantRequestText(set, 'check'),
-                                fileName: `p720-${set.targetRound}-check.txt`,
+                                title: 'AI 비서 매진 확인 요청',
+                                right: `연금복권 ${set.targetRound}회`,
+                                fileName: `p720-${set.targetRound}-check.png`,
                               }),
                             },
                             {
@@ -465,7 +467,9 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                   ? null
                                   : {
                                       text: buildAssistantRequestText(set, 'buy'),
-                                      fileName: `p720-${set.targetRound}-buy.txt`,
+                                      title: 'AI 비서 구매 요청',
+                                      right: `연금복권 ${set.targetRound}회`,
+                                      fileName: `p720-${set.targetRound}-buy.png`,
                                     },
                               onEmpty: () =>
                                 window.alert(

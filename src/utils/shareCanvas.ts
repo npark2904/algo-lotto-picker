@@ -229,57 +229,13 @@ export function canCopyImage(): boolean {
   );
 }
 
-/** 공유 시트를 연다. 사용자가 닫으면 'cancelled'. */
-export async function shareImageFile(file: File, title: string): Promise<'shared' | 'cancelled'> {
-  try {
-    await navigator.share({ files: [file], title });
-    return 'shared';
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
-    throw err;
-  }
-}
-
 /**
- * 글자를 파일로 만든다(피클처럼 공유로 파일만 받는 앱용). 받는 앱이 글자 파일(text/plain)을 거르는
- * 경우가 있어 application/octet-stream을 먼저 쓰고, 기기가 그 형식을 공유하지 못하면 text/plain을 쓴다.
+ * 공유 시트를 연다. 사용자가 닫으면 'cancelled'.
+ * title을 주지 않으면 이미지만 보낸다(받는 앱이 제목·글자가 붙은 공유를 거르는 경우가 있다).
  */
-const TEXT_FILE_TYPES = ['application/octet-stream', 'text/plain'];
-
-function makeShareableTextFile(text: string, fileName: string): File | null {
-  for (const type of TEXT_FILE_TYPES) {
-    const file = new File([text], fileName, { type });
-    if (canShareImageFile(file)) return file;
-  }
-  return null;
-}
-
-export function canShareTextFile(): boolean {
-  return makeShareableTextFile('x', 'x.txt') !== null;
-}
-
-/** 글자를 파일로 공유 시트에 보낸다(안드로이드의 EXTRA_STREAM, 글자는 같이 보내지 않는다). 사용자가 닫으면 'cancelled'. */
-export async function shareTextFile(text: string, fileName: string): Promise<'shared' | 'cancelled'> {
-  const file = makeShareableTextFile(text, fileName);
-  if (!file) throw new Error('이 기기에서는 파일로 공유할 수 없습니다.');
+export async function shareImageFile(file: File, title?: string): Promise<'shared' | 'cancelled'> {
   try {
-    await navigator.share({ files: [file] });
-    return 'shared';
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
-    throw err;
-  }
-}
-
-export function canShareText(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-}
-
-/** 글자만 공유 시트로 보낸다. 사용자가 닫으면 'cancelled'. */
-export async function shareText(text: string): Promise<'shared' | 'cancelled'> {
-  try {
-    // 제목(subject)은 보내지 않는다. 받는 앱이 제목이 붙은 공유를 처리하지 못하는 경우가 있다.
-    await navigator.share({ text });
+    await navigator.share(title ? { files: [file], title } : { files: [file] });
     return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';

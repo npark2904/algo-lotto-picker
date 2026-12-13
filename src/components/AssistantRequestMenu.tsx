@@ -1,21 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Send } from 'lucide-react';
-import {
-  canShareText,
-  canShareTextFile,
-  copyPlainText,
-  shareText,
-  shareTextFile,
-} from '../utils/shareCanvas';
+import { canCopyImage, canShareImageFile, copyImageBlob, downloadBlob, shareImageFile } from '../utils/shareCanvas';
+import { renderRequestImage } from '../utils/requestImage';
 
 export const ASSISTANT_MENU_LABEL = 'AI비서(피클/뮤즈)에게 요청하기';
 
 export interface AssistantMenuItem {
   key: string;
   label: string;
-  /** 보낼 문구를 만든다. 보낼 것이 없으면 null(이때 onEmpty가 있으면 호출한다). */
-  build: () => { text: string; fileName: string } | null;
+  /**
+   * 보낼 요청을 만든다. 보낼 것이 없으면 null(이때 onEmpty가 있으면 호출한다).
+   * text는 이미지에 그릴 요청 문구, title·right는 이미지 맨 위 띠의 제목과 오른쪽 글자, fileName은 .png 이름.
+   */
+  build: () => { text: string; title: string; right: string; fileName: string } | null;
   onEmpty?: () => void;
 }
 
@@ -27,8 +25,9 @@ interface AssistantRequestMenuProps {
 }
 
 /**
- * "AI비서(피클/뮤즈)에게 요청하기" 드롭다운. 항목을 고르면 요청 문구를 기기 공유 창으로 보내고,
- * 공유 창이 없는 기기에서는 복사한다. 카드의 overflow에 잘리지 않도록 메뉴는 body에 띄운다.
+ * "AI비서(피클/뮤즈)에게 요청하기" 드롭다운. 항목을 고르면 요청 문구를 이미지 한 장으로 그려 기기 공유 창으로 보낸다.
+ * (피클은 공유로 글자를 받지 않아 글자 대신 이미지만 보낸다.) 공유 창이 없는 기기에서는 이미지를 복사하고,
+ * 복사도 안 되면 내려받는다. "… 이미지 저장"은 공유 대신 이미지를 기기에 저장한다. 카드의 overflow에 잘리지 않도록 메뉴는 body에 띄운다.
  */
 export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ items, ariaLabel, small }) => {
   const btnRef = useRef<HTMLButtonElement | null>(null);
@@ -89,7 +88,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
     };
   }, [open]);
 
-  const pick = async (item: AssistantMenuItem, mode: 'text' | 'file' | 'copy' = 'text') => {
+  const pick = async (item: AssistantMenuItem, mode: 'share' | 'save' = 'share') => {
     setStatus(null);
     setError(null);
     const built = item.build();
@@ -99,18 +98,19 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       return;
     }
     try {
-      if (mode === 'file' && canShareTextFile()) {
-        const r = await shareTextFile(built.text, built.fileName);
+      const { blob, file } = await renderRequestImage(built.text, built.title, built.right, built.fileName);
+      if (mode === 'share' && canShareImageFile(file)) {
+        const r = await shareImageFile(file);
         if (r === 'shared') close();
         return;
       }
-      if (mode === 'text' && canShareText()) {
-        const r = await shareText(built.text);
-        if (r === 'shared') close();
+      if (mode === 'share' && canCopyImage()) {
+        await copyImageBlob(blob);
+        setStatus('요청 이미지를 복사했습니다. AI 비서 앱에 붙여넣어 보내세요.');
         return;
       }
-      await copyPlainText(built.text);
-      setStatus('요청 문구를 복사했습니다. AI 비서 앱에 붙여넣어 보내세요.');
+      downloadBlob(blob, built.fileName);
+      setStatus('요청 이미지를 저장했습니다. AI 비서 앱에서 이 이미지를 보내세요.');
     } catch (err) {
       setError(err instanceof Error ? err.message : '처리하지 못했습니다. 잠시 후 다시 시도해 주세요.');
     }
@@ -156,38 +156,18 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                 {it.label}
               </button>
             ))}
-            {canShareTextFile() && (
-              <>
-                <div className="assistant-menu-sep" role="separator" />
-                {items.map((it) => (
-                  <button
-                    key={`file-${it.key}`}
-                    type="button"
-                    role="menuitem"
-                    className="assistant-menu-item assistant-menu-copy"
-                    onClick={() => void pick(it, 'file')}
-                  >
-                    피클용 {it.label} (파일)
-                  </button>
-                ))}
-              </>
-            )}
-            {canShareText() && (
-              <>
-                <div className="assistant-menu-sep" role="separator" />
-                {items.map((it) => (
-                  <button
-                    key={`copy-${it.key}`}
-                    type="button"
-                    role="menuitem"
-                    className="assistant-menu-item assistant-menu-copy"
-                    onClick={() => void pick(it, 'copy')}
-                  >
-                    {it.label} 문구 복사
-                  </button>
-                ))}
-              </>
-            )}
+            <div className="assistant-menu-sep" role="separator" />
+            {items.map((it) => (
+              <button
+                key={`save-${it.key}`}
+                type="button"
+                role="menuitem"
+                className="assistant-menu-item assistant-menu-copy"
+                onClick={() => void pick(it, 'save')}
+              >
+                {it.label} 이미지 저장
+              </button>
+            ))}
             {status && (
               <div role="status" className="assistant-menu-note" style={{ color: '#6ee7b7' }}>
                 {status}

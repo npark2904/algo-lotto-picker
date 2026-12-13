@@ -419,7 +419,12 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                           build: () => {
                                             const text = buildLottoAssistantRequestText(set.targetRound, slip);
                                             return text
-                                              ? { text, fileName: `lotto-${set.targetRound}-slip${slip.slipNo}-buy.txt` }
+                                              ? {
+                                                  text,
+                                                  title: 'AI 비서 구매 요청',
+                                                  right: `로또 ${set.targetRound}회 · 용지 ${slip.slipNo}`,
+                                                  fileName: `lotto-${set.targetRound}-slip${slip.slipNo}-buy.png`,
+                                                }
                                               : null;
                                           },
                                         },

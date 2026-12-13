@@ -1468,7 +1468,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                           },
                           'check',
                         ),
-                        fileName: `p720-${nextRound}-check.txt`,
+                        title: 'AI 비서 매진 확인 요청',
+                        right: `연금복권 ${nextRound}회`,
+                        fileName: `p720-${nextRound}-check.png`,
                       }),
                     },
                   ]}
