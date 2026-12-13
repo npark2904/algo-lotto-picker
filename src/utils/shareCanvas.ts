@@ -240,23 +240,30 @@ export async function shareImageFile(file: File, title: string): Promise<'shared
   }
 }
 
-/** 글자를 .txt 파일로 만든다(피클처럼 공유로 파일만 받는 앱용). */
-export function makeTextFile(text: string, fileName: string): File {
-  return new File([text], fileName, { type: 'text/plain' });
+/**
+ * 글자를 파일로 만든다(피클처럼 공유로 파일만 받는 앱용). 받는 앱이 글자 파일(text/plain)을 거르는
+ * 경우가 있어 application/octet-stream을 먼저 쓰고, 기기가 그 형식을 공유하지 못하면 text/plain을 쓴다.
+ */
+const TEXT_FILE_TYPES = ['application/octet-stream', 'text/plain'];
+
+function makeShareableTextFile(text: string, fileName: string): File | null {
+  for (const type of TEXT_FILE_TYPES) {
+    const file = new File([text], fileName, { type });
+    if (canShareImageFile(file)) return file;
+  }
+  return null;
 }
 
 export function canShareTextFile(): boolean {
-  try {
-    return canShareImageFile(makeTextFile('x', 'x.txt'));
-  } catch {
-    return false;
-  }
+  return makeShareableTextFile('x', 'x.txt') !== null;
 }
 
-/** 글자를 .txt 파일로 공유 시트에 보낸다(안드로이드의 EXTRA_STREAM). 사용자가 닫으면 'cancelled'. */
+/** 글자를 파일로 공유 시트에 보낸다(안드로이드의 EXTRA_STREAM, 글자는 같이 보내지 않는다). 사용자가 닫으면 'cancelled'. */
 export async function shareTextFile(text: string, fileName: string): Promise<'shared' | 'cancelled'> {
+  const file = makeShareableTextFile(text, fileName);
+  if (!file) throw new Error('이 기기에서는 파일로 공유할 수 없습니다.');
   try {
-    await navigator.share({ files: [makeTextFile(text, fileName)] });
+    await navigator.share({ files: [file] });
     return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';

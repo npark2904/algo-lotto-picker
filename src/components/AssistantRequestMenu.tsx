@@ -89,7 +89,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
     };
   }, [open]);
 
-  const pick = async (item: AssistantMenuItem, asFile = false) => {
+  const pick = async (item: AssistantMenuItem, mode: 'text' | 'file' | 'copy' = 'text') => {
     setStatus(null);
     setError(null);
     const built = item.build();
@@ -99,12 +99,12 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       return;
     }
     try {
-      if (asFile && canShareTextFile()) {
+      if (mode === 'file' && canShareTextFile()) {
         const r = await shareTextFile(built.text, built.fileName);
         if (r === 'shared') close();
         return;
       }
-      if (!asFile && canShareText()) {
+      if (mode === 'text' && canShareText()) {
         const r = await shareText(built.text);
         if (r === 'shared') close();
         return;
@@ -165,9 +165,25 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                     type="button"
                     role="menuitem"
                     className="assistant-menu-item assistant-menu-copy"
-                    onClick={() => void pick(it, true)}
+                    onClick={() => void pick(it, 'file')}
                   >
                     피클용 {it.label} (파일)
+                  </button>
+                ))}
+              </>
+            )}
+            {canShareText() && (
+              <>
+                <div className="assistant-menu-sep" role="separator" />
+                {items.map((it) => (
+                  <button
+                    key={`copy-${it.key}`}
+                    type="button"
+                    role="menuitem"
+                    className="assistant-menu-item assistant-menu-copy"
+                    onClick={() => void pick(it, 'copy')}
+                  >
+                    {it.label} 문구 복사
                   </button>
                 ))}
               </>
