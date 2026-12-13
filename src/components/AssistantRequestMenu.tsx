@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Send } from 'lucide-react';
 import { canCopyImage, canShareImageFile, copyImageBlob, downloadBlob, shareImageFile } from '../utils/shareCanvas';
 import { renderRequestImage } from '../utils/requestImage';
+import { copyImageWhenReady, isDesktopDevice } from '../utils/desktopShare';
 
 export const ASSISTANT_MENU_LABEL = 'AI비서(피클/뮤즈)에게 요청하기';
 
@@ -25,9 +26,11 @@ interface AssistantRequestMenuProps {
 }
 
 /**
- * "AI비서(피클/뮤즈)에게 요청하기" 드롭다운. 항목을 고르면 요청 문구를 이미지 한 장으로 그려 기기 공유 창으로 보낸다.
- * (피클은 공유로 글자를 받지 않아 글자 대신 이미지만 보낸다.) 공유 창이 없는 기기에서는 이미지를 복사하고,
- * 복사도 안 되면 내려받는다. "… 이미지 저장"은 공유 대신 이미지를 기기에 저장한다. 카드의 overflow에 잘리지 않도록 메뉴는 body에 띄운다.
+ * "AI비서(피클/뮤즈)에게 요청하기" 드롭다운. 항목을 고르면 요청 문구를 이미지 한 장으로 그린다.
+ * (피클은 공유로 글자를 받지 않아 글자 대신 이미지만 보낸다.)
+ * - PC: 클립보드 복사만 한다. 비서 대화창에 붙여넣어 보낸다.
+ * - 휴대폰·태블릿: 기기 공유 창으로 보낸다. 공유 창이 없으면 이미지를 복사하고, 복사도 안 되면 내려받는다.
+ *   "… 이미지 저장"은 공유 대신 이미지를 기기에 저장한다. 카드의 overflow에 잘리지 않도록 메뉴는 body에 띄운다.
  */
 export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ items, ariaLabel, small }) => {
   const btnRef = useRef<HTMLButtonElement | null>(null);
@@ -37,6 +40,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
   const [error, setError] = useState<string | null>(null);
   const openedAt = useRef(0);
   const open = pos !== null;
+  const desktop = isDesktopDevice();
 
   const close = () => {
     setPos(null);
@@ -98,6 +102,17 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       return;
     }
     try {
+      if (desktop) {
+        if (!canCopyImage()) {
+          setError('이 브라우저는 이미지 복사를 지원하지 않습니다. Chrome이나 Edge에서 열어 주세요.');
+          return;
+        }
+        await copyImageWhenReady(
+          renderRequestImage(built.text, built.title, built.right, built.fileName).then((r) => r.blob),
+        );
+        setStatus('요청 이미지를 복사했습니다. AI 비서 대화창에 붙여넣어(Ctrl+V) 보내세요.');
+        return;
+      }
       const { blob, file } = await renderRequestImage(built.text, built.title, built.right, built.fileName);
       if (mode === 'share' && canShareImageFile(file)) {
         const r = await shareImageFile(file);
@@ -153,21 +168,25 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                 className="assistant-menu-item"
                 onClick={() => void pick(it)}
               >
-                {it.label}
+                {desktop ? `${it.label} 이미지 복사` : it.label}
               </button>
             ))}
-            <div className="assistant-menu-sep" role="separator" />
-            {items.map((it) => (
-              <button
-                key={`save-${it.key}`}
-                type="button"
-                role="menuitem"
-                className="assistant-menu-item assistant-menu-copy"
-                onClick={() => void pick(it, 'save')}
-              >
-                {it.label} 이미지 저장
-              </button>
-            ))}
+            {!desktop && (
+              <>
+                <div className="assistant-menu-sep" role="separator" />
+                {items.map((it) => (
+                  <button
+                    key={`save-${it.key}`}
+                    type="button"
+                    role="menuitem"
+                    className="assistant-menu-item assistant-menu-copy"
+                    onClick={() => void pick(it, 'save')}
+                  >
+                    {it.label} 이미지 저장
+                  </button>
+                ))}
+              </>
+            )}
             {status && (
               <div role="status" className="assistant-menu-note" style={{ color: '#6ee7b7' }}>
                 {status}
