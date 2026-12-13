@@ -2,7 +2,7 @@
 
 > 이 저장소의 목표, 구조, 주요 설계 결정, 실행·검증 방법을 한 번에 파악하기 위한 기준 문서입니다.
 > 알고리즘의 원리는 [ALGORITHM_ARCHITECTURE.md](ALGORITHM_ARCHITECTURE.md), 알고리즘을 추가하는 절차는 [ALGORITHM_EXTENSION_GUIDE.md](ALGORITHM_EXTENSION_GUIDE.md)를 봅니다.
-> 마지막 갱신: 2026-12-11 (PRO 자동화 작업 Phase 1~5 반영, 작업 기록은 `doc/phase_reports/`).
+> 마지막 갱신: 2026-12-13 (현재 코드 기준. 개발 계획은 [PLAN.md](PLAN.md), 결정·측정 기록은 [WORKLOG.md](WORKLOG.md), 사용자 확인 목록은 [TESTING.md](TESTING.md)).
 
 ---
 
@@ -12,6 +12,7 @@
 
 - **분석(무료):** 기간별 출현 통계, 평균 수렴 주기(`W*`), 내 직감 적중 통계.
 - **번호 만들기(무료):** 4단계 마법사(아래 4.2)에서 전략·구매 계획·번호 배치를 직접 정하고, 같은 설정으로 과거 회차에 돌려 보는 검증(백테스트)을 합니다.
+- **결과 확인(무료):** 저장한 번호를 당첨번호와 맞춰 보고, 구매 안 한 게임을 지우고, 번호를 이미지 한 장으로 공유합니다(4.7).
 - **PRO 자동 기능:** 무료 사용자가 손으로 할 수 있는 설정을 **자동으로 찾아서 넣어 주는 것**뿐입니다. PRO만 쓰는 엔진이나 알고리즘은 없습니다. 비PRO에게는 버튼이 보이지 않습니다(`ProActionButton`은 PRO일 때만 그립니다. 사용자 결정 2026-12-12).
 - **표현 원칙:** 화면 문구에 "정확도 향상", "당첨 보장", "회수율 상승"을 쓰지 않습니다. 자동 기능은 "과거 구간에서 성적이 좋았던 설정을 찾는다"고만 말합니다. 1~1,253회 실험에서 어떤 점수 전략도 무작위와 구별되지 않았습니다(`HANDOFF_PRO_AUTOMATION.md` 6절). 실제로 결과를 바꾸는 것은 **번호 배치 구조**(분산 배치)입니다.
 
@@ -39,7 +40,8 @@ lottoPGC/
 ├── index.html, 720pgc.html          # 두 앱의 진입 HTML
 ├── vite.config.ts                   # APP_TARGET(lotto | 720pgc)에 따라 base(/lotto/, /720pgc/)와 입력 결정, 개발용 /api 미들웨어 연결
 ├── data/                            # 개발용 데이터(lotto_draws.json, p720_draws.json, 개발용 사용자 상태)
-├── doc/                             # 문서. phase_reports/ 에 단계별 작업 보고
+├── doc/                             # 문서(PLAN, WORKLOG, TESTING, specs/). phase_reports/·HANDOFF는 Phase 1~6 기록
+├── .github/workflows/               # 당첨 번호 동기화 수동 실행(workflow_dispatch)만 있음. 예약 실행은 없앰
 ├── php/lotto/api/                   # 운영 API: index.php(action=draws|sync|entropy|user-state), lib/LottoService.php, schema.sql
 ├── php/720pgc/api/                  # 연금복권 운영 API
 ├── public/, public-720pgc/          # 아이콘, manifest, 서비스 워커(PWA)
@@ -48,7 +50,7 @@ lottoPGC/
 │   ├── build-release.mjs            # release/lotto, release/720pgc 클린 빌드
 │   ├── deploy-ftp.mjs               # .env 설정으로 FTP 업로드(요청 시에만 실행)
 │   ├── sync-p720-draws.mjs
-│   └── research/lotto_research.ts   # 연구 실험 스크립트(분산 배치·새 알고리즘의 참조 구현)와 결과 원본
+│   └── research/                    # 연구·측정 스크립트와 보고서(*_report.md). 결정의 근거 수치가 여기 있음
 ├── server/                          # 개발용 Node 미들웨어: lottoService, p720Service, entropyService, authMockService, devJsonFile(data/*.json 안전한 읽기·쓰기)
 └── src/
     ├── App.tsx                      # 상단 메뉴, 사용자 상태(불러오기·저장), 번호 생성 연결
@@ -66,16 +68,16 @@ lottoPGC/
     │   ├── backtest.ts              # 인과적 워크포워드 백테스트(회차 t는 t-1까지만 사용)
     │   ├── roundHitProbability.ts   # 무작위 추첨 기준 "회차 당첨 확률"(몬테카를로)
     │   ├── planRoundEvaluator.ts    # 최적화기용 회차 평가(분산 배치 접두 재사용)
-    │   ├── strategyOptimizer.ts     # 예전 자동 용지별 배분 엔진. 로또 화면에서는 Phase 7에 제거했고, 공유 Worker 클라이언트가 import해서 Phase 9까지 남김
     │   ├── ratioOptimizer.ts        # 자동 전략 찾기의 엔진(p720과 공유)
     │   ├── autoArrangement.ts       # 후보 번호 개수 규칙(최댓값 − 0.5%p)을 측정·검증하는 함수
     │   ├── autoSetup.ts             # 원클릭 자동 설정
+    │   ├── crowdScore.ts            # 고배당 옵션의 군중도 모델(상수)
     │   └── convergence.ts, frequency.ts, personalLuck.ts
-    ├── hooks/                       # useArrangementMetric, useAutoArrangement
-    ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, BacktestTab
-    ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts, ratioSearch.worker.ts·ratioSearchParallel.ts(로또 전용 병렬 탐색)
-    ├── utils/                       # purchasePlan(계획 정규화), combinatorics(필터·채점), secureRng, strategyRatio …
-    └── p720/                        # 연금복권 720+ 앱(로또 작업에서 수정하지 않음)
+    ├── hooks/                       # useArrangementMetric, useAutoDrawSync(접속 시 최신 회차 자동 갱신)
+    ├── components/                  # 화면. 3단계 카드는 StrategyScoreCard, ArrangementCard, BacktestTab. 결과 확인은 SavedTab, 공유 창은 ShareImageModal
+    ├── workers/                     # optimizer.worker.ts, optimizerWorkerClient.ts, ratioSearch.worker.ts·ratioSearchParallel.ts(로또 병렬 탐색), p720RatioSearch*.ts(연금복권 병렬 탐색)
+    ├── utils/                       # purchasePlan(계획 정규화), combinatorics(필터·채점), secureRng, strategyRatio, userStateMigration, drawFreshness, savedTicketEdit, shareCanvas·shareLotto …
+    └── p720/                        # 연금복권 720+ 앱(같은 구조. utils/shareP720, utils/savedTickets, analytics 별도)
 ```
 
 ---
@@ -113,6 +115,7 @@ lottoPGC/
 - **점수 동점 처리:** 커버 정도가 같은 후보 사이에서는 점수 상위 9개 번호를 먼저 고릅니다(`numberBonus`). 회차 당첨 확률은 바뀌지 않고, 점수 전략이 어떤 번호끼리 묶일지를 정합니다.
 - **집중 배치:** 점수 순서대로 조합을 고르는 예전 방식입니다.
 - 점수 전략은 "어떤 번호가 후보에 드는가"(후보가 45개 미만일 때)와 "어떤 번호끼리 묶이는가"를 정합니다.
+- **선택 기능(둘 다 기본 끔):** 고급 설정의 "최근 가중 반감기"(시간 감쇠, 26·52·104·208회)와 번호 배치 카드의 "다른 사람과 덜 겹치는 번호 고르기"(고배당, 보통·강하게)입니다. 당첨 확률은 바꾸지 않습니다. 고배당을 켜면 번호 계산이 약 2.5~3.7배 느립니다.
 - 화면의 "회차 당첨 확률"은 무작위 추첨 기준의 구조적 확률입니다(`estimateRoundHitProbability`).
 
 ### 4.4 검증(백테스트)과 자동 탐색의 공통 규칙
@@ -130,6 +133,16 @@ lottoPGC/
 ### 4.6 난수
 - 실제 번호 생성은 OS 하드웨어 난수(`crypto.getRandomValues`)와 NIST Randomness Beacon 펄스를 XOR로 결합합니다(`secureRng.ts`, 엔트로피 API).
 - 테스트와 백테스트, 분산 배치 탐색은 시드를 고정해 결과를 재현할 수 있게 합니다.
+
+### 4.7 결과 확인: 삭제 모드와 이미지 공유 (로또·연금복권 공통 구조)
+- **채점:** 저장 세트(`SavedTicketSet`, 연금복권 `SavedPensionTicketSet`)를 당첨번호와 맞춥니다. 로또는 `evaluateMatchRank`, 연금복권은 `evaluateGeneratedTicket`입니다. 저장은 사용자 상태에 들어가며 새 필드는 선택 필드입니다.
+- **삭제 모드("구매 안한 게임 삭제하기"):** 용지(연금복권은 항목) 전체나 게임 단위로 지웁니다. 당첨된 게임은 잠기고(로또 등수 > 0, 연금복권 당첨금 > 0) 지울 수 없습니다. 규칙은 순수 함수 `removeTicketsFromSets`(`utils/savedTicketEdit.ts`, `p720/utils/savedTickets.ts`)에 있습니다. 남은 게임의 번호(`index`·`slipIndex`)는 다시 매기지 않고, 게임이 모두 지워진 세트는 함께 지웁니다. 한 회차씩 삭제하던 기존 버튼과 "모두 펼치기"는 그대로입니다.
+- **이미지 공유:** 세트 머리글의 "공유" 버튼이 `ShareImageModal`을 엽니다. 라이브러리 없이 canvas로 폭 1080px 이미지 한 장을 그립니다(`utils/shareCanvas.ts` 공용, `shareLotto.ts`·`p720/utils/shareP720.ts`가 세트를 그림 구조로 바꿈). 용지·항목을 2열로 놓고 게임(줄)마다 색(하늘색·연녹색·흰색·검정·노랑)과 글자 막대를 붙여 매장에서 보고 그대로 구매하기 쉽게 합니다. 추첨된 회차는 당첨번호와 일치 표시를 기본으로 넣고 끌 수 있습니다. 공유(Web Share API, 파일 지원 시), 저장, 복사, 텍스트 복사를 제공하고 이미지에 계정 정보는 없습니다.
+
+### 4.8 당첨 번호 갱신
+- 당첨 이력은 서버 `draws`로 읽고, 서버가 동행복권에서 받아 오는 `sync`는 30초 쿨다운이 있습니다.
+- 앱은 접속할 때와 화면에 다시 보일 때(1분에 한 번 이하) `useAutoDrawSync`로 확인합니다. 기대 회차는 첫 회차 반영 시각에서 7일씩 더해 계산합니다(`drawFreshness.ts`: 로또 1회 2002-12-07 21:00 KST, 연금복권 1회 2020-05-07 19:20 KST). 반영 시각이 지났는데 최신 회차가 그보다 낮고 72시간이 지나지 않았으면 `sync`를 한 번 부르고, 실패하면 `draws`를 다시 읽어 다른 접속자가 반영한 이력을 받습니다. 그래도 못 받으면 "최신 회차 업데이트에 실패했습니다. 잠시 후 다시 시도해 주세요."를 보입니다. 성공하면 "최신 N회차까지 자동으로 반영되었습니다."를 보입니다.
+- GitHub Actions는 예약 실행이 없고 수동 실행만 있습니다.
 
 ---
 
@@ -151,7 +164,7 @@ lottoPGC/
 
 ## 6. 작업할 때 지킬 것
 
-- `src/p720/`는 로또 작업에서 수정하지 않습니다. p720이 import하는 공유 파일에는 선택 인자나 새 export만 추가하고, 기존 시그니처와 동작은 바꾸지 않습니다. 공유 파일은 `RatioOptimizerModal`, `StrategyOptimizerModal`, `OptimizerScopeFields`, `NumericInput`, `backNavigation`, `secureRng`, `optimizerTiming`, `optimizerWorkerClient`, `analytics/ratioOptimizer`, `authClient`, `MobileStepNavigator`입니다.
+- 로또와 연금복권이 같이 쓰는 파일은 `RatioOptimizerModal`, `OptimizerScopeFields`, `NumericInput`, `ShareImageModal`, `shareCanvas`, `backNavigation`, `secureRng`, `optimizerTiming`, `optimizerWorkerClient`, `analytics/ratioOptimizer`, `authClient`, `MobileStepNavigator`, `useAutoDrawSync`, `drawFreshness`입니다. 고칠 때는 선택 인자나 새 export로 추가하고, 다른 앱의 기본 문구·동작을 바꾸지 않습니다.
 - 백테스트의 인과성(회차 t는 t-1까지만)을 지킵니다.
 - 저장 상태에 새 필드를 넣을 때는 선택 필드로 두고 기본값을 줍니다.
 - `.env`는 열지 않습니다. 커밋·푸시·배포는 요청이 있을 때만 합니다.

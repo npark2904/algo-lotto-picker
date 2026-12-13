@@ -139,16 +139,13 @@
 - 표시: `averageCrowdMultiplier`로 "다른 구매자가 고를 가능성(추정): 평균 조합의 약 X.XX배"를 계산해 번호 배치 카드에 보여 준다.
 - 저장: 클라이언트 `normalizeArrangement`, `server/lottoService.mjs`, `LottoService.php`가 모두 1·2만 남기고 나머지는 버린다. 요청 캐시 키(`spreadRequestKey`)에 `|c<단계>`가 붙는다.
 
-### 1.5 알고리즘 성적표와 자동 적응 (Phase 7에서 제거)
+### 1.5 제거된 기능
 
-- Phase 5에서 넣은 알고리즘 성적표(`algorithmScoreboard.ts`)와 자동 적응(`adaptiveWeights.ts`)은 Phase 7 G1에서 지웠다.
-- 지운 이유: 모든 알고리즘이 늘 "무작위 범위 안"이어서 표시할 의미가 없었다.
-- 저장 상태에 `activePreset: 'adaptive'`가 있으면 불러올 때 `'custom'`으로 바꾼다(`src/utils/userStateMigration.ts`). 마지막으로 계산된 비율은 그대로 남는다.
-- 원래 계산식은 `doc/phase_reports/PHASE5_REPORT.md`와 커밋 `a7dc214`에 남아 있다.
+- 알고리즘 성적표와 자동 적응은 모든 알고리즘이 늘 "무작위 범위 안"이어서 지웠다. 저장 상태에 `activePreset: 'adaptive'`가 있으면 불러올 때 `'custom'`으로 바꾸고 마지막 비율은 남긴다(`src/utils/userStateMigration.ts`). 원래 계산식은 `doc/phase_reports/PHASE5_REPORT.md`에 있다.
 
 ### 1.6 자동 탐색 엔진
 
-- `strategyOptimizer.ts`(예전 자동 용지별 배분. 로또 화면에서는 Phase 7에 제거)와 `ratioOptimizer.ts`(자동 전략 찾기)는 구매 계획 전체를 `PlanArranger`로 평가합니다. 정렬 첫 키는 당첨 회차 수(`hitRounds`)입니다.
+- `ratioOptimizer.ts`(자동 전략 찾기)는 구매 계획 전체를 `PlanArranger`로 평가합니다. 정렬 첫 키는 당첨 회차 수(`hitRounds`)입니다.
 - 분산 배치에서는 용지별 결과를 표로 미리 계산할 수 없습니다(앞 용지에 좌우됨). 그래서 다음처럼 탐색합니다.
   - 조합 수가 300 이하면 전수 탐색합니다.
   - 넘으면 `spread_local`(모든 용지를 같은 프리셋으로 둔 상태에서 시작해 용지별로 순차 개선)을 씁니다.

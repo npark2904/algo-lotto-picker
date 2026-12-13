@@ -49,7 +49,7 @@
 8. **자동 탐색에 미치는 영향**
    - `ratioOptimizer.ts`는 모달에서 고른 알고리즘만 탐색합니다. 알고리즘이 6개 이상이면 5% 완전 탐색 대신 2단 격자 줌인(10% → 5%)으로 바뀝니다.
    - 로또의 "자동 전략 찾기"는 기본 선택 목록(`BacktestTab.tsx`의 `RATIO_SEARCH_DEFAULT_IDS`)을 따로 둡니다. 기본 꺼짐 알고리즘을 추가하면 여기서 빼 둘지 정합니다.
-   - `strategyOptimizer.ts`와 원클릭 자동 설정은 `PREDICTOR_PRESETS` 전체를 후보로 씁니다. 단독 프리셋 하나가 늘면 탐색 조합도 늘어납니다(용지 3장 집중 배치 기준 P³).
+   - 원클릭 자동 설정은 `PREDICTOR_PRESETS` 전체를 후보로 씁니다. 단독 프리셋 하나가 늘면 비교할 후보도 늘어납니다.
 9. **테스트**
    - 점수 범위(5~98), 결정성, 짧은 이력, 성능, 기간 변경 반응을 검사합니다(예: `phase5Algorithms.test.ts`).
    - 알고리즘 목록을 고정해 둔 테스트(`phase2Bugfixes.test.ts`의 기간 배지 목록)를 함께 고칩니다.
@@ -65,7 +65,7 @@
 4. **기본 가중치·상태 초기화**
    - `src/p720/App.tsx`, `server/p720Service.mjs`, `php/720pgc/api/lib/P720Service.php`의 기본 가중치·활성화 맵 반영
 5. **최적화 엔진 자동 반영 확인**
-   - `src/p720/analytics/ratioOptimizer.ts` 및 `src/p720/analytics/strategyOptimizer.ts`는 `PREDICTOR_LIST`를 동적으로 참조합니다.
+   - `src/p720/analytics/ratioOptimizer.ts`는 `PREDICTOR_LIST`를 동적으로 참조합니다.
 
 ---
 
