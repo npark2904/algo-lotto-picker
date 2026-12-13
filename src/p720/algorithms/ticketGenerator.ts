@@ -53,6 +53,13 @@ export interface GeneratePensionTicketsOptions {
   /** Strategy details shared by every purchase item (evaluation overrides, label, personal-pick use). */
   strategy?: SlotEvaluationInput;
   personalLuck?: PensionPersonalLuckStats | null;
+  /**
+   * `samplingMode: 'top'` only. 0 (default) always takes the highest-scored digit/group. A value such as
+   * 0.25 picks at random among the candidates scored within that fraction of the position's score range
+   * below the best one, so the numbers change on every draw while staying near the top. Suffix coverage
+   * (least-used candidates) and the filters are applied before this, so their guarantees are unchanged.
+   */
+  topBuffer?: number;
 }
 
 const STAT_PREDICTOR_IDS: readonly PredictorId[] = [
@@ -167,6 +174,46 @@ function pickRanked(cands: number[], scores: Record<number, number>, rank: numbe
     return best;
   }
   return [...cands].sort((a, b) => (scores[b] ?? 50) - (scores[a] ?? 50))[r];
+}
+
+/** Score distance below the best that still counts as "near the top" (`fraction` of the full score range). */
+export function topBufferPoints(
+  scores: Record<number, number>,
+  pool: readonly number[],
+  fraction: number | undefined,
+): number {
+  if (!fraction || fraction <= 0 || pool.length < 2) return 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of pool) {
+    const s = scores[v] ?? 50;
+    if (s < lo) lo = s;
+    if (s > hi) hi = s;
+  }
+  return Math.max(0, (hi - lo) * fraction);
+}
+
+/**
+ * `pickRanked` for rank 0 with a buffer: a random candidate among those scoring within `buffer` of the best.
+ * Without a buffer (or for a shifted rank) it is exactly `pickRanked`.
+ */
+function pickRankedBuffered(
+  cands: number[],
+  scores: Record<number, number>,
+  rank: number,
+  buffer: number,
+  rng: () => number,
+): number {
+  if (buffer <= 0 || rank % cands.length !== 0 || cands.length < 2) {
+    return pickRanked(cands, scores, rank);
+  }
+  let best = -Infinity;
+  for (const c of cands) {
+    const s = scores[c] ?? 50;
+    if (s > best) best = s;
+  }
+  const near = cands.filter((c) => (scores[c] ?? 50) >= best - buffer);
+  return near[Math.floor(rng() * near.length)];
 }
 
 function weightedPickOne(
@@ -418,6 +465,7 @@ export function chooseGroupForTicket(
   usePersonal: boolean,
   samplingMode: 'weighted' | 'top',
   rng: () => number,
+  topBuffer?: number,
 ): { group: number | null; groups: number[]; groupSource: DigitSource } {
   if (slot.mode === 'allGroupsSet') {
     return { group: null, groups: [1, 2, 3, 4, 5], groupSource: 'STAT' };
@@ -442,11 +490,13 @@ export function chooseGroupForTicket(
     const tag: DigitSource = pickGroupsA.length > 0 ? 'A' : 'B';
     const picked =
       samplingMode === 'top'
-        ? [...srcPool].sort(
-            (a, b) =>
-              (evaluation.compositeScores.group[b] ?? 50) -
-              (evaluation.compositeScores.group[a] ?? 50),
-          )[0]
+        ? pickRankedBuffered(
+            srcPool,
+            evaluation.compositeScores.group,
+            0,
+            topBufferPoints(evaluation.compositeScores.group, srcPool, topBuffer),
+            rng,
+          )
         : weightedPickOne(srcPool, evaluation.compositeScores.group, rng, 14);
     return { group: picked, groups: [picked], groupSource: tag };
   }
@@ -464,7 +514,7 @@ export function chooseGroupForTicket(
 
   const chosen =
     samplingMode === 'top'
-      ? [...pool].sort((a, b) => (scoresToUse[b] ?? 50) - (scoresToUse[a] ?? 50))[0]
+      ? pickRankedBuffered(pool, scoresToUse, 0, topBufferPoints(scoresToUse, pool, topBuffer), rng)
       : weightedPickOne(pool, scoresToUse, rng, 12);
 
   return { group: chosen, groups: [chosen], groupSource: 'STAT' };
@@ -487,6 +537,8 @@ export function generateSingleSixDigits(params: {
   samplingMode: 'weighted' | 'top';
   rng: () => number;
   comboOffset: number;
+  /** See `GeneratePensionTicketsOptions.topBuffer`. */
+  topBuffer?: number;
 }): { digits: SixDigits; sources: [DigitSource, DigitSource, DigitSource, DigitSource, DigitSource, DigitSource]; score: number } {
   const {
     mask,
@@ -505,6 +557,7 @@ export function generateSingleSixDigits(params: {
     samplingMode,
     rng,
     comboOffset,
+    topBuffer,
   } = params;
   const restrictSuffix = totalCombos >= 2;
 
@@ -525,6 +578,13 @@ export function generateSingleSixDigits(params: {
   // Precompute personal candidate pools for mask-ON positions
   const anyPickPoolA = Object.keys(freq.anyDigitFreqA).map(Number);
   const anyPickPoolB = Object.keys(freq.anyDigitFreqB).map(Number);
+
+  // Per position: how far below the best score still counts as near the top (0 = always the best).
+  const bufferByPos = DIGIT_POSITIONS.map((pos) =>
+    samplingMode === 'top'
+      ? topBufferPoints(pureStatScores.digits[pos], poolsByPos[pos], topBuffer)
+      : 0,
+  );
 
   const pickDigitAtPos = (
     pos: DigitPos,
@@ -565,7 +625,7 @@ export function generateSingleSixDigits(params: {
           }
           if (samplingMode === 'top') {
             return {
-              digit: pickRanked(chosenPool, digitScores, deterministicRankIdx),
+              digit: pickRankedBuffered(chosenPool, digitScores, deterministicRankIdx, bufferByPos[pos], rng),
               source: srcTag,
             };
           }
@@ -602,7 +662,7 @@ export function generateSingleSixDigits(params: {
           }
           if (samplingMode === 'top') {
             return {
-              digit: pickRanked(chosenPool, digitScores, deterministicRankIdx),
+              digit: pickRankedBuffered(chosenPool, digitScores, deterministicRankIdx, bufferByPos[pos], rng),
               source: srcTag,
             };
           }
@@ -631,7 +691,7 @@ export function generateSingleSixDigits(params: {
 
     if (samplingMode === 'top') {
       return {
-        digit: pickRanked(cands, condScores, deterministicRankIdx),
+        digit: pickRankedBuffered(cands, condScores, deterministicRankIdx, bufferByPos[pos], rng),
         source: 'STAT',
       };
     }
@@ -985,6 +1045,7 @@ export function generatePensionTickets(
         samplingMode,
         rng,
         comboOffset: globalComboIdx,
+        topBuffer: options.topBuffer,
       });
 
       const digitKey = digits.join('');
@@ -1002,6 +1063,7 @@ export function generatePensionTickets(
         usePersonal,
         samplingMode,
         rng,
+        options.topBuffer,
       );
 
       const metrics = computePensionMetrics(digits);

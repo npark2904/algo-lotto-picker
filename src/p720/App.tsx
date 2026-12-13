@@ -113,6 +113,9 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   personalCondenser: true,
 };
 
+/** 최종 번호 생성의 상위권 버퍼(자리별 점수 폭 대비 비율). 0이면 항상 최고점 숫자만 쓴다. */
+const FINAL_TICKET_TOP_BUFFER = 0.25;
+
 const DEFAULT_PARAMS: PensionAlgorithmParams = {
   tolerancePct: 2.5,
   convergenceWindowOverride: null,
@@ -563,6 +566,9 @@ const App: React.FC = () => {
       filterConfig,
       {
       samplingMode: 'top',
+      // 최종 번호만: 점수 상위권(자리별 점수 폭의 25% 안)에서 무작위로 골라 새로 뽑을 때마다 번호가 달라진다.
+      // 백테스트·자동 전략 찾기는 버퍼 없이 계산한다.
+      topBuffer: FINAL_TICKET_TOP_BUFFER,
       nistHex: entropyState.nistHex,
       drawsForSynergy: allDraws,
       includeBonus,
