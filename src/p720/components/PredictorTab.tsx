@@ -1468,6 +1468,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                           },
                           'check',
                         ),
+                        fileName: `p720-${nextRound}-check.txt`,
                       }),
                     },
                   ]}

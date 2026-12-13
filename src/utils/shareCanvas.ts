@@ -240,6 +240,30 @@ export async function shareImageFile(file: File, title: string): Promise<'shared
   }
 }
 
+/** 글자를 .txt 파일로 만든다(피클처럼 공유로 파일만 받는 앱용). */
+export function makeTextFile(text: string, fileName: string): File {
+  return new File([text], fileName, { type: 'text/plain' });
+}
+
+export function canShareTextFile(): boolean {
+  try {
+    return canShareImageFile(makeTextFile('x', 'x.txt'));
+  } catch {
+    return false;
+  }
+}
+
+/** 글자를 .txt 파일로 공유 시트에 보낸다(안드로이드의 EXTRA_STREAM). 사용자가 닫으면 'cancelled'. */
+export async function shareTextFile(text: string, fileName: string): Promise<'shared' | 'cancelled'> {
+  try {
+    await navigator.share({ files: [makeTextFile(text, fileName)] });
+    return 'shared';
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+    throw err;
+  }
+}
+
 export function canShareText(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }

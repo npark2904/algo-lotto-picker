@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Send } from 'lucide-react';
-import { canShareText, copyPlainText, shareText } from '../utils/shareCanvas';
+import {
+  canShareText,
+  canShareTextFile,
+  copyPlainText,
+  shareText,
+  shareTextFile,
+} from '../utils/shareCanvas';
 
 export const ASSISTANT_MENU_LABEL = 'AI비서(피클/뮤즈)에게 요청하기';
 
@@ -9,7 +15,7 @@ export interface AssistantMenuItem {
   key: string;
   label: string;
   /** 보낼 문구를 만든다. 보낼 것이 없으면 null(이때 onEmpty가 있으면 호출한다). */
-  build: () => { text: string } | null;
+  build: () => { text: string; fileName: string } | null;
   onEmpty?: () => void;
 }
 
@@ -83,7 +89,7 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
     };
   }, [open]);
 
-  const pick = async (item: AssistantMenuItem, copyOnly = false) => {
+  const pick = async (item: AssistantMenuItem, asFile = false) => {
     setStatus(null);
     setError(null);
     const built = item.build();
@@ -93,7 +99,12 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
       return;
     }
     try {
-      if (!copyOnly && canShareText()) {
+      if (asFile && canShareTextFile()) {
+        const r = await shareTextFile(built.text, built.fileName);
+        if (r === 'shared') close();
+        return;
+      }
+      if (!asFile && canShareText()) {
         const r = await shareText(built.text);
         if (r === 'shared') close();
         return;
@@ -145,18 +156,18 @@ export const AssistantRequestMenu: React.FC<AssistantRequestMenuProps> = ({ item
                 {it.label}
               </button>
             ))}
-            {canShareText() && (
+            {canShareTextFile() && (
               <>
                 <div className="assistant-menu-sep" role="separator" />
                 {items.map((it) => (
                   <button
-                    key={`copy-${it.key}`}
+                    key={`file-${it.key}`}
                     type="button"
                     role="menuitem"
                     className="assistant-menu-item assistant-menu-copy"
                     onClick={() => void pick(it, true)}
                   >
-                    {it.label} 문구 복사
+                    피클용 {it.label} (파일)
                   </button>
                 ))}
               </>
