@@ -251,6 +251,10 @@ export interface GeneratedPensionTicket {
   summary: string;
   backups: BackupCandidate[];
   purchased?: boolean;
+  /** 이 번호 자리에서 매진으로 확인된 번호(`조-6자리`, 1~5조 세트는 `*-6자리`). 최대 30개. */
+  soldOutKeys?: string[];
+  /** 매진 교체 이력(오래된 순). 최대 10개. */
+  replacedFrom?: { group: number | null; digits: SixDigits; at: string }[];
 }
 
 export interface SavedPensionTicketSet {

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowRightLeft,
   Ban,
   BookmarkCheck,
   BookmarkPlus,
@@ -32,6 +33,8 @@ import {
   usesPersonalCondenser,
 } from '../algorithms/registry';
 import { useBackOverlay } from '../../utils/backNavigation';
+import { SoldOutReplacePanel } from './SoldOutReplacePanel';
+import type { ReplacementCandidate } from '../utils/soldOutReplace';
 import type { EntropyPayload } from '../services/dataClient';
 import {
   DIGIT_POS_LABELS,
@@ -132,6 +135,14 @@ interface PredictorTabProps {
   onChangeFilterConfig: (next: PensionFilterConfig) => void;
   onRegenerateTickets: () => void;
   onSaveTickets: (onSaved?: (result: SaveTicketsResult) => void) => void;
+  /** 매진 교체 후보를 만든다(4단계 번호 목록 기준). */
+  onSuggestReplacements: (
+    ticket: GeneratedPensionTicket,
+    count: number,
+    extraExcludeKeys: string[],
+  ) => ReplacementCandidate[];
+  onReplaceTicket: (ticketIndex: number, candidate: ReplacementCandidate) => void;
+  onMarkTicketSoldOut: (ticketIndex: number, key: string) => void;
 }
 
 type PickPaintMode = 'A' | 'B';
@@ -170,6 +181,9 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   onChangeFilterConfig,
   onRegenerateTickets,
   onSaveTickets,
+  onSuggestReplacements,
+  onReplaceTicket,
+  onMarkTicketSoldOut,
 }) => {
   const [paintMode, setPaintMode] = useState<PickPaintMode>('A');
   const [draftGroup, setDraftGroup] = useState<number | null>(null);
@@ -198,6 +212,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
   const [editingFavName, setEditingFavName] = useState('');
   const [step3Toast, setStep3Toast] = useState<string | null>(null);
   const [openBackups, setOpenBackups] = useState<Record<number, boolean>>({});
+  const [openReplace, setOpenReplace] = useState<Record<number, boolean>>({});
   const [numberModalState, setNumberModalState] = useState<{
     slotIdx: number;
     tab: SlotNumberTab;
@@ -1417,7 +1432,20 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     ? 'NIST 물리난수 ⊕ CSPRNG'
                     : 'OS 하드웨어 CSPRNG'}
                 </span>
-                <button type="button" className="btn btn-sm" onClick={onRegenerateTickets}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    if (
+                      tickets.some((t) => (t.replacedFrom?.length ?? 0) > 0 || (t.soldOutKeys?.length ?? 0) > 0) &&
+                      !window.confirm('매진 교체한 번호가 사라지고 번호를 새로 뽑습니다. 계속할까요?')
+                    ) {
+                      return;
+                    }
+                    setOpenReplace({});
+                    onRegenerateTickets();
+                  }}
+                >
                   <RefreshCw size={13} /> 난수 새로 뽑기
                 </button>
               </div>
@@ -1480,12 +1508,36 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                                 {backupsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                                 품절 대안 {t.backups.length}
                               </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                aria-label={`${t.index}번 번호 매진 교체`}
+                                onClick={() =>
+                                  setOpenReplace((prev) => ({ ...prev, [t.index]: !prev[t.index] }))
+                                }
+                              >
+                                <ArrowRightLeft size={13} /> 매진 교체
+                              </button>
                             </div>
                           </div>
 
                           <div className="muted" style={{ fontSize: 11.5 }}>
                             {t.summary} · 합계 {t.sum} · 홀짝 {t.oddCount}:{6 - t.oddCount}
+                            {(t.replacedFrom?.length ?? 0) > 0 && ' · 매진 교체됨'}
                           </div>
+
+                          {openReplace[t.index] && (
+                            <SoldOutReplacePanel
+                              key={`${t.index}-${t.digits.join('')}`}
+                              ticket={t}
+                              suggest={(count, extra) => onSuggestReplacements(t, count, extra)}
+                              onReplace={(c) => {
+                                onReplaceTicket(t.index, c);
+                                setOpenReplace((prev) => ({ ...prev, [t.index]: false }));
+                              }}
+                              onMarkSoldOut={(key) => onMarkTicketSoldOut(t.index, key)}
+                            />
+                          )}
 
                           {backupsOpen && t.backups.length > 0 && (
                             <div className="p720-backup-box">

@@ -6,21 +6,27 @@ import {
   ChevronDown,
   ChevronUp,
   Lock,
+  Send,
   Share2,
   Trash2,
   X,
 } from 'lucide-react';
-import type { PensionDraw, SavedPensionTicketSet } from '../types/p720';
+import type { GeneratedPensionTicket, PensionDraw, SavedPensionTicketSet } from '../types/p720';
 import { useBackOverlay } from '../../utils/backNavigation';
 import { evaluateGeneratedTicket, formatKrwCompact } from '../utils/pensionRules';
 import { groupTicketsBySlot } from '../utils/purchasePlan';
 import {
+  markSoldOutInSet,
   promoteBackupToPrimary,
+  replaceTicketInSet,
   setHasWinningTicket,
   toggleTicketPurchased,
   type TicketSelection,
 } from '../utils/savedTickets';
 import { PensionTicketRow } from './PensionTicketRow';
+import { SoldOutReplacePanel } from './SoldOutReplacePanel';
+import { AssistantRequestModal } from './AssistantRequestModal';
+import type { ReplacementCandidate } from '../utils/soldOutReplace';
 import { ShareImageModal } from '../../components/ShareImageModal';
 import {
   buildP720ShareModel,
@@ -32,6 +38,13 @@ interface SavedTabProps {
   allDraws: PensionDraw[];
   savedTickets: SavedPensionTicketSet[];
   onUpdateTicketSet: (updatedSet: SavedPensionTicketSet) => void;
+  /** 매진 교체 후보를 만든다(저장 세트 기준, 현재 전략 설정으로 점수를 계산). */
+  onSuggestReplacements: (
+    set: SavedPensionTicketSet,
+    ticket: GeneratedPensionTicket,
+    count: number,
+    extraExcludeKeys: string[],
+  ) => ReplacementCandidate[];
   onDeleteTicketSet: (id: string) => void;
   /** 삭제 모드에서 고른 조합을 지운다(세트 id → 조합 번호 목록). 당첨 조합은 지우지 않는다. */
   onDeleteTickets: (selection: TicketSelection) => void;
@@ -41,13 +54,16 @@ export const SavedTab: React.FC<SavedTabProps> = ({
   allDraws,
   savedTickets,
   onUpdateTicketSet,
+  onSuggestReplacements,
   onDeleteTicketSet,
   onDeleteTickets,
 }) => {
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [openBackupsMap, setOpenBackupsMap] = useState<Record<string, boolean>>({});
+  const [openReplaceMap, setOpenReplaceMap] = useState<Record<string, boolean>>({});
   const [confirmDeleteSet, setConfirmDeleteSet] = useState<SavedPensionTicketSet | null>(null);
   const [shareSet, setShareSet] = useState<SavedPensionTicketSet | null>(null);
+  const [requestSet, setRequestSet] = useState<SavedPensionTicketSet | null>(null);
 
   const [deleteMode, setDeleteMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -430,6 +446,20 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                       >
                         <Share2 size={13} /> 공유
                       </button>
+                      {!drawByRound.has(set.targetRound) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          title="AI 비서 앱으로 매진 확인·구매 요청 보내기"
+                          aria-label={`${set.targetRound}회차 AI 비서 요청`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRequestSet(set);
+                          }}
+                        >
+                          <Send size={13} /> AI 비서 요청
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -543,6 +573,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                 const backupKey = `${set.id}:${t.index}`;
                                 const backupsOpen = Boolean(openBackupsMap[backupKey]);
                                 const isPurchased = Boolean(t.purchased);
+                                const replaceOpen = !actual && Boolean(openReplaceMap[backupKey]);
 
                                 return (
                                   <div
@@ -622,6 +653,23 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                             대안 {backups.length}
                                           </button>
                                         )}
+                                        {!actual && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            style={{ fontSize: 11, padding: '3px 7px' }}
+                                            aria-label={`${set.targetRound}회차 ${t.index}번 번호 매진 교체`}
+                                            aria-expanded={replaceOpen}
+                                            onClick={() =>
+                                              setOpenReplaceMap((prev) => ({
+                                                ...prev,
+                                                [backupKey]: !prev[backupKey],
+                                              }))
+                                            }
+                                          >
+                                            <ArrowRightLeft size={12} /> 매진 교체
+                                          </button>
+                                        )}
                                         {ev && (
                                           <span
                                             className={`tag ${
@@ -636,6 +684,23 @@ export const SavedTab: React.FC<SavedTabProps> = ({
                                         )}
                                       </div>
                                     </div>
+
+                                    {replaceOpen && (
+                                      <SoldOutReplacePanel
+                                        key={`${backupKey}-${t.digits.join('')}`}
+                                        ticket={t}
+                                        suggest={(count, extra) =>
+                                          onSuggestReplacements(set, t, count, extra)
+                                        }
+                                        onReplace={(c) => {
+                                          onUpdateTicketSet(replaceTicketInSet(set, t.index, c));
+                                          setOpenReplaceMap((prev) => ({ ...prev, [backupKey]: false }));
+                                        }}
+                                        onMarkSoldOut={(key) =>
+                                          onUpdateTicketSet(markSoldOutInSet(set, t.index, key))
+                                        }
+                                      />
+                                    )}
 
                                     {backupsOpen && backups.length > 0 && (
                                       <div className="p720-backup-box">
@@ -766,6 +831,8 @@ export const SavedTab: React.FC<SavedTabProps> = ({
           </div>
         </div>
       )}
+
+      {requestSet && <AssistantRequestModal set={requestSet} onClose={() => setRequestSet(null)} />}
 
       {shareSet && (
         <ShareImageModal

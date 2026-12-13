@@ -857,7 +857,7 @@ export function generateSingleSixDigits(params: {
   };
 }
 
-function generateBackupCandidates(
+export function generateBackupCandidates(
   mainGroup: number | null,
   mainDigits: SixDigits,
   evaluation: CompositeEvaluation,
@@ -865,9 +865,11 @@ function generateBackupCandidates(
   excludedGroups: number[],
   adjacentMatrix: Float64Array[][] | null,
   rng: () => number,
+  /** 이미 쓰였거나 매진인 6자리(대안으로 내지 않는다). 없으면 대표 번호만 피한다. */
+  avoidKeys?: ReadonlySet<string>,
 ): BackupCandidate[] {
   const backups: BackupCandidate[] = [];
-  const used = new Set<string>([mainDigits.join('')]);
+  const used = new Set<string>([mainDigits.join(''), ...(avoidKeys ?? [])]);
   const groupPool = buildGroupPool(excludedGroups);
 
   // Backup 1 & 2: preserve suffix 2 digits (for 6th/7th rank affinity) while rotating front digits

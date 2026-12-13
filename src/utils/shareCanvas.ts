@@ -240,6 +240,21 @@ export async function shareImageFile(file: File, title: string): Promise<'shared
   }
 }
 
+export function canShareText(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+/** 글자만 공유 시트로 보낸다. 사용자가 닫으면 'cancelled'. */
+export async function shareText(text: string, title: string): Promise<'shared' | 'cancelled'> {
+  try {
+    await navigator.share({ text, title });
+    return 'shared';
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+    throw err;
+  }
+}
+
 export function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

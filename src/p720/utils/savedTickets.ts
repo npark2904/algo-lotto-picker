@@ -7,6 +7,7 @@ import type {
   SixDigits,
 } from '../types/p720';
 import { computePensionMetrics, evaluateGeneratedTicket } from './pensionRules';
+import { applyReplacement, markTicketSoldOut, type ReplacementCandidate } from './soldOutReplace';
 
 /** 한 회차에 구매 번호로 저장할 수 있는 최대 장수(1장 1,000원 → 100,000원). */
 export const MAX_SHEETS_PER_ROUND = 100;
@@ -224,5 +225,34 @@ export function promoteBackupToPrimary(
 
       return nextTicket;
     }),
+  };
+}
+
+/**
+ * 저장 세트에서 매진된 번호 하나를 후보로 통째로 바꾼다(실구매 표시는 해제된다).
+ * 추첨이 끝난 회차의 되돌릴 수 없는 번호는 호출하는 쪽에서 막는다.
+ */
+export function replaceTicketInSet(
+  ticketSet: SavedPensionTicketSet,
+  ticketIndex: number,
+  candidate: ReplacementCandidate,
+): SavedPensionTicketSet {
+  return {
+    ...ticketSet,
+    tickets: ticketSet.tickets.map((t) =>
+      t.index === ticketIndex ? applyReplacement(t, candidate) : t,
+    ),
+  };
+}
+
+/** 저장 세트의 번호 하나에 "이 번호(후보)는 매진"이라고 기록한다. */
+export function markSoldOutInSet(
+  ticketSet: SavedPensionTicketSet,
+  ticketIndex: number,
+  key: string,
+): SavedPensionTicketSet {
+  return {
+    ...ticketSet,
+    tickets: ticketSet.tickets.map((t) => (t.index === ticketIndex ? markTicketSoldOut(t, key) : t)),
   };
 }

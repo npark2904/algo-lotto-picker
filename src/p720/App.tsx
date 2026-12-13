@@ -71,6 +71,7 @@ import {
 import type {
   CustomPreset,
   DrawsPayload,
+  GeneratedPensionTicket,
   PensionAlgorithmParams,
   PensionUserState,
   PeriodFilter,
@@ -91,6 +92,7 @@ import {
   setHasWinningTicket,
   type SaveTicketsResult,
 } from './utils/savedTickets';
+import { applyReplacement, markTicketSoldOut, suggestSoldOutReplacements } from './utils/soldOutReplace';
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
@@ -115,6 +117,7 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
 
 /** 최종 번호 생성의 상위권 버퍼(자리별 점수 폭 대비 비율). 0이면 항상 최고점 숫자만 쓴다. */
 const FINAL_TICKET_TOP_BUFFER = 0.25;
+const NO_OVERRIDES: Record<number, GeneratedPensionTicket> = {};
 
 const DEFAULT_PARAMS: PensionAlgorithmParams = {
   tolerancePct: 2.5,
@@ -597,6 +600,58 @@ const App: React.FC = () => {
     regenCounter,
   ]);
 
+  // 4단계 매진 교체: 새로 뽑거나 계획·전략이 바뀌어 번호가 다시 만들어지면 교체는 사라진다.
+  const [overrideState, setOverrideState] = useState<{
+    base: typeof generatedTickets;
+    map: Record<number, GeneratedPensionTicket>;
+  }>({ base: generatedTickets, map: {} });
+  const activeOverrides = overrideState.base === generatedTickets ? overrideState.map : NO_OVERRIDES;
+  const displayTickets = useMemo(
+    () => generatedTickets.map((t) => activeOverrides[t.index] ?? t),
+    [generatedTickets, activeOverrides],
+  );
+
+  const setOverride = (ticket: GeneratedPensionTicket) =>
+    setOverrideState((prev) => ({
+      base: generatedTickets,
+      map: { ...(prev.base === generatedTickets ? prev.map : {}), [ticket.index]: ticket },
+    }));
+
+  const soldOutUsePersonal = Boolean(
+    effectiveRootStrategy.enabledMap.personalCondenser &&
+      (effectiveRootStrategy.weights.personalCondenser ?? 0) > 0,
+  );
+
+  const suggestReplacementsFor = (
+    target: GeneratedPensionTicket,
+    tickets: GeneratedPensionTicket[],
+    plan: ReturnType<typeof normalizePurchasePlan>,
+    otherTickets: GeneratedPensionTicket[],
+    count: number,
+    extraExcludeKeys: string[],
+  ) =>
+    suggestSoldOutReplacements({
+      target,
+      tickets,
+      otherTickets,
+      plan,
+      evaluation,
+      weights: effectiveRootStrategy.weights,
+      enabledMap: effectiveRootStrategy.enabledMap,
+      personalInput: userState.personalInput,
+      usePersonalPicks: soldOutUsePersonal,
+      filterConfig,
+      drawsForSynergy: allDraws,
+      includeBonus,
+      extraExcludeDigits: extraExcludeKeys,
+      count,
+    });
+
+  const roundOtherTickets = (round: number, exceptSetId?: string) =>
+    userState.savedTickets
+      .filter((s) => s.targetRound === round && s.id !== exceptSetId)
+      .flatMap((s) => s.tickets);
+
   const handleSelectPreset = (presetId: string) => {
     const builtIn = PREDICTOR_PRESETS.find((p) => p.id === presetId);
     if (builtIn) {
@@ -735,8 +790,8 @@ const App: React.FC = () => {
   const handleSaveTickets = (onSaved?: (result: SaveTicketsResult) => void) => {
     const existingSheets = countSavedSheets(userState.savedTickets, nextRound);
     const remainingSheets = Math.max(0, MAX_SHEETS_PER_ROUND - existingSheets);
-    const requestedSheets = countSheets(generatedTickets);
-    const fit = fitTicketsToSheetLimit(generatedTickets, remainingSheets);
+    const requestedSheets = countSheets(displayTickets);
+    const fit = fitTicketsToSheetLimit(displayTickets, remainingSheets);
 
     if (fit.tickets.length === 0) {
       setSaveLimitModal({
@@ -751,7 +806,7 @@ const App: React.FC = () => {
       return;
     }
 
-    if (fit.tickets.length < generatedTickets.length) {
+    if (fit.tickets.length < displayTickets.length) {
       setSaveLimitModal({
         mode: 'partial',
         round: nextRound,
@@ -765,7 +820,7 @@ const App: React.FC = () => {
       return;
     }
 
-    executeSaveTickets(generatedTickets, onSaved);
+    executeSaveTickets(displayTickets, onSaved);
   };
 
   const showMobileInstallUi = installEnv.isMobile && !installEnv.isStandalone;
@@ -1140,7 +1195,7 @@ const App: React.FC = () => {
                   purchasePlan={userState.purchasePlan}
                   filterConfig={filterConfig}
                   evaluation={evaluation}
-                  tickets={generatedTickets}
+                  tickets={displayTickets}
                   nextRound={nextRound}
                   convergedWindow={convergence.convergedWindow}
                   entropyState={entropyState}
@@ -1174,6 +1229,24 @@ const App: React.FC = () => {
                   }
                   onRegenerateTickets={() => setRegenCounter((c) => c + 1)}
                   onSaveTickets={handleSaveTickets}
+                  onSuggestReplacements={(ticket, count, extra) =>
+                    suggestReplacementsFor(
+                      ticket,
+                      displayTickets,
+                      normalizePurchasePlan(userState.purchasePlan),
+                      roundOtherTickets(nextRound),
+                      count,
+                      extra,
+                    )
+                  }
+                  onReplaceTicket={(ticketIndex, candidate) => {
+                    const t = displayTickets.find((x) => x.index === ticketIndex);
+                    if (t) setOverride(applyReplacement(t, candidate));
+                  }}
+                  onMarkTicketSoldOut={(ticketIndex, key) => {
+                    const t = displayTickets.find((x) => x.index === ticketIndex);
+                    if (t) setOverride(markTicketSoldOut(t, key));
+                  }}
                 />
               )}
 
@@ -1181,6 +1254,16 @@ const App: React.FC = () => {
                 <SavedTab
                   allDraws={allDraws}
                   savedTickets={userState.savedTickets}
+                  onSuggestReplacements={(set, ticket, count, extra) =>
+                    suggestReplacementsFor(
+                      ticket,
+                      set.tickets,
+                      normalizePurchasePlan(set.purchasePlan ?? userState.purchasePlan),
+                      roundOtherTickets(set.targetRound, set.id),
+                      count,
+                      extra,
+                    )
+                  }
                   onUpdateTicketSet={(updatedSet) =>
                     persistUserState({
                       ...userState,
