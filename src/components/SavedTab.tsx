@@ -232,7 +232,7 @@ export const SavedTab: React.FC<SavedTabProps> = ({
         {savedTickets.length === 0 ? (
           <div className="muted" style={{ padding: 24, textAlign: 'center' }}>
             아직 저장된 추천 번호가 없습니다. 상단 <strong>번호 뽑기</strong> 메뉴에서 추천 번호를
-            생성한 뒤 <strong>구매 번호로 저장</strong>을 눌러 보관해 두세요.
+            생성한 뒤 <strong>저장</strong>을 눌러 보관해 두세요.
           </div>
         ) : (
           <div className="saved-sets-list">

@@ -1745,7 +1745,7 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 });
               }}
             >
-              <BookmarkPlus size={14} /> 구매 번호로 저장
+              <BookmarkPlus size={14} /> 저장
             </button>
           }
         />
