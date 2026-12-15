@@ -168,7 +168,7 @@ lottoPGC/
 
 ## 6. 작업할 때 지킬 것
 
-- 로또와 연금복권이 같이 쓰는 파일은 `RatioOptimizerModal`, `OptimizerScopeFields`, `NumericInput`, `ShareImageModal`, `shareCanvas`, `backNavigation`, `secureRng`, `optimizerTiming`, `optimizerWorkerClient`, `analytics/ratioOptimizer`, `authClient`, `MobileStepNavigator`, `useAutoDrawSync`, `drawFreshness`입니다. 고칠 때는 선택 인자나 새 export로 추가하고, 다른 앱의 기본 문구·동작을 바꾸지 않습니다.
+- 로또와 연금복권이 같이 쓰는 파일은 `RatioOptimizerModal`, `OptimizerScopeFields`, `NumericInput`, `ShareImageModal`, `shareCanvas`, `backNavigation`, `secureRng`, `optimizerTiming`, `optimizerWorkerClient`, `analytics/ratioOptimizer`, `authClient`, `MobileStepNavigator`, `StepSwipeArea`, `WizardFooter`, `useAutoDrawSync`, `drawFreshness`입니다. 고칠 때는 선택 인자나 새 export로 추가하고, 다른 앱의 기본 문구·동작을 바꾸지 않습니다.
 - 백테스트의 인과성(회차 t는 t-1까지만)을 지킵니다.
 - 저장 상태에 새 필드를 넣을 때는 선택 필드로 두고 기본값을 줍니다.
 - `.env`는 열지 않습니다. 커밋·푸시·배포는 요청이 있을 때만 합니다.

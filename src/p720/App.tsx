@@ -18,6 +18,7 @@ import {
 import { AppSwitcher } from '../components/AppSwitcher';
 import { AuthGatePanel } from '../components/AuthGatePanel';
 import { LOTTO_PREDICT_STEPS, MobileStepNavigator } from '../components/MobileStepNavigator';
+import { StepSwipeArea } from '../components/StepSwipeArea';
 import { NumericInput } from '../components/NumericInput';
 import { NoticeModal } from '../components/NoticeModal';
 import { PwaInstallGuideModal } from '../components/PwaInstallGuideModal';
@@ -93,6 +94,8 @@ import {
   type SaveTicketsResult,
 } from './utils/savedTickets';
 import { applyReplacement, markTicketSoldOut, suggestSoldOutReplacements } from './utils/soldOutReplace';
+
+const PREDICT_STEP_ORDER = [1, 2, 3, 4] as const;
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
@@ -1177,77 +1180,83 @@ const App: React.FC = () => {
               )}
 
               {topMenu === 'predict' && authUser && (
-                <PredictorTab
+                <StepSwipeArea
                   step={predictStep}
+                  steps={PREDICT_STEP_ORDER}
                   onChangeStep={setPredictStep}
-                  isPremium={Boolean(authUser.isPremium)}
-                  allDraws={allDraws}
-                  includeBonus={includeBonus}
-                  predictPeriodPreset={predictPeriodPreset}
-                  onChangePredictPeriodPreset={setPredictPeriodPreset}
-                  weights={userState.weights}
-                  enabledMap={enabledMap}
-                  activePreset={userState.activePreset}
-                  customPresets={userState.customPresets}
-                  params={params}
-                  personalInput={userState.personalInput}
-                  manualPickHistory={userState.manualPickHistory}
-                  purchasePlan={userState.purchasePlan}
-                  filterConfig={filterConfig}
-                  evaluation={evaluation}
-                  tickets={displayTickets}
-                  nextRound={nextRound}
-                  convergedWindow={convergence.convergedWindow}
-                  entropyState={entropyState}
-                  onSelectPreset={handleSelectPreset}
-                  onAddCustomPreset={handleAddCustomPreset}
-                  onDeleteCustomPreset={handleDeleteCustomPreset}
-                  onChangeWeight={(id, val) =>
-                    persistUserState({
-                      ...userState,
-                      activePreset: 'custom',
-                      weights: { ...userState.weights, [id]: val },
-                    })
-                  }
-                  onTogglePredictor={(id) =>
-                    persistUserState({
-                      ...userState,
-                      activePreset: 'custom',
-                      enabledMap: { ...enabledMap, [id]: !enabledMap[id] },
-                    })
-                  }
-                  onApplyTunedWeights={handleApplyTunedWeights}
-                  onChangeParams={(next) => persistUserState({ ...userState, params: next })}
-                  onChangePersonalInput={(next) =>
-                    persistUserState({ ...userState, personalInput: next })
-                  }
-                  onChangePurchasePlan={(next) =>
-                    persistUserState({ ...userState, purchasePlan: next })
-                  }
-                  onChangeFilterConfig={(next) =>
-                    persistUserState({ ...userState, filterConfig: next })
-                  }
-                  onRegenerateTickets={() => setRegenCounter((c) => c + 1)}
-                  onSaveTickets={handleSaveTickets}
-                  onSuggestReplacements={(ticket, count, extra) =>
-                    suggestReplacementsFor(
-                      ticket,
-                      displayTickets,
-                      normalizePurchasePlan(userState.purchasePlan),
-                      roundOtherTickets(nextRound),
-                      count,
-                      extra,
-                    )
-                  }
-                  onReplaceTicket={(ticketIndex, candidate) => {
-                    const t = displayTickets.find((x) => x.index === ticketIndex);
-                    if (t) setOverride(applyReplacement(t, candidate));
-                  }}
-                  onMarkTicketSoldOut={(ticketIndex, key) => {
-                    const t = displayTickets.find((x) => x.index === ticketIndex);
-                    if (t) setOverride(markTicketSoldOut(t, key));
-                  }}
-                />
+                >
+                  <PredictorTab
+                    step={predictStep}
+                    onChangeStep={setPredictStep}
+                    isPremium={Boolean(authUser.isPremium)}
+                    allDraws={allDraws}
+                    includeBonus={includeBonus}
+                    predictPeriodPreset={predictPeriodPreset}
+                    onChangePredictPeriodPreset={setPredictPeriodPreset}
+                    weights={userState.weights}
+                    enabledMap={enabledMap}
+                    activePreset={userState.activePreset}
+                    customPresets={userState.customPresets}
+                    params={params}
+                    personalInput={userState.personalInput}
+                    manualPickHistory={userState.manualPickHistory}
+                    purchasePlan={userState.purchasePlan}
+                    filterConfig={filterConfig}
+                    evaluation={evaluation}
+                    tickets={displayTickets}
+                    nextRound={nextRound}
+                    convergedWindow={convergence.convergedWindow}
+                    entropyState={entropyState}
+                    onSelectPreset={handleSelectPreset}
+                    onAddCustomPreset={handleAddCustomPreset}
+                    onDeleteCustomPreset={handleDeleteCustomPreset}
+                    onChangeWeight={(id, val) =>
+                      persistUserState({
+                        ...userState,
+                        activePreset: 'custom',
+                        weights: { ...userState.weights, [id]: val },
+                      })
+                    }
+                    onTogglePredictor={(id) =>
+                      persistUserState({
+                        ...userState,
+                        activePreset: 'custom',
+                        enabledMap: { ...enabledMap, [id]: !enabledMap[id] },
+                      })
+                    }
+                    onApplyTunedWeights={handleApplyTunedWeights}
+                    onChangeParams={(next) => persistUserState({ ...userState, params: next })}
+                    onChangePersonalInput={(next) =>
+                      persistUserState({ ...userState, personalInput: next })
+                    }
+                    onChangePurchasePlan={(next) =>
+                      persistUserState({ ...userState, purchasePlan: next })
+                    }
+                    onChangeFilterConfig={(next) =>
+                      persistUserState({ ...userState, filterConfig: next })
+                    }
+                    onRegenerateTickets={() => setRegenCounter((c) => c + 1)}
+                    onSaveTickets={handleSaveTickets}
+                    onSuggestReplacements={(ticket, count, extra) =>
+                      suggestReplacementsFor(
+                        ticket,
+                        displayTickets,
+                        normalizePurchasePlan(userState.purchasePlan),
+                        roundOtherTickets(nextRound),
+                        count,
+                        extra,
+                      )
+                    }
+                    onReplaceTicket={(ticketIndex, candidate) => {
+                      const t = displayTickets.find((x) => x.index === ticketIndex);
+                      if (t) setOverride(applyReplacement(t, candidate));
+                    }}
+                    onMarkTicketSoldOut={(ticketIndex, key) => {
+                      const t = displayTickets.find((x) => x.index === ticketIndex);
+                      if (t) setOverride(markTicketSoldOut(t, key));
+                    }}
+                  />
+                </StepSwipeArea>
               )}
 
               {topMenu === 'results' && authUser && (

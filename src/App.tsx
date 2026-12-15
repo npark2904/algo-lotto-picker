@@ -37,6 +37,7 @@ import { ConvergenceTab } from './components/ConvergenceTab';
 import { HistoryTab } from './components/HistoryTab';
 import { PersonalLuckTab } from './components/PersonalLuckTab';
 import { LOTTO_PREDICT_STEPS, MobileStepNavigator } from './components/MobileStepNavigator';
+import { StepSwipeArea } from './components/StepSwipeArea';
 import { NumericInput } from './components/NumericInput';
 import { NoticeModal } from './components/NoticeModal';
 import { PredictorTab, type PredictStep } from './components/PredictorTab';
@@ -107,6 +108,8 @@ import {
   type BeforeInstallPromptEvent,
   type MobileInstallEnv,
 } from './utils/pwaInstall';
+
+const PREDICT_STEP_ORDER = [1, 2, 3, 4] as const;
 
 type TopMenu = 'info' | 'predict' | 'results';
 type InfoSubMenu = 'convergence' | 'history' | 'luck';
@@ -1528,47 +1531,53 @@ export const App: React.FC = () => {
               )}
 
               {topMenu === 'predict' && authUser && (
-                <PredictorTab
+                <StepSwipeArea
                   step={predictStep}
+                  steps={PREDICT_STEP_ORDER}
                   onChangeStep={handleSelectPredictStep}
-                  isPremium={Boolean(authUser.isPremium)}
-                  allDraws={allDraws}
-                  includeBonus={includeBonus}
-                  predictPeriodPreset={predictPeriodPreset}
-                  onChangePredictPeriodPreset={setPredictPeriodPreset}
-                  weights={userState.weights}
-                  enabledMap={enabledMap}
-                  activePreset={userState.activePreset}
-                  customPresets={userState.customPresets}
-                  params={params}
-                  personalInput={userState.personalInput}
-                  manualPickHistory={userState.manualPickHistory}
-                  purchasePlan={userState.purchasePlan}
-                  filterConfig={filterConfig}
-                  evaluation={evaluation}
-                  tickets={generatedTickets}
-                  nextRound={nextRound}
-                  convergedWindow={convergence.convergedWindow}
-                  entropyState={entropyState}
-                  onSelectPreset={handleSelectPreset}
-                  onAddCustomPreset={handleAddCustomPreset}
-                  onDeleteCustomPreset={handleDeleteCustomPreset}
-                  onChangeWeight={handleChangeWeight}
-                  onTogglePredictor={handleTogglePredictor}
-                  onApplyTunedWeights={handleApplyTunedWeights}
-                  onChangeParams={handleChangeParams}
-                  onChangePersonalInput={(next) =>
-                    persistUserState({ ...userState, personalInput: next })
-                  }
-                  onChangePurchasePlan={(next) =>
-                    persistUserState({ ...userState, purchasePlan: next })
-                  }
-                  onChangeFilterConfig={handleChangeFilterConfig}
-                  onSaveTickets={handleSaveTickets}
-                  arrangementMetric={arrangementMetric}
-                  onReshuffle={() => setReshuffleCount((c) => c + 1)}
-                  onRestoreSettings={handleRestoreSettings}
-                />
+                >
+                  <PredictorTab
+                    step={predictStep}
+                    onChangeStep={handleSelectPredictStep}
+                    isPremium={Boolean(authUser.isPremium)}
+                    allDraws={allDraws}
+                    includeBonus={includeBonus}
+                    predictPeriodPreset={predictPeriodPreset}
+                    onChangePredictPeriodPreset={setPredictPeriodPreset}
+                    weights={userState.weights}
+                    enabledMap={enabledMap}
+                    activePreset={userState.activePreset}
+                    customPresets={userState.customPresets}
+                    params={params}
+                    personalInput={userState.personalInput}
+                    manualPickHistory={userState.manualPickHistory}
+                    purchasePlan={userState.purchasePlan}
+                    filterConfig={filterConfig}
+                    evaluation={evaluation}
+                    tickets={generatedTickets}
+                    nextRound={nextRound}
+                    convergedWindow={convergence.convergedWindow}
+                    entropyState={entropyState}
+                    onSelectPreset={handleSelectPreset}
+                    onAddCustomPreset={handleAddCustomPreset}
+                    onDeleteCustomPreset={handleDeleteCustomPreset}
+                    onChangeWeight={handleChangeWeight}
+                    onTogglePredictor={handleTogglePredictor}
+                    onApplyTunedWeights={handleApplyTunedWeights}
+                    onChangeParams={handleChangeParams}
+                    onChangePersonalInput={(next) =>
+                      persistUserState({ ...userState, personalInput: next })
+                    }
+                    onChangePurchasePlan={(next) =>
+                      persistUserState({ ...userState, purchasePlan: next })
+                    }
+                    onChangeFilterConfig={handleChangeFilterConfig}
+                    onSaveTickets={handleSaveTickets}
+                    arrangementMetric={arrangementMetric}
+                    onReshuffle={() => setReshuffleCount((c) => c + 1)}
+                    onRestoreSettings={handleRestoreSettings}
+                  />
+                </StepSwipeArea>
               )}
 
               {topMenu === 'results' && authUser && (

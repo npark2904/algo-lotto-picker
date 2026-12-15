@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
   Ban,
   BookmarkCheck,
   BookmarkPlus,
@@ -81,6 +79,7 @@ import { LottoBall } from './LottoBall';
 import { NumericInput } from './NumericInput';
 import { SlipNumberModal, type SlipNumberTab } from './SlipNumberModal';
 import { StrategyScoreCard } from './StrategyScoreCard';
+import { FloatingToast, WizardFooter } from './WizardFooter';
 import type { StrategySnapshot } from '../utils/strategySnapshot';
 
 /** Candidate id of "the current ratio" in the one-click setup. */
@@ -748,19 +747,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </button>
             )}
           </div>
-
-          <div className="wizard-footer">
-            <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-              <ArrowLeft size={16} /> 이전 (1단계)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(3)}
-            >
-              다음 (3단계) <ArrowRight size={16} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -864,15 +850,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             onCloseRatioOptimizer={() => setRatioOptimizerOpen(false)}
             onRestoreSettings={onRestoreSettings}
           />
-
-          <div className="wizard-footer">
-            <button type="button" className="btn" onClick={() => onChangeStep(2)}>
-              <ArrowLeft size={16} /> 이전 (2단계)
-            </button>
-            <button type="button" className="btn btn-primary" onClick={goToFinalStep}>
-              다음 (4단계) <ArrowRight size={16} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -1378,20 +1355,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </div>
             </div>
           </div>
-
-          <div className="wizard-footer">
-            <span className="muted" style={{ fontSize: 12 }}>
-              입력하지 않고 넘어가도 다음 단계에서 통계 전략만으로 번호를 뽑을 수 있으며, 이후
-              단계에서 &apos;불운 역전&apos; 알고리즘 및 관련 프리셋은 비활성화됩니다.
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(2)}
-            >
-              다음 (2단계) <ArrowRight size={16} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -1413,34 +1376,22 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   2단계 구매 계획과 3단계에서 정한 전략·번호 배치로 계산된 최종 추천 번호입니다.
                 </p>
               </div>
-              {isSpreadArrangement && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={onReshuffle}
-                  title="같은 설정으로 번호 배치를 다시 섞어 다른 조합을 보여 줍니다."
-                >
-                  <Shuffle size={14} /> 다시 섞기
+              <div className="row-wrap" style={{ gap: 6 }}>
+                {isSpreadArrangement && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onReshuffle}
+                    title="같은 설정으로 번호 배치를 다시 섞어 다른 조합을 보여 줍니다."
+                  >
+                    <Shuffle size={14} /> 다시 섞기
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={copyAllTickets}>
+                  <Copy size={14} /> 조합 복사
                 </button>
-              )}
-            </div>
-
-            {toastMsg && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  padding: '9px 13px',
-                  borderRadius: 9,
-                  background: 'rgba(16, 185, 129, 0.14)',
-                  border: '1px solid rgba(16, 185, 129, 0.35)',
-                  color: '#6ee7b7',
-                  fontSize: 13,
-                  fontWeight: 600,
-                }}
-              >
-                {toastMsg}
               </div>
-            )}
+            </div>
 
             {(() => {
               const slipGroups = Array.from(
@@ -1570,40 +1521,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 </>
               );
             })()}
-
-            <div className="wizard-footer">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => onChangeStep(3)}
-              >
-                <ArrowLeft size={16} /> 이전 (3단계)
-              </button>
-              <div className="row-wrap">
-                <button type="button" className="btn" onClick={copyAllTickets}>
-                  <Copy size={14} /> 조합 복사
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-emerald"
-                  onClick={() => {
-                    onSaveTickets((savedCount) => {
-                      const hasManual =
-                        personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
-                      const partialText =
-                        savedCount < tickets.length ? ` (${savedCount}게임만 저장)` : '';
-                      flashToast(
-                        hasManual
-                          ? `${nextRound}회차 추천 조합이 저장되었고${partialText}, 불운 역전 마킹 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
-                          : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.${partialText}`,
-                      );
-                    });
-                  }}
-                >
-                  <BookmarkPlus size={14} /> 구매 번호로 저장
-                </button>
-              </div>
-            </div>
           </div>
 
           <div className="card">
@@ -1720,6 +1637,59 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Bottom navigation: previous on the left, next on the right, below all step content. */}
+      {step === 1 && (
+        <WizardFooter
+          note={
+            <>
+              입력하지 않고 넘어가도 다음 단계에서 통계 전략만으로 번호를 뽑을 수 있으며, 이후
+              단계에서 &apos;불운 역전&apos; 알고리즘 및 관련 프리셋은 비활성화됩니다.
+            </>
+          }
+          next={{ label: '다음 (2단계)', onClick: () => onChangeStep(2) }}
+        />
+      )}
+      {step === 2 && (
+        <WizardFooter
+          prev={{ label: '이전 (1단계)', onClick: () => onChangeStep(1) }}
+          next={{ label: '다음 (3단계)', onClick: () => onChangeStep(3) }}
+        />
+      )}
+      {step === 3 && (
+        <WizardFooter
+          prev={{ label: '이전 (2단계)', onClick: () => onChangeStep(2) }}
+          next={{ label: '다음 (4단계)', onClick: goToFinalStep }}
+        />
+      )}
+      {step === 4 && (
+        <WizardFooter
+          prev={{ label: '이전 (3단계)', onClick: () => onChangeStep(3) }}
+          nextSlot={
+            <button
+              type="button"
+              className="btn btn-emerald"
+              onClick={() => {
+                onSaveTickets((savedCount) => {
+                  const hasManual =
+                    personalInput.groupA.length > 0 || personalInput.groupB.length > 0;
+                  const partialText =
+                    savedCount < tickets.length ? ` (${savedCount}게임만 저장)` : '';
+                  flashToast(
+                    hasManual
+                      ? `${nextRound}회차 추천 조합이 저장되었고${partialText}, 불운 역전 마킹 번호도 정보 메뉴 통계에 자동 기록되었습니다.`
+                      : `${nextRound}회차 추천 조합이 결과 메뉴 저장함에 보관되었습니다.${partialText}`,
+                  );
+                });
+              }}
+            >
+              <BookmarkPlus size={14} /> 구매 번호로 저장
+            </button>
+          }
+        />
+      )}
+
+      <FloatingToast message={toastMsg} />
 
       {numberModalState && planSlips[numberModalState.slipIdx] && (
         <SlipNumberModal

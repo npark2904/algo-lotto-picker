@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowRightLeft,
   Ban,
   BookmarkCheck,
@@ -79,6 +77,7 @@ import {
 import { computeStrategyRatios } from '../utils/strategyRatio';
 import type { SaveTicketsResult } from '../utils/savedTickets';
 import { AssistantRequestMenu } from '../../components/AssistantRequestMenu';
+import { FloatingToast, WizardFooter } from '../../components/WizardFooter';
 import { buildAssistantRequestText } from '../utils/assistantRequest';
 import { BacktestTab } from './BacktestTab';
 import { PensionTicketRow } from './PensionTicketRow';
@@ -893,16 +892,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
               </div>
             </div>
           </div>
-
-          <div className="wizard-footer">
-            <span className="muted" style={{ fontSize: 12 }}>
-              직감 번호를 입력하지 않고 바로 다음 단계로 넘어가도 통계 알고리즘으로 생성되며, 이후
-              단계에서 &apos;불운 역전&apos; 알고리즘 및 관련 프리셋은 비활성화됩니다.
-            </span>
-            <button type="button" className="btn btn-primary" onClick={() => onChangeStep(2)}>
-              다음 (2단계) <ArrowRight size={16} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -1083,15 +1072,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                 </div>
               </div>
             ))}
-          </div>
-
-          <div className="wizard-footer">
-            <button type="button" className="btn" onClick={() => onChangeStep(1)}>
-              <ArrowLeft size={16} /> 이전 (1단계)
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => onChangeStep(3)}>
-              다음 (3단계) <ArrowRight size={16} />
-            </button>
           </div>
         </div>
       )}
@@ -1394,23 +1374,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
             purchasePlan={purchasePlan}
             onApplyTunedWeights={onApplyTunedWeights}
           />
-
-          <div className="wizard-footer" style={{ padding: '4px 2px' }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => onChangeStep(2)}
-            >
-              <ArrowLeft size={16} /> 이전 (2단계)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onChangeStep(4)}
-            >
-              다음 (4단계) <ArrowRight size={16} />
-            </button>
-          </div>
         </div>
       )}
 
@@ -1475,14 +1438,11 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                     },
                   ]}
                 />
+                <button type="button" className="btn btn-sm" onClick={copyAllTickets}>
+                  <Copy size={14} /> 조합 복사
+                </button>
               </div>
             </div>
-
-            {toastMsg && (
-              <div className="banner-info" style={{ marginBottom: 12 }}>
-                <span>{toastMsg}</span>
-              </div>
-            )}
 
             <div className="slips-grid">
               {slotGroups.map((sg) => (
@@ -1595,38 +1555,6 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
                   </div>
                 </div>
               ))}
-            </div>
-
-            <div className="wizard-footer">
-              <button type="button" className="btn" onClick={() => onChangeStep(3)}>
-                <ArrowLeft size={16} /> 이전 (3단계)
-              </button>
-              <div className="row-wrap">
-                <button type="button" className="btn" onClick={copyAllTickets}>
-                  <Copy size={14} /> 조합 복사
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-emerald"
-                  onClick={() => {
-                    onSaveTickets((result) => {
-                      const hasManual =
-                        normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
-                      const partial =
-                        result.savedCombos < tickets.length
-                          ? `${tickets.length}조합 중 ${result.savedCombos}조합(${result.savedSheets}장)만 `
-                          : '';
-                      flashToast(
-                        hasManual
-                          ? `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되었고` : '(품절 대안 포함)이 저장되었고'}, 직감 마킹 번호도 적중 통계에 자동 기록되었습니다.`
-                          : `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되어` : '과 품절 대안 후보가'} 결과 확인 저장함에 보관되었습니다.`,
-                      );
-                    });
-                  }}
-                >
-                  <BookmarkPlus size={14} /> 구매 번호로 저장
-                </button>
-              </div>
             </div>
           </div>
 
@@ -1769,6 +1697,61 @@ export const PredictorTab: React.FC<PredictorTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Bottom navigation: previous on the left, next on the right, below all step content. */}
+      {step === 1 && (
+        <WizardFooter
+          note={
+            <>
+              직감 번호를 입력하지 않고 바로 다음 단계로 넘어가도 통계 알고리즘으로 생성되며, 이후
+              단계에서 &apos;불운 역전&apos; 알고리즘 및 관련 프리셋은 비활성화됩니다.
+            </>
+          }
+          next={{ label: '다음 (2단계)', onClick: () => onChangeStep(2) }}
+        />
+      )}
+      {step === 2 && (
+        <WizardFooter
+          prev={{ label: '이전 (1단계)', onClick: () => onChangeStep(1) }}
+          next={{ label: '다음 (3단계)', onClick: () => onChangeStep(3) }}
+        />
+      )}
+      {step === 3 && (
+        <WizardFooter
+          prev={{ label: '이전 (2단계)', onClick: () => onChangeStep(2) }}
+          next={{ label: '다음 (4단계)', onClick: () => onChangeStep(4) }}
+        />
+      )}
+      {step === 4 && (
+        <WizardFooter
+          prev={{ label: '이전 (3단계)', onClick: () => onChangeStep(3) }}
+          nextSlot={
+            <button
+              type="button"
+              className="btn btn-emerald"
+              onClick={() => {
+                onSaveTickets((result) => {
+                  const hasManual =
+                    normPersonal.gamesA.length > 0 || normPersonal.gamesB.length > 0;
+                  const partial =
+                    result.savedCombos < tickets.length
+                      ? `${tickets.length}조합 중 ${result.savedCombos}조합(${result.savedSheets}장)만 `
+                      : '';
+                  flashToast(
+                    hasManual
+                      ? `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되었고` : '(품절 대안 포함)이 저장되었고'}, 직감 마킹 번호도 적중 통계에 자동 기록되었습니다.`
+                      : `${nextRound}회차 추천 조합${partial ? ` ${partial}저장되어` : '과 품절 대안 후보가'} 결과 확인 저장함에 보관되었습니다.`,
+                  );
+                });
+              }}
+            >
+              <BookmarkPlus size={14} /> 구매 번호로 저장
+            </button>
+          }
+        />
+      )}
+
+      <FloatingToast message={toastMsg} />
 
       {numberModalState && normPlan.slots[numberModalState.slotIdx] && (
         <SlotNumberModal
