@@ -720,6 +720,7 @@ function lotto_default_user_state() {
             'hurstSpectral' => 0,
             'windowRule' => 0,
             'analogSegment' => 0,
+            'separatedChain' => 0,
             'personalCondenser' => 10,
         ],
         'personalInput' => lotto_normalize_personal_input(null),

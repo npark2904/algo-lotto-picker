@@ -61,6 +61,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   hurstSpectral: 0,
   windowRule: 0,
   analogSegment: 0,
+  separatedChain: 0,
   personalCondenser: 10,
 };
 
@@ -72,6 +73,7 @@ const ALL_ENABLED: PredictorEnabledMap = {
   hurstSpectral: false,
   windowRule: false,
   analogSegment: false,
+  separatedChain: false,
   personalCondenser: true,
 };
 
@@ -446,12 +448,12 @@ describe('LottoPGC analytics and algorithms', () => {
 
     const evalConv = evaluateComposite(
       ctx,
-      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, hurstSpectral: 0, windowRule: 0, analogSegment: 0, personalCondenser: 0 },
+      { meanReversion: 80, gapHazard: 20, emaMomentum: 0, markovSynergy: 0, hurstSpectral: 0, windowRule: 0, analogSegment: 0, separatedChain: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
     const evalHot = evaluateComposite(
       ctx,
-      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, hurstSpectral: 0, windowRule: 0, analogSegment: 0, personalCondenser: 0 },
+      { meanReversion: 0, gapHazard: 0, emaMomentum: 80, markovSynergy: 20, hurstSpectral: 0, windowRule: 0, analogSegment: 0, separatedChain: 0, personalCondenser: 0 },
       ALL_ENABLED,
     );
 
@@ -812,6 +814,7 @@ describe('LottoPGC analytics and algorithms', () => {
             hurstSpectral: 0,
             windowRule: 0,
             analogSegment: 0,
+            separatedChain: 0,
             personalCondenser: 0,
           },
           customEnabled: {
@@ -822,6 +825,7 @@ describe('LottoPGC analytics and algorithms', () => {
             hurstSpectral: false,
             windowRule: false,
             analogSegment: false,
+            separatedChain: false,
             personalCondenser: false,
           },
           customParams: {
@@ -914,6 +918,7 @@ describe('LottoPGC analytics and algorithms', () => {
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 35,
     };
     const partialEnabled: PredictorEnabledMap = {
@@ -924,6 +929,7 @@ describe('LottoPGC analytics and algorithms', () => {
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     };
 
@@ -1320,6 +1326,7 @@ describe('LottoPGC analytics and algorithms', () => {
             hurstSpectral: 75,
             windowRule: 0,
             analogSegment: 0,
+            separatedChain: 0,
             personalCondenser: 0,
           },
           customEnabled: {
@@ -1330,6 +1337,7 @@ describe('LottoPGC analytics and algorithms', () => {
             hurstSpectral: true,
             windowRule: false,
             analogSegment: false,
+            separatedChain: false,
             personalCondenser: false,
           },
         },

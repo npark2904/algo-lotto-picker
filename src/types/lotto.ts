@@ -74,6 +74,7 @@ export type PredictorId =
   | 'hurstSpectral'
   | 'windowRule'
   | 'analogSegment'
+  | 'separatedChain'
   | 'personalCondenser';
 
 export type PredictorWeights = Record<PredictorId, number>;

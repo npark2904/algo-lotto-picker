@@ -623,6 +623,7 @@ export function getDefaultUserState() {
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 10,
     },
     personalInput: normalizePersonalInput(null),

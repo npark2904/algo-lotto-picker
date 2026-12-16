@@ -122,6 +122,7 @@ const DEFAULT_WEIGHTS: PredictorWeights = {
   hurstSpectral: 0,
   windowRule: 0,
   analogSegment: 0,
+  separatedChain: 0,
   personalCondenser: 10,
 };
 
@@ -133,6 +134,7 @@ const DEFAULT_ENABLED: PredictorEnabledMap = {
   hurstSpectral: false,
   windowRule: false,
   analogSegment: false,
+  separatedChain: false,
   personalCondenser: true,
 };
 
@@ -756,6 +758,7 @@ export const App: React.FC = () => {
             ['hurstSpectral', '변곡공명'],
             ['windowRule', '구간규칙'],
             ['analogSegment', '유사구간'],
+            ['separatedChain', '교정분리'],
             ['personalCondenser', '불운역전'],
           ] as const
         )

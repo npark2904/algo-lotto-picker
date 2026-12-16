@@ -1,6 +1,6 @@
 # lottoPGC 개발 계획
 
-마지막 갱신: 2026-12-15
+마지막 갱신: 2026-12-17
 
 ## 현재 단계
 
@@ -34,7 +34,7 @@
 
 ```
 src/
-  algorithms/   점수 알고리즘 8종, registry(목록·프리셋·저장 상태 보정),
+  algorithms/   점수 알고리즘 9종, registry(목록·프리셋·저장 상태 보정),
                 spreadArrangement(분산 배치), ticketGenerator(PlanArranger), learningWindow
   analytics/    backtest(인과 워크포워드), roundHitProbability, planRoundEvaluator,
                 ratioOptimizer(p720 공유), crowdScore, autoArrangement, autoSetup
@@ -87,6 +87,7 @@ scripts/        verify, build-release, deploy-ftp, sync-p720-draws, research/
 | Phase 10 | 로컬 PHP 7.0.33으로 정규화 확인, iOS·macOS Safari CSS 수정, `build:release` → FTP 배포(2026-12-12, 2026-12-13), 운영 저장·새로고침 유지 확인(사용자) | WORKLOG 보존 기록 |
 | Phase 11 | 연금복권 매진 번호 교체(4단계·저장함, 실구매 번호 포함, 전체 통교체, 후보 매진 시 후보만 보충)와 저장함 "AI 비서 요청"(매진 확인·구매 요청을 공유 창으로 전달), 로또 저장함 용지별 "AI 비서 요청"(용지 1장·5,000원 한도). 최종 번호 상위권 버퍼(새로 뽑을 때마다 번호가 달라짐) | [명세](specs/PHASE11_P720_SOLDOUT_REPLACE.md), [TESTING 14절](TESTING.md) |
 | 기능 추가 (2026-12-12~13) | 결과 확인 "구매 안한 게임 삭제하기" 삭제 모드(로또·연금복권, 당첨 게임 삭제 불가) · 접속 시 최신 회차 자동 갱신 · 저장 번호 이미지 공유(용지·게임별 색, 당첨 결과 기본 포함) · 연금복권 자주 구매 번호·회차당 한도·저장함 삭제 잠금 | [TESTING 11~13절](TESTING.md) |
+| Phase 13 | 교정분리 연쇄 분석(`separatedChain`) 알고리즘 추가(기본 0%·꺼짐, 단독 프리셋 `only-separatedChain`) | [명세](specs/PHASE13_SEPARATED_ARITHMETIC_CHAIN.md) |
 
 사용자 확인이 남은 것(자동 확인은 통과함)
 - PC 공유·요청 팝업(14절), 최신 회차 자동 갱신(12절), 운영 확인 2~4번(7절). 휴대폰·Mac 동작은 확인 완료(2026-12-14)

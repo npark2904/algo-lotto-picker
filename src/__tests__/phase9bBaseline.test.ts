@@ -62,6 +62,7 @@ const WEIGHTS: PredictorWeights = {
   hurstSpectral: 10,
   windowRule: 0,
   analogSegment: 0,
+  separatedChain: 0,
   personalCondenser: 0,
 } as PredictorWeights;
 
@@ -73,6 +74,7 @@ const ENABLED: PredictorEnabledMap = {
   hurstSpectral: true,
   windowRule: false,
   analogSegment: false,
+  separatedChain: false,
   personalCondenser: false,
 } as PredictorEnabledMap;
 

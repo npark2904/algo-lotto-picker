@@ -38,11 +38,11 @@ import type { OptimizerValidationSummary } from './OptimizerScopeFields';
 import type { RatioOptimizerRunResponse } from './RatioOptimizerModal';
 
 /**
- * Algorithms ticked by default in "자동 전략 찾기": the two research algorithms (default weight 0)
- * stay off so the 5% grid does not grow from 5 to 7 dimensions unless the user asks for it.
+ * Algorithms ticked by default in "자동 전략 찾기": research algorithms (default weight 0)
+ * stay off so the 5% grid stays compact unless the user asks for them.
  */
 const RATIO_SEARCH_DEFAULT_IDS: string[] = PREDICTOR_LIST.map((p) => p.id).filter(
-  (id) => id !== 'windowRule' && id !== 'analogSegment',
+  (id) => id !== 'windowRule' && id !== 'analogSegment' && id !== 'separatedChain',
 );
 
 // The PRO search modal lives in its own chunk: it stays mounted (closed) so its state

@@ -14,6 +14,7 @@ import { markovSynergyPredictor } from './markovSynergy';
 import { meanReversionPredictor } from './meanReversion';
 import { personalCondenserPredictor } from './personalCondenser';
 import { analogSegmentPredictor } from './analogSegment';
+import { separatedChainPredictor } from './separatedChain';
 import { windowRulePredictor } from './windowRule';
 
 /**
@@ -28,6 +29,7 @@ export const PREDICTOR_LIST: LottoPredictor[] = [
   hurstSpectralPredictor,
   windowRulePredictor,
   analogSegmentPredictor,
+  separatedChainPredictor,
   personalCondenserPredictor,
 ];
 
@@ -39,6 +41,7 @@ export const PREDICTOR_MAP: Record<PredictorId, LottoPredictor> = {
   hurstSpectral: hurstSpectralPredictor,
   windowRule: windowRulePredictor,
   analogSegment: analogSegmentPredictor,
+  separatedChain: separatedChainPredictor,
   personalCondenser: personalCondenserPredictor,
 };
 
@@ -65,6 +68,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -75,6 +79,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -91,6 +96,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -101,6 +107,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -117,6 +124,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -127,6 +135,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -143,6 +152,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -153,6 +163,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -169,6 +180,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 100,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -179,6 +191,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: true,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -195,6 +208,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 100,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -205,6 +219,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: true,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -221,6 +236,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 100,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -231,6 +247,35 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: true,
+      separatedChain: false,
+      personalCondenser: false,
+    },
+  },
+  {
+    id: 'only-separatedChain',
+    label: '교정분리 연쇄 단독',
+    description: '교정분리 연산과 직전 회차 간 연쇄 간격수(사슬)·징검다리 패턴 점수(100%)만 사용',
+    category: 'single',
+    weights: {
+      meanReversion: 0,
+      gapHazard: 0,
+      emaMomentum: 0,
+      markovSynergy: 0,
+      hurstSpectral: 0,
+      windowRule: 0,
+      analogSegment: 0,
+      separatedChain: 100,
+      personalCondenser: 0,
+    },
+    enabled: {
+      meanReversion: false,
+      gapHazard: false,
+      emaMomentum: false,
+      markovSynergy: false,
+      hurstSpectral: false,
+      windowRule: false,
+      analogSegment: false,
+      separatedChain: true,
       personalCondenser: false,
     },
   },
@@ -247,6 +292,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 100,
     },
     enabled: {
@@ -257,6 +303,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: true,
     },
   },
@@ -273,6 +320,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 10,
     },
     enabled: {
@@ -283,6 +331,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: true,
     },
   },
@@ -299,6 +348,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 50,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -309,6 +359,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: true,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -324,6 +375,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -334,6 +386,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },
@@ -349,6 +402,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 25,
     },
     enabled: {
@@ -359,6 +413,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: true,
     },
   },
@@ -374,6 +429,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: 0,
       windowRule: 0,
       analogSegment: 0,
+      separatedChain: 0,
       personalCondenser: 0,
     },
     enabled: {
@@ -384,6 +440,7 @@ export const PREDICTOR_PRESETS: PredictorPreset[] = [
       hurstSpectral: false,
       windowRule: false,
       analogSegment: false,
+      separatedChain: false,
       personalCondenser: false,
     },
   },

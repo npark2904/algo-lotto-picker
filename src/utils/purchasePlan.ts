@@ -132,6 +132,7 @@ const PREDICTOR_IDS: readonly PredictorId[] = [
   'hurstSpectral',
   'windowRule',
   'analogSegment',
+  'separatedChain',
   'personalCondenser',
 ] as const;
 

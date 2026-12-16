@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-12-17
+
+### Phase 13 교정분리 연쇄 분석(`separatedChain`) 알고리즘 추가
+
+**한 일**
+- 명세 `specs/PHASE13_SEPARATED_ARITHMETIC_CHAIN.md` 작성 및 `src/algorithms/separatedChain.ts` 구현(`colorBase` 기반 교정분리 덧셈·뺄셈·`0·10` 교차합, 직전 4회 연쇄 간격수 z-score, 2회 전 징검다리 이월, `9=0` 순환 동치, 소진 감쇠).
+- `types/lotto.ts`, `algorithms/registry.ts`(단독 프리셋 `only-separatedChain` 포함), `utils/purchasePlan.ts`, `App.tsx`, `components/BacktestTab.tsx`, `server/lottoService.mjs`, `php/lotto/api/lib/LottoService.php` 등록. 기존 사용자 저장 상태와 기본 생성 번호에 영향 없도록 기본 가중치 `0`·비활성화(`false`)로 추가.
+- `src/__tests__/separatedChain.test.ts`(12건) 추가 및 기존 테스트 정합성 반영.
+
+**결과·발견**
+- `npm.cmd test -- --run`(37파일 266테스트), `npm.cmd run build`, `npm.cmd run build:720pgc`, `npm.cmd run verify` 모두 통과.
+
+**다음 할 일**
+- 릴리스 빌드·FTP 배포 및 커밋·push.
+
 ## 2026-12-15
 
 ### 4단계 저장 버튼 문구

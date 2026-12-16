@@ -97,6 +97,7 @@ describe('B1 reference period reaches window algorithms', () => {
       hurstSpectral: '전체 이력 사용',
       windowRule: '참고 기간 적용(최소 26회)',
       analogSegment: '참고 기간 적용',
+      separatedChain: '참고 기간 적용(최소 30회)',
       personalCondenser: '전체 이력 사용',
     });
   });
